@@ -1,0 +1,82 @@
+import { app, BrowserWindow, ipcMain } from 'electron';
+import { readFile } from 'fs/promises';
+import { join } from 'path';
+import {
+  IpcChannels,
+  type ApiRequestData,
+  type ApiRequestItem,
+  type AppChangelogResult,
+  type AppInfo,
+  type TitleBarThemeColors
+} from '../../shared/types';
+import { exportApiRequest, importApiRequest, sendApiRequest } from './handlers/api';
+import { registerWebSocketHandlers } from './handlers/websocket';
+import { registerSseHandlers } from './handlers/sse';
+import { registerDatabaseHandlers } from './handlers/db';
+import { registerSshHandlers } from './handlers/ssh';
+import { registerStoreHandlers } from './handlers/store';
+
+/** 收集应用信息（版本 / 平台 / 运行时版本） */
+function collectAppInfo(): AppInfo {
+  return {
+    version: app.getVersion(),
+    platform: process.platform,
+    versions: {
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node
+    }
+  };
+}
+
+/** 读取更新日志 CHANGELOG.md（开发时为项目根，打包后为应用目录内） */
+async function readChangelog(): Promise<AppChangelogResult> {
+  try {
+    const candidates = [app.getAppPath(), process.cwd()];
+    for (const base of candidates) {
+      const file = join(base, 'CHANGELOG.md');
+      try {
+        const content = await readFile(file, 'utf-8');
+        return { ok: true, content };
+      } catch {
+        // 尝试下一个候选路径
+      }
+    }
+    return { ok: false, content: '', error: '未找到 CHANGELOG.md' };
+  } catch (error) {
+    return {
+      ok: false,
+      content: '',
+      error: error instanceof Error ? error.message : String(error)
+    };
+  }
+}
+
+/**
+ * IPC 处理器注册中心。
+ * 各业务模块（终端 / 数据库 / API）的 IPC handler 统一在这里注册，
+ * 通道名与类型定义见 src/shared/types/ipc.ts。
+ */
+export function registerIpcHandlers(): void {
+  ipcMain.handle(IpcChannels.APP_GET_INFO, () => collectAppInfo());
+  ipcMain.handle(IpcChannels.APP_GET_CHANGELOG, () => readChangelog());
+  // Windows 系统窗口按钮 overlay 配色跟随主题（macOS 为红绿灯按钮，无需处理）
+  ipcMain.handle(IpcChannels.WINDOW_SET_TITLEBAR_THEME, (event, colors: TitleBarThemeColors) => {
+    if (process.platform !== 'win32') return;
+    BrowserWindow.fromWebContents(event.sender)?.setTitleBarOverlay(colors);
+  });
+  ipcMain.handle(IpcChannels.API_SEND_REQUEST, (_event, request: ApiRequestData) =>
+    sendApiRequest(request)
+  );
+  ipcMain.handle(IpcChannels.API_EXPORT_REQUEST, (_event, data: ApiRequestItem) =>
+    exportApiRequest(data)
+  );
+  ipcMain.handle(IpcChannels.API_IMPORT_REQUEST, () => importApiRequest());
+  registerWebSocketHandlers();
+  registerSseHandlers();
+  registerDatabaseHandlers();
+  registerSshHandlers();
+  registerStoreHandlers();
+
+  // TODO: 按模块注册更多 ipcMain.handle(...)
+}

@@ -1,0 +1,75 @@
+import type { ModuleMeta } from '../types';
+import { TerminalIcon } from '@/components/icons';
+import { NewSshConnectionModal } from './components/NewSshConnectionModal';
+import { SshSessionView } from './components/SshSessionView';
+import {
+  deleteSshConnection,
+  getCurrentSshId,
+  loadSshConnection,
+  loadSshConnections,
+  setCurrentSshId,
+  subscribeSshConnections,
+  subscribeSshState
+} from './store';
+
+/**
+ * 终端模块注册。
+ * 侧栏条目为保存的 SSH 连接（动态源）；点击条目进入会话视图（终端 + SFTP）。
+ * 本地终端（node-pty）规划中。
+ */
+export const terminalModule: ModuleMeta = {
+  key: 'terminal',
+  label: '终端',
+  description: 'SSH 远程终端（xterm.js + ssh2，支持 SFTP 文件传输）',
+  icon: <TerminalIcon />,
+  items: [],
+  getDynamicItems: () => {
+    const currentId = getCurrentSshId();
+    return loadSshConnections().map((c) => ({
+      id: c.id,
+      name: c.name,
+      status: c.id === currentId ? ('online' as const) : ('offline' as const),
+      subtitle: `${c.user}@${c.host}:${c.port}`,
+      description: `${c.user}@${c.host}:${c.port}`
+    }));
+  },
+  subscribeItems: (listener) => {
+    // 连接配置变更 + 运行时连接状态变更都触发侧栏刷新（状态点联动）
+    const unsubConfig = subscribeSshConnections(listener);
+    const unsubState = subscribeSshState(listener);
+    return () => {
+      unsubConfig();
+      unsubState();
+    };
+  },
+  NewDialog: NewSshConnectionModal,
+  // 点击连接条目 → 会话视图（自动连接 + 终端/SFTP 面板）
+  renderItem: (item) => <SshSessionView key={item.id} connId={item.id} />,
+  // 右键菜单：编辑 / 断开 / 删除连接
+  contextMenuItems: (item) => {
+    if (!loadSshConnection(item.id)) return null;
+    return [
+      { label: '编辑连接', kind: 'dialog' },
+      {
+        label: '断开连接',
+        onSelect: () => {
+          void window.yolen.disconnectSsh(item.id);
+          if (getCurrentSshId() === item.id) setCurrentSshId(null);
+        }
+      },
+      {
+        label: '删除连接',
+        danger: true,
+        onSelect: () => {
+          void window.yolen.disconnectSsh(item.id);
+          deleteSshConnection(item.id);
+        }
+      }
+    ];
+  },
+  // 右键「编辑连接」弹窗（预填连接配置）
+  renderContextDialog: (item, onClose) => {
+    const connection = loadSshConnection(item.id);
+    return connection ? <NewSshConnectionModal initial={connection} onClose={onClose} /> : null;
+  }
+};

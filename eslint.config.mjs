@@ -1,0 +1,50 @@
+import js from '@eslint/js'
+import tseslint from 'typescript-eslint'
+import reactHooks from 'eslint-plugin-react-hooks'
+import reactRefresh from 'eslint-plugin-react-refresh'
+import prettier from 'eslint-config-prettier'
+import globals from 'globals'
+
+export default tseslint.config(
+  { ignores: ['out/**', 'dist/**', 'node_modules/**', 'drivers/**', 'backup/**'] },
+
+  // 主进程 / preload / 共享层 / 构建配置：Node 环境
+  {
+    files: ['src/main/**/*.ts', 'src/preload/**/*.ts', 'src/shared/**/*.ts', 'electron.vite.config.mts', 'scripts/**/*.{mjs,js}'],
+    languageOptions: { globals: globals.node }
+  },
+
+  // 渲染进程：浏览器环境
+  {
+    files: ['src/renderer/**/*.{ts,tsx}'],
+    languageOptions: { globals: globals.browser }
+  },
+
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+
+  {
+    files: ['**/*.{ts,tsx}'],
+    plugins: {
+      'react-hooks': reactHooks,
+      'react-refresh': reactRefresh
+    },
+    rules: {
+      ...reactHooks.configs.recommended.rules,
+      // effect 内同步初始化 UI 状态（如自动连接开始态、配置缺失提示）是合法模式，
+      // 该规则（react-hooks v6 新增）误报率过高：降为警告，保留可见性但不阻塞门禁
+      'react-hooks/set-state-in-effect': 'warn',
+      // 只允许导出组件与常量；Provider 同时导出 hook / 工具函数（context 惯用模式）
+      'react-refresh/only-export-components': [
+        'warn',
+        {
+          allowConstantExport: true,
+          allowExportNames: ['useTheme', 'useSettings', 'getStoredSettings', 'useItem']
+        }
+      ]
+    }
+  },
+
+  // Prettier 规则兜底，关闭与格式化冲突的 ESLint 规则
+  prettier
+)

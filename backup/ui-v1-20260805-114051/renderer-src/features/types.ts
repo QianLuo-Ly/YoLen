@@ -1,0 +1,117 @@
+import type { ComponentType, ReactElement, ReactNode } from 'react';
+import type { ModuleDefinition, ModuleItem } from '@shared/types';
+
+/** 侧栏树重载事件：模块在数据变更后触发（如选定数据库后刷新并展开该节点） */
+export const SIDEBAR_RELOAD_EVENT = 'yolen:sidebar-reload';
+
+/** 叶子内容打开事件：模块双击叶子节点（如表）后触发，通知内容区渲染真实视图 */
+export const LEAF_OPEN_EVENT = 'yolen:leaf-open';
+
+/** 跨模块联动：打开 API 模块并选中指定请求（detail: 请求 id） */
+export const OPEN_API_REQUEST_EVENT = 'yolen:open-api-request';
+
+/** 已打开的表标签（双击表后保留在顶部标签栏，可切换回看） */
+export interface TableTab {
+  id: string;
+  connId: string;
+  database: string;
+  /** PostgreSQL 的 schema（MySQL 为空字符串） */
+  schema: string;
+  table: string;
+  /** 标签栏显示的标题（表名） */
+  label: string;
+}
+
+/**
+ * 从表节点 id 解析标签。格式：
+ * - MySQL：table|connId|database||table（schema 段为空）
+ * - PostgreSQL：table|connId|database|schema|table
+ */
+export function parseTableTab(id: string): Omit<TableTab, 'id' | 'label'> | null {
+  const [, connId, database, schema = '', table] = id.split('|');
+  if (!connId || !database || !table) return null;
+  return { connId, database, schema, table };
+}
+
+/** 侧栏右键菜单项 */
+export interface ContextMenuItem {
+  label: string;
+  /** 危险操作（删除等）用红色标示 */
+  danger?: boolean;
+  /** 'dialog'：点击后由 Sidebar 渲染 renderContextDialog；否则直接执行 onSelect */
+  kind?: 'dialog';
+  onSelect?: () => void;
+}
+
+/**
+ * 渲染进程使用的模块元数据：在共享的 ModuleDefinition 之上扩展 UI 信息。
+ * 业务数据（key/label/items）与 UI（icon）分离：共享层不依赖 React，
+ * UI 增强只存在于渲染进程。
+ */
+export interface ModuleMeta extends ModuleDefinition {
+  icon: ReactElement;
+  /**
+   * 可选：模块自定义条目内容渲染器。
+   * 返回 ReactNode 时右侧大窗口渲染该内容（如设置面板、API 请求编辑器）；
+   * 返回 null 时回退到默认占位视图。
+   */
+  renderItem?: (item: ModuleItem) => ReactNode;
+  /**
+   * 可选：动态条目源（如用户保存的请求 / 数据库连接）。
+   * 返回 null 或未定义时回退到静态 items。
+   */
+  getDynamicItems?: () => ModuleItem[] | null;
+  /**
+   * 可选：条目变更订阅（新增 / 保存 / 删除后通知侧栏刷新）。
+   * 返回取消订阅函数。
+   */
+  subscribeItems?: (listener: () => void) => () => void;
+  /**
+   * 可选：「+」新建按钮行为。返回新条目的 id（App 会自动选中）；
+   * 返回 null 表示仅清空选中。
+   */
+  onNew?: () => string | null;
+  /**
+   * 可选：新建对话框组件（优先于 onNew 使用）。
+   * 打开时渲染弹窗，onClose(id) 传入新条目 id 供 App 选中。
+   */
+  NewDialog?: ComponentType<{ onClose: (id?: string) => void }>;
+  /**
+   * 可选：侧栏头部下方的自定义区块（如数据库模块的驱动安装状态）。
+   */
+  renderSidebarExtra?: () => ReactNode;
+  /**
+   * 可选：异步加载树形子节点（展开箭头触发）。
+   * 返回 null 表示该节点无子节点（叶子）。
+   */
+  loadChildren?: (item: ModuleItem) => Promise<ModuleItem[] | null>;
+  /**
+   * 可选：渲染不在顶层 items 中的选中条目（如树形叶子节点）。
+   * 返回 null 时回退到默认空状态。
+   */
+  renderSelected?: (id: string) => ReactNode;
+  /**
+   * 可选：侧栏条目行内右侧的操作按钮（如数据库连接上的「选择数据库」）。
+   * 返回 ReactNode 渲染在条目文字右侧；不定义则不渲染。
+   */
+  renderItemAction?: (item: ModuleItem) => ReactNode;
+  /**
+   * 可选：条目双击行为（如双击数据库连接/库节点 → 自动连接并展开加载）。
+   * 由模块自行处理（可 dispatch SIDEBAR_RELOAD_EVENT 让侧栏展开重载）。
+   */
+  onDoubleClick?: (item: ModuleItem) => void;
+  /**
+   * 可选：条目图标（渲染在条目左侧，替代默认状态点）。
+   * 如数据库连接条目显示数据库 logo。
+   */
+  renderItemIcon?: (item: ModuleItem) => ReactNode;
+  /**
+   * 可选：条目右键菜单项。返回 null/空数组则不显示菜单。
+   * kind='dialog' 的项点击后渲染 renderContextDialog。
+   */
+  contextMenuItems?: (item: ModuleItem) => ContextMenuItem[] | null;
+  /**
+   * 可选：右键菜单 'dialog' 项对应的弹窗渲染（如编辑连接弹窗）。
+   */
+  renderContextDialog?: (item: ModuleItem, onClose: () => void) => ReactNode;
+}

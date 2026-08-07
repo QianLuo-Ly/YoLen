@@ -1,0 +1,215 @@
+import { ipcRenderer } from 'electron';
+import {
+  IpcChannels,
+  type ApiFileResult,
+  type ApiImportResult,
+  type ApiRequestData,
+  type ApiRequestItem,
+  type ApiResponseResult,
+  type AppChangelogResult,
+  type AppInfo,
+  type DbConnectionConfig,
+  type DbConnectResult,
+  type DbCreateResult,
+  type DbDdlResult,
+  type DbFieldsResult,
+  type DbKind,
+  type DbListResult,
+  type DbQueryOptions,
+  type DbQueryResult,
+  type DbTableCommentResult,
+  type EsWriteResult,
+  type KeyValuePair,
+  type MongoWriteOp,
+  type MongoWriteResult,
+  type SshConnectResult,
+  type SshConnectionConfig,
+  type SshEvent,
+  type SftpItem,
+  type SftpResult,
+  type SseEvent,
+  type TitleBarThemeColors,
+  type WebSocketEvent
+} from '../shared/types';
+
+/**
+ * preload 暴露给渲染进程的 API。
+ * 类型由 shared/types 约束，保证主进程 / preload / 渲染进程三方一致。
+ */
+export const api = {
+  platform: process.platform,
+  versions: {
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node
+  },
+  /** 获取应用信息（版本等，来自主进程） */
+  getAppInfo: (): Promise<AppInfo> => ipcRenderer.invoke(IpcChannels.APP_GET_INFO),
+  /** 获取更新日志（CHANGELOG.md 内容） */
+  getChangelog: (): Promise<AppChangelogResult> =>
+    ipcRenderer.invoke(IpcChannels.APP_GET_CHANGELOG),
+  /** 更新 Windows 系统窗口按钮 overlay 配色（跟随主题切换） */
+  setTitleBarTheme: (colors: TitleBarThemeColors): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.WINDOW_SET_TITLEBAR_THEME, colors),
+  /** 读取主进程键值存储（userData 文件，跨 origin 持久，localStorage 双写备份） */
+  loadStore: (key: string): Promise<unknown> => ipcRenderer.invoke(IpcChannels.STORE_LOAD, key),
+  /** 写入主进程键值存储（userData 文件，跨 origin 持久） */
+  saveStore: (key: string, value: unknown): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.STORE_SAVE, key, value),
+  /** 发送 HTTP 请求（主进程执行，规避 CORS） */
+  sendApiRequest: (request: ApiRequestData): Promise<ApiResponseResult> =>
+    ipcRenderer.invoke(IpcChannels.API_SEND_REQUEST, request),
+  /** 导出请求到 JSON 文件（保存对话框） */
+  exportApiRequest: (data: ApiRequestItem): Promise<ApiFileResult> =>
+    ipcRenderer.invoke(IpcChannels.API_EXPORT_REQUEST, data),
+  /** 从 JSON 文件导入请求（打开对话框） */
+  importApiRequest: (): Promise<ApiImportResult> =>
+    ipcRenderer.invoke(IpcChannels.API_IMPORT_REQUEST),
+  /** 建立 WebSocket 连接（connectionId 供多面板独立连接） */
+  connectWebSocket: (url: string, connectionId: string): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.WS_CONNECT, url, connectionId),
+  /** 通过已建立的 WebSocket 发送消息 */
+  sendWebSocket: (connectionId: string, data: string): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.WS_SEND, connectionId, data),
+  /** 关闭 WebSocket 连接 */
+  closeWebSocket: (connectionId: string): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.WS_CLOSE, connectionId),
+  /** 订阅 WebSocket 事件推送（按 connectionId 区分面板），返回取消订阅函数 */
+  onWebSocketEvent: (listener: (event: WebSocketEvent) => void): (() => void) => {
+    const handler = (_event: unknown, payload: WebSocketEvent) => listener(payload);
+    ipcRenderer.on(IpcChannels.WS_EVENT, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.WS_EVENT, handler);
+  },
+  /** 建立 SSE 连接（主进程 fetch 流式转发，规避 CORS；connectionId 供多面板区分） */
+  connectSse: (url: string, headers: KeyValuePair[], connectionId: string): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke(IpcChannels.SSE_CONNECT, url, headers, connectionId),
+  /** 关闭 SSE 连接 */
+  closeSse: (connectionId: string): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.SSE_CLOSE, connectionId),
+  /** 订阅 SSE 事件推送（按 connectionId 区分面板），返回取消订阅函数 */
+  onSseEvent: (listener: (event: SseEvent) => void): (() => void) => {
+    const handler = (_event: unknown, payload: SseEvent) => listener(payload);
+    ipcRenderer.on(IpcChannels.SSE_EVENT, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.SSE_EVENT, handler);
+  },
+  /** 测试数据库连接 */
+  testDb: (config: DbConnectionConfig): Promise<DbConnectResult> =>
+    ipcRenderer.invoke(IpcChannels.DB_TEST, config),
+  /** 下载/就绪数据库驱动到统一管理目录 */
+  ensureDbDriver: (kind: DbKind): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.DB_ENSURE_DRIVER, kind),
+  /** 列出已安装的数据库驱动 */
+  listDbDrivers: (): Promise<DbKind[]> => ipcRenderer.invoke(IpcChannels.DB_LIST_DRIVERS),
+  /** 列出连接下的数据库 */
+  listDbDatabases: (id: string): Promise<DbListResult> =>
+    ipcRenderer.invoke(IpcChannels.DB_LIST_DATABASES, id),
+  /** 列出数据库下的表 */
+  listDbTables: (id: string, database: string): Promise<DbListResult> =>
+    ipcRenderer.invoke(IpcChannels.DB_LIST_TABLES, id, database),
+  /** 列出表的字段（名称 / 类型 / 注释）；schema 仅 PostgreSQL 使用 */
+  listDbFields: (
+    id: string,
+    database: string,
+    table: string,
+    schema?: string
+  ): Promise<DbFieldsResult> =>
+    ipcRenderer.invoke(IpcChannels.DB_LIST_FIELDS, id, database, table, schema),
+  /** 获取表注释（标签栏在表名旁展示）；schema 仅 PostgreSQL 使用 */
+  getDbTableComment: (
+    id: string,
+    database: string,
+    table: string,
+    schema?: string
+  ): Promise<DbTableCommentResult> =>
+    ipcRenderer.invoke(IpcChannels.DB_GET_TABLE_COMMENT, id, database, table, schema),
+  /** 获取表 DDL（建表语句）；schema 仅 PostgreSQL 使用 */
+  getDbDdl: (id: string, database: string, table: string, schema?: string): Promise<DbDdlResult> =>
+    ipcRenderer.invoke(IpcChannels.DB_GET_DDL, id, database, table, schema),
+  /** 加密敏感字符串（连接密码，safeStorage） */
+  encryptSecret: (plain: string): Promise<string> =>
+    ipcRenderer.invoke(IpcChannels.DB_ENCRYPT_SECRET, plain),
+  /** 解密敏感字符串 */
+  decryptSecret: (value: string): Promise<string> =>
+    ipcRenderer.invoke(IpcChannels.DB_DECRYPT_SECRET, value),
+  /** 建立数据库连接（连接常驻主进程） */
+  connectDb: (config: DbConnectionConfig): Promise<DbConnectResult> =>
+    ipcRenderer.invoke(IpcChannels.DB_CONNECT, config),
+  /** 查询连接是否已建立（切换表标签时避免重复自动连接） */
+  isDbConnected: (id: string): Promise<boolean> =>
+    ipcRenderer.invoke(IpcChannels.DB_IS_CONNECTED, id),
+  /** 断开数据库连接 */
+  disconnectDb: (id: string): Promise<void> => ipcRenderer.invoke(IpcChannels.DB_DISCONNECT, id),
+  /** 新建数据库（MySQL/PG 建库、MongoDB 建集合隐式建库、ES 建索引） */
+  createDb: (id: string, name: string): Promise<DbCreateResult> =>
+    ipcRenderer.invoke(IpcChannels.DB_CREATE_DATABASE, id, name),
+  /** MongoDB 文档写操作（insert / update / delete） */
+  mongoWrite: (
+    id: string,
+    op: MongoWriteOp,
+    db: string,
+    collection: string,
+    payload: unknown
+  ): Promise<MongoWriteResult> =>
+    ipcRenderer.invoke(IpcChannels.DB_MONGO_WRITE, id, op, db, collection, payload),
+  /** Elasticsearch 文档写操作（index / update / delete / deleteIndex） */
+  esWrite: (
+    id: string,
+    op: 'insert' | 'update' | 'delete' | 'deleteIndex',
+    index: string,
+    payload: unknown
+  ): Promise<EsWriteResult> => ipcRenderer.invoke(IpcChannels.DB_ES_WRITE, id, op, index, payload),
+  /** 在已连接的数据库上执行 SQL；context 供非关系型使用（mongodb=db|collection，es=index）；options 供分页 */
+  queryDb: (
+    id: string,
+    sql: string,
+    context?: string,
+    options?: DbQueryOptions
+  ): Promise<DbQueryResult> => ipcRenderer.invoke(IpcChannels.DB_QUERY, id, sql, context, options),
+  /** 测试 SSH 连接 */
+  testSsh: (config: SshConnectionConfig): Promise<SshConnectResult> =>
+    ipcRenderer.invoke(IpcChannels.SSH_TEST, config),
+  /** 建立 SSH 连接（连接常驻主进程） */
+  connectSsh: (config: SshConnectionConfig): Promise<SshConnectResult> =>
+    ipcRenderer.invoke(IpcChannels.SSH_CONNECT, config),
+  /** 查询 SSH 连接是否已建立 */
+  isSshConnected: (connId: string): Promise<boolean> =>
+    ipcRenderer.invoke(IpcChannels.SSH_IS_CONNECTED, connId),
+  /** 断开 SSH 连接 */
+  disconnectSsh: (connId: string): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.SSH_DISCONNECT, connId),
+  /** 启动 SSH 交互 shell 会话 */
+  startSshShell: (connId: string): Promise<SshConnectResult> =>
+    ipcRenderer.invoke(IpcChannels.SSH_SHELL_START, connId),
+  /** 写入 shell 输入（stdin） */
+  sshShellInput: (connId: string, data: string): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.SSH_SHELL_INPUT, connId, data),
+  /** 调整 shell 终端尺寸 */
+  sshShellResize: (connId: string, rows: number, cols: number): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.SSH_SHELL_RESIZE, connId, rows, cols),
+  /** 订阅 SSH 会话事件推送，返回取消订阅函数 */
+  onSshEvent: (listener: (event: SshEvent) => void): (() => void) => {
+    const handler = (_event: unknown, payload: SshEvent) => listener(payload);
+    ipcRenderer.on(IpcChannels.SSH_EVENT, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.SSH_EVENT, handler);
+  },
+  /** SFTP 列出远程目录 */
+  sftpList: (connId: string, path: string): Promise<SftpResult<SftpItem[]>> =>
+    ipcRenderer.invoke(IpcChannels.SFTP_LIST, connId, path),
+  /** SFTP 上传本地文件到远程（主进程弹选择框） */
+  sftpUpload: (connId: string, remoteDir: string): Promise<SftpResult<{ uploaded: number }>> =>
+    ipcRenderer.invoke(IpcChannels.SFTP_UPLOAD, connId, remoteDir),
+  /** SFTP 下载远程文件到本地（主进程弹保存框） */
+  sftpDownload: (
+    connId: string,
+    remotePath: string
+  ): Promise<SftpResult<{ savedTo: string } | null>> =>
+    ipcRenderer.invoke(IpcChannels.SFTP_DOWNLOAD, connId, remotePath),
+  /** SFTP 删除远程文件/空目录 */
+  sftpDelete: (connId: string, item: SftpItem): Promise<SftpResult<null>> =>
+    ipcRenderer.invoke(IpcChannels.SFTP_DELETE, connId, item),
+  /** SFTP 新建远程目录 */
+  sftpMkdir: (connId: string, path: string): Promise<SftpResult<null>> =>
+    ipcRenderer.invoke(IpcChannels.SFTP_MKDIR, connId, path)
+} as const;
+
+export type YolenApi = typeof api;

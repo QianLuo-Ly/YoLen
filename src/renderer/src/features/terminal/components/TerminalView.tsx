@@ -1,0 +1,206 @@
+import { useEffect, useRef, useState } from 'react';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
+import { REPRODUCE_API_EVENT, type ReproduceApiPayload } from '@/features/types';
+import { extractTraceId, parseLogRequest } from '../parseLog';
+
+interface Props {
+  connId: string;
+}
+
+/** 右键菜单状态：位置 + 鼠标所在行的文本 */
+interface CtxMenuState {
+  x: number;
+  y: number;
+  text: string;
+}
+
+/** 剥离控制字符与转义序列（提示行防注入：远端输出不能伪造状态行/超链接） */
+function sanitizeLine(text: string): string {
+  let out = '';
+  let skipEsc = false;
+  for (const ch of text) {
+    const code = ch.charCodeAt(0);
+    // ESC 开头：跳过整个转义序列（含 CSI 序列与 OSC 等，直到可打印字符结束）
+    if (skipEsc) {
+      if (code >= 0x20 && code < 0x7f) skipEsc = false;
+      continue;
+    }
+    if (ch === '\u001b') {
+      skipEsc = true;
+      continue;
+    }
+    // 跳过其余 C0 控制字符（保留 Tab/换行/回车）
+    if (code < 0x20 && ch !== '\t' && ch !== '\n' && ch !== '\r') continue;
+    if (code === 0x7f) continue;
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * xterm.js 终端组件：渲染 SSH shell 输出 + 键盘输入转发 + 日志行右键菜单。
+ * 右键日志行可：复制该行 / 复制 traceID / 复现为 API 请求（跨模块联动）。
+ * 会话生命周期由主进程管理；组件卸载只清理本地终端实例。
+ * 注意：父组件切换视图时用 CSS 隐藏（display:none）而非卸载，
+ * 保持 xterm 实例常驻，切回时 ResizeObserver 自动恢复尺寸。
+ */
+export function TerminalView({ connId }: Props) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const [menu, setMenu] = useState<CtxMenuState | null>(null);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const term = new Terminal({
+      cursorBlink: true,
+      fontSize: 13,
+      fontFamily: "'Cascadia Code', 'Consolas', 'Menlo', monospace",
+      scrollback: 5000,
+      // 终端固定深色（输出颜色在浅色下不可读）
+      theme: {
+        background: '#1e1e1e',
+        foreground: '#cccccc',
+        cursor: '#38bdf8',
+        selectionBackground: 'rgba(56, 189, 248, 0.25)'
+      }
+    });
+    termRef.current = term;
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(container);
+    try {
+      fit.fit();
+    } catch {
+      // 容器尺寸不可用时忽略，ResizeObserver 稍后触发
+    }
+
+    // SSH 事件推送：输出写入终端，状态/错误以灰/红提示行展示（提示行剥离控制字符防注入）
+    const unsubscribe = window.yolen.onSshEvent((event) => {
+      if (event.connId !== connId) return;
+      if (event.type === 'data' && event.data) {
+        term.write(event.data);
+      } else if (event.type === 'status') {
+        term.writeln(`\r\n\x1b[90m[${sanitizeLine(event.data ?? '')}]\x1b[0m`);
+      } else if (event.type === 'error') {
+        term.writeln(`\r\n\x1b[91m[${sanitizeLine(event.data ?? '')}]\x1b[0m`);
+      } else if (event.type === 'exit') {
+        term.writeln(`\r\n\x1b[90m[${sanitizeLine(event.data ?? '')}]\x1b[0m`);
+      }
+    });
+
+    // 键盘输入 → 主进程 shell stdin
+    const disposeData = term.onData((data) => {
+      void window.yolen.sshShellInput(connId, data);
+    });
+
+    // 尺寸变化 → fit + 通知主进程调整 shell 行列
+    const resizeObserver = new ResizeObserver(() => {
+      try {
+        fit.fit();
+        void window.yolen.sshShellResize(connId, term.rows, term.cols);
+      } catch {
+        // 容器不可见（display:none）时忽略
+      }
+    });
+    resizeObserver.observe(container);
+
+    // 初始尺寸同步（首次 fit 后通知主进程）
+    try {
+      void window.yolen.sshShellResize(connId, term.rows, term.cols);
+    } catch {
+      // 忽略
+    }
+
+    return () => {
+      resizeObserver.disconnect();
+      disposeData.dispose();
+      unsubscribe();
+      termRef.current = null;
+      term.dispose();
+    };
+  }, [connId]);
+
+  // 右键菜单关闭：点击任意处 / Esc
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(null);
+    };
+    const onAnyClick = () => setMenu(null);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('click', onAnyClick);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('click', onAnyClick);
+    };
+  }, [menu]);
+
+  /** 取鼠标所在 buffer 行的文本（DOM 坐标 → 视口行 → buffer 行，剥离残余颜色转义） */
+  const getLineText = (e: React.MouseEvent): string => {
+    const term = termRef.current;
+    if (!term) return '';
+    const rect = term.element?.getBoundingClientRect();
+    if (!rect || rect.height === 0) return '';
+    const cellHeight = rect.height / term.rows;
+    const viewportRow = Math.floor((e.clientY - rect.top) / cellHeight) + 1;
+    const buffer = term.buffer.active;
+    const lineIndex = buffer.viewportY + viewportRow - 1;
+    const line = buffer.getLine(lineIndex);
+    if (!line) return '';
+    // 剥离残余颜色转义序列（ESLint no-control-regex 禁止字面控制字符，用 fromCharCode 构造）
+    const esc = String.fromCharCode(27);
+    return line.translateToString(true).replace(new RegExp(`${esc}\\[[0-9;]*m`, 'g'), '');
+  };
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const text = getLineText(e);
+    if (!text.trim()) return;
+    setMenu({ x: e.clientX, y: e.clientY, text });
+  };
+
+  const copy = (text: string) => {
+    void navigator.clipboard.writeText(text);
+    setMenu(null);
+  };
+
+  const reproduceApi = (method: string, url: string) => {
+    const payload: ReproduceApiPayload = { method, url, name: `${method} ${url}` };
+    window.dispatchEvent(new CustomEvent(REPRODUCE_API_EVENT, { detail: payload }));
+    setMenu(null);
+  };
+
+  // 菜单打开时解析一次（行内容固定）
+  const traceId = menu ? extractTraceId(menu.text) : null;
+  const logRequest = menu ? parseLogRequest(menu.text) : null;
+
+  return (
+    <>
+      <div ref={containerRef} className="ssh-terminal" onContextMenu={handleContextMenu} />
+      {menu && (
+        <div className="ctx-menu terminal-ctx-menu" style={{ left: menu.x, top: menu.y }}>
+          <button className="ctx-menu-item" onClick={() => copy(menu.text.trim())}>
+            复制该行
+          </button>
+          {traceId && (
+            <button className="ctx-menu-item" onClick={() => copy(traceId)}>
+              复制 traceID
+            </button>
+          )}
+          {logRequest && (
+            <button
+              className="ctx-menu-item"
+              onClick={() => reproduceApi(logRequest.method, logRequest.url)}
+            >
+              复现为 API 请求
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}

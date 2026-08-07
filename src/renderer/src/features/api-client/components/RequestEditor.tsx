@@ -1,0 +1,320 @@
+import { useState } from 'react';
+import type {
+  ApiAssertion,
+  ApiAssertionResult,
+  ApiAuth,
+  ApiRequestBody,
+  ApiRequestData,
+  ApiRequestItem,
+  ApiResponseResult,
+  HttpMethod,
+  KeyValuePair
+} from '@shared/types';
+import { Select, type SelectOption } from '@/components/ui/Select';
+import { KeyValueTable } from './KeyValueTable';
+import { BodyEditor } from './BodyEditor';
+import { AuthPanel } from './AuthPanel';
+import { TestsEditor } from './TestsEditor';
+import { LoadTestModal } from './LoadTestModal';
+import { ResponseView } from './ResponseView';
+import { CodeGenModal } from './CodeGenModal';
+import { CodeIcon, CopyIcon, DownloadIcon, GaugeIcon, TrashIcon } from '@/components/icons';
+import { METHOD_COLOR } from '../methodColor';
+import { deleteRequest, loadEnvVars, resolveEnvText, saveRequest, addHistory } from '../store';
+import { runAssertions } from '../tests';
+import { showToast } from '@/utils/toast';
+import { genCurl } from '../genCode';
+
+interface Props {
+  request: ApiRequestItem;
+}
+
+type EditorTab = 'params' | 'headers' | 'body' | 'auth' | 'tests';
+
+const METHOD_OPTIONS: SelectOption[] = (
+  ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'] as HttpMethod[]
+).map((m) => ({ value: m, label: m }));
+
+const TABS: { key: EditorTab; label: string }[] = [
+  { key: 'params', label: 'Params' },
+  { key: 'headers', label: 'Headers' },
+  { key: 'body', label: 'Body' },
+  { key: 'auth', label: 'Auth' },
+  { key: 'tests', label: 'Tests' }
+];
+
+/** 断言的人类可读描述（结果展示用） */
+function describeAssertion(a: ApiAssertion): string {
+  switch (a.type) {
+    case 'status':
+      return `状态码等于 ${a.target}`;
+    case 'jsonPathExists':
+      return `JSON 字段 ${a.target} 存在`;
+    case 'jsonPathEquals':
+      return `JSON 字段 ${a.target} 等于 ${a.expected ?? ''}`;
+    case 'bodyContains':
+      return `Body 包含「${a.target}」`;
+    case 'bodyMatches':
+      return `Body 匹配 /${a.target}/`;
+    default:
+      return a.type;
+  }
+}
+
+/** 请求编辑器：方法 / URL / 发送 + Params / Headers / Body + 保存删除 */
+export function RequestEditor({ request }: Props) {
+  const [name, setName] = useState(request.name);
+  const [method, setMethod] = useState<HttpMethod>(request.method);
+  const [url, setUrl] = useState(request.url);
+  const [params, setParams] = useState<KeyValuePair[]>(request.params);
+  const [headers, setHeaders] = useState<KeyValuePair[]>(request.headers);
+  const [body, setBody] = useState<ApiRequestBody>(request.body);
+  const [auth, setAuth] = useState<ApiAuth>(request.auth ?? { type: 'none' });
+  const [tests, setTests] = useState<ApiAssertion[]>(request.tests ?? []);
+  const [assertionResults, setAssertionResults] = useState<ApiAssertionResult[]>([]);
+  const [tab, setTab] = useState<EditorTab>('params');
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<ApiResponseResult | null>(null);
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [loadTestOpen, setLoadTestOpen] = useState(false);
+
+  // 当前请求快照（供生成代码 / 导出用）
+  const currentRequest: ApiRequestItem = {
+    id: request.id,
+    name: name.trim() || '未命名请求',
+    kind: request.kind,
+    method,
+    url,
+    params,
+    headers,
+    body,
+    auth,
+    tests
+  };
+
+  const copyAsCurl = async () => {
+    try {
+      await navigator.clipboard.writeText(genCurl(currentRequest));
+      showToast('curl 命令已复制');
+    } catch {
+      showToast('复制失败', 'error');
+    }
+  };
+
+  const handleExport = async () => {
+    try {
+      const res = await window.yolen.exportApiRequest(currentRequest);
+      if (res.ok) showToast(`已导出到 ${res.path}`);
+      else showToast(res.error ?? '导出失败', 'error');
+    } catch (err) {
+      showToast(`导出失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  };
+
+  // 已启用的参数 / 头数量（标签上显示彩色计数徽标）
+  const activeHeadersCount = headers.filter((h) => h.enabled).length;
+  const activeParamsCount = params.filter((p) => p.enabled).length;
+
+  /** 构建发送用的请求：将 {{key}} 环境变量占位符替换为实际值（发送与压测共用） */
+  const buildResolvedRequest = (): ApiRequestData => {
+    const vars = loadEnvVars();
+    const resolveAuth = (a: ApiAuth | undefined): ApiAuth | undefined => {
+      if (!a) return undefined;
+      return {
+        ...a,
+        basic: a.basic
+          ? {
+              username: resolveEnvText(a.basic.username, vars),
+              password: resolveEnvText(a.basic.password, vars)
+            }
+          : undefined,
+        bearer: a.bearer ? { token: resolveEnvText(a.bearer.token, vars) } : undefined,
+        apikey: a.apikey
+          ? {
+              ...a.apikey,
+              key: resolveEnvText(a.apikey.key, vars),
+              value: resolveEnvText(a.apikey.value, vars)
+            }
+          : undefined
+      };
+    };
+    return {
+      method,
+      url: resolveEnvText(url, vars),
+      params: params.map((p) => ({ ...p, value: resolveEnvText(p.value, vars) })),
+      headers: headers.map((h) => ({ ...h, value: resolveEnvText(h.value, vars) })),
+      body: {
+        ...body,
+        content:
+          body.type === 'json' || body.type === 'text'
+            ? resolveEnvText(body.content, vars)
+            : body.content
+      },
+      auth: resolveAuth(auth)
+    };
+  };
+
+  const handleSend = async () => {
+    if (!url) return;
+    setLoading(true);
+    try {
+      const res = await window.yolen.sendApiRequest(buildResolvedRequest());
+      setResult(res);
+      // 发送完成后执行断言校验
+      setAssertionResults(runAssertions(tests, res));
+    } finally {
+      setLoading(false);
+      // 发送完成（无论成败）记录历史快照，供一键恢复重试
+      addHistory(currentRequest);
+    }
+  };
+
+  const handleSave = () => {
+    saveRequest({
+      id: request.id,
+      kind: request.kind,
+      name: name.trim() || '未命名请求',
+      method,
+      url,
+      params,
+      headers,
+      body,
+      auth,
+      tests,
+      collectionId: request.collectionId // 保留所属分组
+    });
+  };
+
+  const handleDelete = () => {
+    deleteRequest(request.id);
+  };
+
+  return (
+    <div className="request-editor">
+      <div className="request-bar">
+        <input
+          className="request-name"
+          value={name}
+          placeholder="请求名称"
+          onChange={(e) => setName(e.target.value)}
+        />
+        <div className="request-method" data-method={method}>
+          <Select
+            value={method}
+            onChange={(v) => setMethod(v as HttpMethod)}
+            options={METHOD_OPTIONS}
+            optionColors={METHOD_COLOR}
+            ariaLabel="请求方法"
+          />
+        </div>
+        <input
+          className="request-url"
+          value={url}
+          placeholder="https://api.example.com/path"
+          spellCheck={false}
+          onChange={(e) => setUrl(e.target.value)}
+        />
+        <button className="btn-send" disabled={loading || !url} onClick={handleSend}>
+          {loading ? '发送中…' : '发送'}
+        </button>
+        <button className="btn-save" onClick={handleSave}>
+          保存
+        </button>
+        <button className="btn-delete" title="删除请求" onClick={handleDelete}>
+          删除
+        </button>
+      </div>
+
+      {/* 工具行：URL 与 Headers 之间的一排扩展按钮 */}
+      <div className="request-tools">
+        <button
+          className="btn-tool"
+          title="压测：并发请求性能测试"
+          onClick={() => setLoadTestOpen(true)}
+        >
+          <GaugeIcon size={13} /> 压测
+        </button>
+        <button className="btn-tool" title="复制为 curl 命令" onClick={copyAsCurl}>
+          <CopyIcon size={13} /> 复制为 curl
+        </button>
+        <button className="btn-tool" title="生成代码片段" onClick={() => setCodeOpen(true)}>
+          <CodeIcon size={13} /> 生成代码
+        </button>
+        <button className="btn-tool" title="导出请求到 JSON 文件" onClick={handleExport}>
+          <DownloadIcon size={13} /> 导出
+        </button>
+        <button
+          className="btn-tool"
+          title="清空响应结果"
+          onClick={() => {
+            setResult(null);
+            setAssertionResults([]);
+            showToast('响应已清空');
+          }}
+        >
+          <TrashIcon size={13} /> 清空响应
+        </button>
+      </div>
+
+      <div className="request-tabs">
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            className={`request-tab${tab === t.key ? ' active' : ''}`}
+            onClick={() => setTab(t.key)}
+          >
+            {t.label}
+            {t.key === 'headers' && activeHeadersCount > 0 && (
+              <span className="tab-count">{activeHeadersCount}</span>
+            )}
+            {t.key === 'params' && activeParamsCount > 0 && (
+              <span className="tab-count">{activeParamsCount}</span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      <div className="request-tab-content">
+        {tab === 'params' && (
+          <KeyValueTable
+            pairs={params}
+            onChange={setParams}
+            keyPlaceholder="参数名"
+            valuePlaceholder="值"
+          />
+        )}
+        {tab === 'headers' && (
+          <KeyValueTable
+            pairs={headers}
+            onChange={setHeaders}
+            keyPlaceholder="Header 名"
+            valuePlaceholder="值"
+          />
+        )}
+        {tab === 'body' && <BodyEditor body={body} onChange={setBody} />}
+        {tab === 'auth' && <AuthPanel auth={auth} onChange={setAuth} />}
+        {tab === 'tests' && <TestsEditor tests={tests} onChange={setTests} />}
+      </div>
+
+      <ResponseView result={result} loading={loading} />
+
+      {/* 断言结果：发送后自动校验，展示通过/失败 */}
+      {assertionResults.length > 0 && (
+        <div className="assertion-results">
+          {assertionResults.map((r) => (
+            <div key={r.assertion.id} className={`assertion-row ${r.passed ? 'passed' : 'failed'}`}>
+              <span className="assertion-mark">{r.passed ? '✓' : '✗'}</span>
+              <span className="assertion-desc">{describeAssertion(r.assertion)}</span>
+              <span className="assertion-actual">{r.error ?? `实际：${r.actual}`}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {codeOpen && <CodeGenModal request={currentRequest} onClose={() => setCodeOpen(false)} />}
+      {loadTestOpen && (
+        <LoadTestModal request={buildResolvedRequest()} onClose={() => setLoadTestOpen(false)} />
+      )}
+    </div>
+  );
+}

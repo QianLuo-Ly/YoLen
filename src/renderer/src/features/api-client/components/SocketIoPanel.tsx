@@ -1,0 +1,224 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Socket } from 'socket.io-client';
+import { io } from 'socket.io-client';
+import type { SocketIoMessage, SocketIoStatus } from '@shared/types';
+import { loadEnvVars, resolveEnvText } from '../store';
+
+interface Props {
+  url: string;
+  onChange: (patch: { url?: string }) => void;
+}
+
+/** 默认订阅的事件（连接生命周期） */
+const DEFAULT_EVENTS = ['connect', 'disconnect', 'connect_error', 'error', 'message'];
+
+/**
+ * Socket.IO 面板：URL + 连接/断开 + 订阅事件 + 发送事件，消息列表展示。
+ * 使用 socket.io-client（渲染层直连，无需主进程转发）。
+ */
+export function SocketIoPanel({ url, onChange }: Props) {
+  const [status, setStatus] = useState<SocketIoStatus>('idle');
+  const [messages, setMessages] = useState<SocketIoMessage[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [subscribeEvents, setSubscribeEvents] = useState<string[]>(['message']);
+  const [eventDraft, setEventDraft] = useState('');
+  const [sendEvent, setSendEvent] = useState('message');
+  const [sendData, setSendData] = useState('');
+  const socketRef = useRef<Socket | null>(null);
+
+  // 断开时清理
+  useEffect(
+    () => () => {
+      socketRef.current?.disconnect();
+    },
+    []
+  );
+
+  const push = (m: Omit<SocketIoMessage, 'time'>) =>
+    setMessages((prev) => [...prev, { ...m, time: Date.now() }]);
+
+  const handleConnect = () => {
+    if (!url.trim()) {
+      setError('请输入 Socket.IO 地址');
+      return;
+    }
+    setError(null);
+    setMessages([]);
+    setStatus('connecting');
+    const vars = loadEnvVars();
+    const socket = io(resolveEnvText(url.trim(), vars), { transports: ['websocket'] });
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      setStatus('open');
+      push({ direction: 'receive', event: 'connect', data: 'connected' });
+    });
+    socket.on('disconnect', (reason) => {
+      setStatus('closed');
+      push({ direction: 'receive', event: 'disconnect', data: String(reason) });
+    });
+    socket.on('connect_error', (err) => {
+      setStatus('error');
+      setError(`连接失败：${err.message}`);
+      push({ direction: 'receive', event: 'connect_error', data: err.message });
+    });
+
+    // 订阅事件：默认 + 用户添加
+    const all = [...new Set([...DEFAULT_EVENTS, ...subscribeEvents])];
+    for (const ev of all) {
+      // 生命周期事件已单独处理，避免重复
+      if (['connect', 'disconnect', 'connect_error', 'error'].includes(ev)) continue;
+      socket.on(ev, (data: unknown) => {
+        push({
+          direction: 'receive',
+          event: ev,
+          data: typeof data === 'string' ? data : JSON.stringify(data, null, 2)
+        });
+      });
+    }
+  };
+
+  const handleDisconnect = () => {
+    socketRef.current?.disconnect();
+    socketRef.current = null;
+    setStatus('closed');
+  };
+
+  const handleSend = () => {
+    const socket = socketRef.current;
+    if (!socket || status !== 'open') {
+      setError('请先连接');
+      return;
+    }
+    if (!sendEvent.trim()) {
+      setError('请输入发送的事件名');
+      return;
+    }
+    setError(null);
+    let payload: unknown = sendData;
+    if (sendData.trim()) {
+      try {
+        payload = JSON.parse(sendData);
+      } catch {
+        // 非 JSON 按字符串发送
+      }
+    }
+    socket.emit(sendEvent.trim(), payload);
+    push({
+      direction: 'send',
+      event: sendEvent.trim(),
+      data: typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2)
+    });
+  };
+
+  const addSubscribeEvent = () => {
+    const name = eventDraft.trim();
+    if (!name) return;
+    if (subscribeEvents.includes(name)) return;
+    setSubscribeEvents((prev) => [...prev, name]);
+    setEventDraft('');
+  };
+
+  return (
+    <div className="sse-panel">
+      <div className="request-bar">
+        <input
+          className="request-url"
+          value={url}
+          placeholder="https://example.com (socket.io 服务地址)"
+          spellCheck={false}
+          onChange={(e) => onChange({ url: e.target.value })}
+        />
+        {status === 'open' || status === 'connecting' ? (
+          <button className="btn-danger-text" onClick={handleDisconnect}>
+            断开
+          </button>
+        ) : (
+          <button className="btn-send" onClick={handleConnect}>
+            连接
+          </button>
+        )}
+      </div>
+
+      {/* 订阅事件 */}
+      <div className="socketio-sub">
+        <span className="socketio-sub-label">订阅事件</span>
+        {subscribeEvents.map((ev) => (
+          <button
+            key={ev}
+            className="socketio-event-chip"
+            onClick={() => setSubscribeEvents((prev) => prev.filter((e) => e !== ev))}
+            title="点击移除"
+          >
+            {ev} ✕
+          </button>
+        ))}
+        <input
+          className="text-input socketio-sub-input"
+          value={eventDraft}
+          placeholder="+ 事件名"
+          spellCheck={false}
+          onChange={(e) => setEventDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') addSubscribeEvent();
+          }}
+        />
+      </div>
+
+      {/* 发送区 */}
+      <div className="socketio-send">
+        <input
+          className="request-url socketio-send-event"
+          value={sendEvent}
+          placeholder="事件名"
+          spellCheck={false}
+          onChange={(e) => setSendEvent(e.target.value)}
+        />
+        <input
+          className="request-url"
+          value={sendData}
+          placeholder="数据（JSON 或文本）"
+          spellCheck={false}
+          onChange={(e) => setSendData(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleSend();
+          }}
+        />
+        <button className="btn-send" onClick={handleSend}>
+          发送
+        </button>
+      </div>
+
+      <div className="sse-meta">
+        <span className={`sse-status sse-status--${status}`}>
+          {status === 'idle'
+            ? '未连接'
+            : status === 'connecting'
+              ? '连接中…'
+              : status === 'open'
+                ? '已连接'
+                : status === 'closed'
+                  ? '已断开'
+                  : '错误'}
+        </span>
+        <span className="response-detail">{messages.length} 条消息</span>
+      </div>
+      {error && <div className="db-error">{error}</div>}
+
+      <div className="sse-messages">
+        {messages.length === 0 && (
+          <div className="response-placeholder">连接后收发 Socket.IO 事件</div>
+        )}
+        {messages.map((m, i) => (
+          <div
+            className={`sse-message${m.direction === 'send' ? ' sse-message--send' : ''}`}
+            key={i}
+          >
+            <span className="sse-message-event">{m.event}</span>
+            <pre className="sse-message-data">{m.data}</pre>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,370 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ModuleMeta } from '@/features';
+import { SIDEBAR_RELOAD_EVENT, type ContextMenuItem } from '@/features/types';
+import type { ModuleItem } from '@shared/types';
+import { PlusIcon } from '@/components/icons';
+
+interface Props {
+  module: ModuleMeta;
+  items: ModuleItem[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+}
+
+/** 右键菜单状态 */
+interface CtxMenuState {
+  item: ModuleItem;
+  x: number;
+  y: number;
+}
+
+interface TreeState {
+  key: string;
+  expanded: Set<string>;
+  loaded: Record<string, ModuleItem[]>;
+  loading: Set<string>;
+}
+
+function emptyTree(key: string, defaultExpanded: string[] = []): TreeState {
+  return { key, expanded: new Set(defaultExpanded), loaded: {}, loading: new Set() };
+}
+
+/** 中间列：按当前模块展示已保存的连接 / 会话 / 设置项列表（支持树形展开、右键菜单） */
+export default function Sidebar({ module, items, selectedId, onSelect, onNew }: Props) {
+  // 每个模块独立的树状态（展开/加载缓存按模块保留，切换模块不丢失）
+  // 进入模块时按 defaultExpandedIds 默认展开对应节点
+  const defaultExpanded = module.defaultExpandedIds?.() ?? [];
+  const [trees, setTrees] = useState<Record<string, TreeState>>(() => ({
+    [module.key]: emptyTree(module.key, defaultExpanded)
+  }));
+  const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null);
+  const [ctxDialog, setCtxDialog] = useState<{ item: ModuleItem; dialogKey?: string } | null>(null);
+
+  // 当前模块的树状态：首次进入时初始化（React 官方派生状态模式）
+  const tree = trees[module.key] ?? emptyTree(module.key, defaultExpanded);
+  if (!trees[module.key]) {
+    setTrees((prev) =>
+      prev[module.key] ? prev : { ...prev, [module.key]: emptyTree(module.key, defaultExpanded) }
+    );
+  }
+
+  /** 更新当前模块的树状态（useCallback 稳定引用，供 effect 依赖使用） */
+  const setTree = useCallback(
+    (updater: (prev: TreeState) => TreeState) => {
+      setTrees((prevTrees) => {
+        const cur = prevTrees[module.key] ?? emptyTree(module.key);
+        return { ...prevTrees, [module.key]: updater(cur) };
+      });
+    },
+    [module.key]
+  );
+
+  // 右键菜单关闭：点击任意处 / Esc
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCtxMenu(null);
+    };
+    const onAnyClick = () => setCtxMenu(null);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('click', onAnyClick);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('click', onAnyClick);
+    };
+  }, [ctxMenu]);
+
+  const handleContextMenu = (item: ModuleItem, x: number, y: number) => {
+    if (!module.contextMenuItems?.(item)?.length) return;
+    setCtxMenu({ item, x, y });
+  };
+
+  const handleCtxItem = (entry: ContextMenuItem) => {
+    if (entry.kind === 'dialog' && ctxMenu) {
+      setCtxDialog({ item: ctxMenu.item, dialogKey: entry.dialogKey });
+      setCtxMenu(null);
+      return;
+    }
+    entry.onSelect?.();
+    setCtxMenu(null);
+  };
+
+  // 监听模块数据变更：重载指定节点子树并自动展开（如选定数据库后展示该库的表）
+  useEffect(() => {
+    const onReload = (e: Event) => {
+      const nodeId = (e as CustomEvent<string | undefined>).detail;
+      const loadChildren = module.loadChildren;
+      if (!nodeId || !loadChildren) return;
+      void (async () => {
+        // 先清空该节点缓存并展开，避免展示旧数据（delete 而非置空数组：null 返回时回退静态 children）
+        setTree((prev) => {
+          const loaded = { ...prev.loaded };
+          delete loaded[nodeId];
+          return {
+            ...prev,
+            expanded: new Set(prev.expanded).add(nodeId),
+            loaded
+          };
+        });
+        try {
+          const children = await loadChildren({ id: nodeId } as ModuleItem);
+          // null = 无需异步子节点（schema 等静态 children 节点），不写入缓存以免覆盖静态内容
+          if (children !== null) {
+            setTree((prev) => ({
+              ...prev,
+              loaded: { ...prev.loaded, [nodeId]: children ?? [] }
+            }));
+          }
+        } catch {
+          // 加载失败保留空子树
+        }
+      })();
+    };
+    window.addEventListener(SIDEBAR_RELOAD_EVENT, onReload);
+    return () => window.removeEventListener(SIDEBAR_RELOAD_EVENT, onReload);
+  }, [module.key, module.loadChildren, setTree]);
+
+  const toggle = async (item: ModuleItem) => {
+    if (tree.expanded.has(item.id)) {
+      setTree((prev) => {
+        const expanded = new Set(prev.expanded);
+        expanded.delete(item.id);
+        return { ...prev, expanded };
+      });
+      return;
+    }
+
+    setTree((prev) => ({ ...prev, expanded: new Set(prev.expanded).add(item.id) }));
+
+    // 已有静态 children 的节点（schema）无需异步加载
+    if (module.loadChildren && item.children === undefined && !tree.loaded[item.id]) {
+      setTree((prev) => ({ ...prev, loading: new Set(prev.loading).add(item.id) }));
+      try {
+        const children = await module.loadChildren(item);
+        // null = 无需异步子节点（schema 等静态 children 节点），不写入缓存以免覆盖静态内容
+        if (children !== null) {
+          setTree((prev) => {
+            const loading = new Set(prev.loading);
+            loading.delete(item.id);
+            return {
+              ...prev,
+              loaded: { ...prev.loaded, [item.id]: children ?? [] },
+              loading
+            };
+          });
+        } else {
+          setTree((prev) => {
+            const loading = new Set(prev.loading);
+            loading.delete(item.id);
+            return { ...prev, loading };
+          });
+        }
+      } catch {
+        setTree((prev) => {
+          const loading = new Set(prev.loading);
+          loading.delete(item.id);
+          return { ...prev, loading };
+        });
+      }
+    }
+  };
+
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-panel">
+        <div className="sidebar-header">
+          <span className="sidebar-header-title">{module.label}</span>
+          <div className="sidebar-header-actions">
+            {/* 模块自定义头部操作（如数据库「重新连接」），与「+」贴靠 */}
+            {module.key !== 'settings' && module.renderHeaderAction?.(selectedId)}
+            {/* 设置是内置项，无「新建」语义，仅连接类模块显示 + 按钮 */}
+            {module.key !== 'settings' && (
+              <button className="sidebar-new" title={`新建${module.label}`} onClick={onNew}>
+                <PlusIcon size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {module.renderSidebarExtra?.()}
+
+        {items.length === 0 ? (
+          <div className="sidebar-empty">
+            <p>暂无{module.label}</p>
+            <span>点击右上角「+」新建</span>
+          </div>
+        ) : (
+          <ul className="sidebar-list">
+            {items.map((item) => (
+              <SidebarNode
+                key={item.id}
+                item={item}
+                depth={0}
+                module={module}
+                selectedId={selectedId}
+                onSelect={onSelect}
+                tree={tree}
+                onToggle={toggle}
+                onContextMenu={handleContextMenu}
+                showAction
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {/* 右键菜单 */}
+      {ctxMenu && module.contextMenuItems && (
+        <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}>
+          {module.contextMenuItems(ctxMenu.item)?.map((entry) => (
+            <button
+              key={entry.label}
+              className={`ctx-menu-item${entry.danger ? ' danger' : ''}`}
+              onClick={() => handleCtxItem(entry)}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 右键菜单 dialog 项弹窗（如编辑连接 / 新建数据库） */}
+      {ctxDialog && module.renderContextDialog && (
+        <div onClick={(e) => e.stopPropagation()}>
+          {module.renderContextDialog(
+            ctxDialog.item,
+            () => setCtxDialog(null),
+            ctxDialog.dialogKey
+          )}
+        </div>
+      )}
+    </aside>
+  );
+}
+
+interface NodeProps {
+  item: ModuleItem;
+  depth: number;
+  module: ModuleMeta;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  tree: TreeState;
+  onToggle: (item: ModuleItem) => void;
+  onContextMenu: (item: ModuleItem, x: number, y: number) => void;
+  /** 仅一级条目渲染操作按钮（如「选择数据库」），树子节点不渲染 */
+  showAction?: boolean;
+}
+
+/** 树形节点：展开箭头 + 条目（递归渲染子节点） */
+function SidebarNode({
+  item,
+  depth,
+  module,
+  selectedId,
+  onSelect,
+  tree,
+  onToggle,
+  onContextMenu,
+  showAction = false
+}: NodeProps) {
+  // 叶子节点（selectable:false）双击检测：300ms 内再次点击同一节点视为双击
+  const clickTimerRef = useRef<number | null>(null);
+  const lastClickIdRef = useRef<string | null>(null);
+  const hasArrow =
+    item.expandable !== false && (item.children !== undefined || module.loadChildren !== undefined);
+  const expanded = tree.expanded.has(item.id);
+  // 静态 children（schema 节点等由加载器一次性下发）优先于异步缓存，避免旧缓存空数组覆盖
+  const children = item.children ?? tree.loaded[item.id] ?? [];
+  const isLoading = tree.loading.has(item.id);
+  const active = selectedId === item.id;
+
+  return (
+    <>
+      <li>
+        <div
+          className={`sidebar-row${active ? ' active' : ''}`}
+          style={{ paddingLeft: 8 + depth * 14 }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onContextMenu(item, e.clientX, e.clientY);
+          }}
+        >
+          {hasArrow ? (
+            <button
+              className="sidebar-arrow"
+              title={expanded ? '收起' : '展开'}
+              onClick={() => onToggle(item)}
+            >
+              {isLoading ? '…' : expanded ? '▾' : '▸'}
+            </button>
+          ) : (
+            <span className="sidebar-arrow-placeholder" />
+          )}
+          {module.renderItemIcon ? (
+            <span className="sidebar-item-icon">{module.renderItemIcon(item)}</span>
+          ) : (
+            <span className={`sidebar-status ${item.status ?? 'plain'}`} />
+          )}
+          <button
+            className="sidebar-item-text-btn"
+            onClick={() => {
+              // 表等叶子节点：单击不选中；用计时检测双击（300ms 内再次点击同一节点 → 打开）
+              if (item.selectable === false) {
+                if (lastClickIdRef.current === item.id) {
+                  if (clickTimerRef.current !== null) {
+                    window.clearTimeout(clickTimerRef.current);
+                    clickTimerRef.current = null;
+                  }
+                  lastClickIdRef.current = null;
+                  // 双击：先选中（让内容区拿到表 id），再触发打开
+                  onSelect(item.id);
+                  module.onDoubleClick?.(item);
+                } else {
+                  lastClickIdRef.current = item.id;
+                  clickTimerRef.current = window.setTimeout(() => {
+                    clickTimerRef.current = null;
+                    lastClickIdRef.current = null;
+                  }, 300);
+                }
+                return;
+              }
+              // 再次点击已选中的条目（含双击的第二次点击）→ 触发模块双击行为（打开/自动连接）
+              if (item.id === selectedId) {
+                module.onDoubleClick?.(item);
+              } else {
+                onSelect(item.id);
+              }
+            }}
+          >
+            <span className="sidebar-item-line">
+              {item.badge && (
+                <span className={`method-tag method-${item.badge.toLowerCase()}`}>
+                  {item.badge}
+                </span>
+              )}
+              <span className="sidebar-item-name">{item.name}</span>
+            </span>
+            {item.subtitle && <span className="sidebar-item-subtitle">{item.subtitle}</span>}
+          </button>
+          {showAction && module.renderItemAction?.(item)}
+        </div>
+      </li>
+      {expanded &&
+        children.map((child) => (
+          <SidebarNode
+            key={child.id}
+            item={child}
+            depth={depth + 1}
+            module={module}
+            selectedId={selectedId}
+            onSelect={onSelect}
+            tree={tree}
+            onToggle={onToggle}
+            onContextMenu={onContextMenu}
+            showAction={showAction}
+          />
+        ))}
+    </>
+  );
+}

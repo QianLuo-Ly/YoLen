@@ -1,0 +1,211 @@
+/** 数据库类型 */
+export type DbKind = 'mysql' | 'postgres' | 'redis' | 'mongodb' | 'es' | 'mssql';
+
+/** 数据库类型元数据（连接表单 / 驱动下载 / 默认端口，主进程与渲染层共用） */
+export interface DbKindMeta {
+  kind: DbKind;
+  /** 显示名（连接卡片 / 默认连接名） */
+  label: string;
+  /** 默认端口 */
+  defaultPort: number;
+  /** 是否需要下载驱动（全部类型都需要；驱动按需下载统一管理） */
+  needsDriver: boolean;
+  /** 是否需要用户名（Redis 常无，Mongo/ES 可空） */
+  needsUser: boolean;
+  /** 是否需要密码 */
+  needsPassword: boolean;
+  /** 用户名输入占位符 */
+  userPlaceholder: string;
+  /** 默认连接名 */
+  namePlaceholder: string;
+  /** 连接卡片描述 */
+  description: string;
+}
+
+/** 全部支持类型（MySQL → PG → SQL Server → Redis → MongoDB → ES） */
+export const DB_KINDS: DbKindMeta[] = [
+  {
+    kind: 'mysql',
+    label: 'MySQL',
+    defaultPort: 3306,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'root',
+    namePlaceholder: 'MySQL 连接',
+    description: '端口 3306'
+  },
+  {
+    kind: 'postgres',
+    label: 'PostgreSQL',
+    defaultPort: 5432,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'postgres',
+    namePlaceholder: 'PostgreSQL 连接',
+    description: '端口 5432'
+  },
+  {
+    kind: 'mssql',
+    label: 'SQL Server',
+    defaultPort: 1433,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'sa',
+    namePlaceholder: 'SQL Server 连接',
+    description: '端口 1433'
+  },
+  {
+    kind: 'redis',
+    label: 'Redis',
+    defaultPort: 6379,
+    needsDriver: true,
+    needsUser: false,
+    needsPassword: true,
+    userPlaceholder: '（可选）',
+    namePlaceholder: 'Redis 连接',
+    description: '端口 6379'
+  },
+  {
+    kind: 'mongodb',
+    label: 'MongoDB',
+    defaultPort: 27017,
+    needsDriver: true,
+    // 用户名可选：本地无认证直连；服务器开启认证时填写（主进程据此拼接认证 URI）
+    needsUser: true,
+    // 密码可选：本地 MongoDB 默认无认证，留空直连
+    needsPassword: false,
+    userPlaceholder: '（可选）',
+    namePlaceholder: 'MongoDB 连接',
+    description: '端口 27017'
+  },
+  {
+    kind: 'es',
+    label: 'Elasticsearch',
+    defaultPort: 9200,
+    needsDriver: true,
+    needsUser: false,
+    needsPassword: true,
+    userPlaceholder: '（可选）',
+    namePlaceholder: 'Elasticsearch 连接',
+    description: '端口 9200'
+  }
+];
+
+/** 按类型取元数据（未匹配回退第一个） */
+export function dbKindMeta(kind: DbKind): DbKindMeta {
+  return DB_KINDS.find((k) => k.kind === kind) ?? DB_KINDS[0];
+}
+
+/** 数据库连接配置（可保存到本地） */
+export interface DbConnectionConfig {
+  id: string;
+  name: string;
+  kind: DbKind;
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  /** 已选定加载的数据库（可多选，旧版单值 database 字段会自动迁移） */
+  databases: string[];
+  /** 各库已选定的 schema（key = 数据库名；PG/mssql 用，未配置 = 全部显示） */
+  schemas?: Record<string, string[]>;
+}
+
+/** 连接测试 / 建立连接的结果 */
+export interface DbConnectResult {
+  ok: boolean;
+  /** 连接错误信息（ok 为 false 时） */
+  error?: string;
+}
+
+/** 新建数据库的结果 */
+export interface DbCreateResult {
+  ok: boolean;
+  /** 失败原因（ok 为 false 时） */
+  error?: string;
+}
+
+/** MongoDB 文档/集合/库写操作类型 */
+export type MongoWriteOp =
+  'insert' | 'update' | 'delete' | 'createCollection' | 'dropCollection' | 'dropDatabase';
+
+/** MongoDB 文档写操作结果 */
+export interface MongoWriteResult {
+  ok: boolean;
+  /** 受影响文档数（insert=插入数，update=修改数，delete=删除数） */
+  count?: number;
+  error?: string;
+}
+
+/** Elasticsearch 文档写操作结果 */
+export interface EsWriteResult {
+  ok: boolean;
+  /** 受影响文档数（index=1，update=1，delete=1） */
+  count?: number;
+  error?: string;
+}
+
+/** 数据库/表列表结果（带错误信息，便于侧栏展示原因） */
+export interface DbListResult {
+  ok: boolean;
+  items: string[];
+  error?: string;
+}
+
+/** 表字段信息（列名 + 类型 + 注释 + 主键信息） */
+export interface DbFieldInfo {
+  name: string;
+  type: string;
+  comment: string;
+  /** 是否主键列（表头显示钥匙图标） */
+  isPrimary?: boolean;
+  /** 该列在主键中的序号（1 起；联合主键每列递增，单列主键为 1） */
+  primaryOrder?: number;
+  /** 是否自增列（新增数据时自动生成，无需填写） */
+  isAutoIncrement?: boolean;
+}
+
+/** 表字段列表结果 */
+export interface DbFieldsResult {
+  ok: boolean;
+  fields: DbFieldInfo[];
+  error?: string;
+}
+
+/** 表注释结果（标签栏在表名旁展示） */
+export interface DbTableCommentResult {
+  ok: boolean;
+  /** 表注释（可能为空字符串） */
+  comment: string;
+  error?: string;
+}
+
+/** 表 DDL（建表语句）结果 */
+export interface DbDdlResult {
+  ok: boolean;
+  sql: string;
+  error?: string;
+}
+
+/** 查询执行结果 */
+export interface DbQueryResult {
+  ok: boolean;
+  /** 列名（查询类语句有值） */
+  fields: string[];
+  /** 数据行（已序列化为 JSON 安全结构） */
+  rows: Record<string, unknown>[];
+  /** 行数（查询 = 结果行数；增删改 = 受影响行数） */
+  rowCount: number;
+  durationMs: number;
+  error?: string;
+  /** 是否还有更多数据（MongoDB/ES 分页时由主进程判断） */
+  hasMore?: boolean;
+}
+
+/** 数据库查询选项（分页：offset 用于 MongoDB/ES 的加载更多） */
+export interface DbQueryOptions {
+  offset?: number;
+}
