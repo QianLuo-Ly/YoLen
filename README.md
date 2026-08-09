@@ -112,3 +112,7 @@ Elasticsearch / SQL Server / RabbitMQ / Kafka / ActiveMQ / K8s 客户端。
 ## 打包产物位置
 
 `dist/` 目录下：`YoLen-<版本>-setup.exe`（NSIS 安装包）、`YoLen-<版本>-portable.exe`（免安装便携版，双击即用）、`YoLen-<版本>.dmg`（macOS）。
+
+## 更新日志
+
+各版本功能变更记录见 [CHANGELOG.md](CHANGELOG.md)。
