@@ -9,9 +9,13 @@ dist/
 Thumbs.db
 *.local
 .vscode/
+.idea/
 
 # Reasonix 工具数据（会话记录等，不进入仓库）
 /.reasonix/
+
+# 历史备份快照（UI v1 等，完整内容保留在 git 历史中）
+/backup/
 
 # 驱动本地产物（构建/调试用，运行时按需直装，不打包不提交）
 /drivers/
