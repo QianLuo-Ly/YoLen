@@ -8,7 +8,7 @@ files:
   - package.json
   - CHANGELOG.md
   - '!**/*.map'
-  # 驱动不随应用打包：运行时从维护的下载源实时拉取（scripts/build-drivers.mjs 产物仅开发/发布用）
+  # 驱动不随应用打包：运行时从官方 npm registry 按需下载（见 src/main/drivers/）
   - '!drivers/**'
 asar: true
 # 应用图标（scripts/generate-icon.py 生成；mac/linux 自动使用 build/icon.png）

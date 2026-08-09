@@ -1,0 +1,48 @@
+import type { DbKind } from '@shared/types';
+import type { MqKind } from '@shared/types';
+
+/**
+ * 驱动官方 npm 清单（唯一维护点：只维护"官方下载链接"）。
+ *
+ * 设计决策：YoLen 不托管、不发布任何驱动文件；所有驱动一律从官方 npm registry
+ * （registry.npmjs.org）下载官方包及其依赖，运行时直接加载官方包。
+ * 版本范围与 package.json 的 devDependencies 对齐，下载时取满足范围的官方最高版本。
+ */
+export interface DriverSpec {
+  /** 官方 npm 包名 */
+  package: string;
+  /** 版本范围（semver），与 package.json devDependencies 同步维护 */
+  version: string;
+  /**
+   * 加载入口（可选）：默认 = package。个别驱动需要加载子路径而非主入口，
+   * 如 mysql2 主入口为回调风格，须加载 'mysql2/promise' 才有 Promise API。
+   */
+  entry?: string;
+}
+
+/** 数据库驱动 → 官方 npm 包 */
+export const DB_DRIVERS: Record<DbKind, DriverSpec> = {
+  // mysql2 主入口是回调风格（query 不返回 Promise），必须走 /promise 子路径
+  mysql: { package: 'mysql2', version: '^3.23.2', entry: 'mysql2/promise' },
+  postgres: { package: 'pg', version: '^8.22.0' },
+  redis: { package: 'ioredis', version: '^6.0.0' },
+  mongodb: { package: 'mongodb', version: '^7.5.0' },
+  es: { package: '@elastic/elasticsearch', version: '^9.5.0' },
+  mssql: { package: 'mssql', version: '^12.7.0' }
+};
+
+/**
+ * 消息队列驱动 → 官方 npm 包。
+ * RocketMQ 官方无纯 JS 驱动（官方为 C++ 原生绑定），不在此列，mq.ts 中有专门提示。
+ */
+export const MQ_DRIVERS: Record<Exclude<MqKind, 'rocketmq'>, DriverSpec> = {
+  rabbitmq: { package: 'amqplib', version: '^2.0.1' },
+  kafka: { package: 'kafkajs', version: '^2.2.4' },
+  activemq: { package: 'stompit', version: '^1.0.0' }
+};
+
+/** Kubernetes 驱动 → 官方 npm 包（ESM 包，加载走 dynamic import） */
+export const K8S_DRIVER: DriverSpec = {
+  package: '@kubernetes/client-node',
+  version: '^1.4.0'
+};

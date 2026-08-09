@@ -1,0 +1,302 @@
+import { app } from 'electron';
+import { existsSync, readdirSync, readFileSync } from 'fs';
+import { mkdir, rm, writeFile } from 'fs/promises';
+import { join } from 'path';
+import { Module, createRequire } from 'module';
+import { createHash, randomBytes } from 'crypto';
+import { tmpdir } from 'os';
+import { pathToFileURL } from 'url';
+import semver from 'semver';
+import * as tar from 'tar';
+import { messageOf } from '@shared/utils';
+import type { DriverSpec } from './registry';
+
+/**
+ * 驱动官方下载/安装器。
+ *
+ * 原则：只从官方 npm registry 获取官方包，YoLen 不维护任何驱动文件下载源。
+ * 用户点击「下载驱动」→ 递归安装官方包及其 dependencies 到 userData/drivers/node_modules/，
+ * 运行时通过 createRequire / dynamic import 直接加载官方包。
+ *
+ * 官方源可用环境变量 YOLEN_NPM_REGISTRY 覆盖（默认 https://registry.npmjs.org，
+ * 仅建议内网/镜像场景使用，默认必须保持官方源）。
+ */
+const REGISTRY = process.env.YOLEN_NPM_REGISTRY ?? 'https://registry.npmjs.org';
+
+/** 下载源协议白名单：仅允许 https（镜像/环境变量重定向时拒绝明文降级，防中间人劫持） */
+function assertHttpsUrl(url: string, label: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`${label}地址非法：${url}`);
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`${label}仅支持 https 协议（当前 ${parsed.protocol}//），已拒绝：${url}`);
+  }
+}
+
+// 启动即校验 registry 协议（环境变量注入的镜像源必须走 https）
+assertHttpsUrl(REGISTRY, 'npm 源');
+
+/** npm 官方包名合法性（防路径穿越：包名不可含 ../ 或绝对路径） */
+const PACKAGE_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+
+function assertPackageName(name: string): void {
+  if (!PACKAGE_NAME_RE.test(name)) {
+    throw new Error(`非法包名：${name}`);
+  }
+}
+
+/** npm 官方缩略元数据（install-v1）中的单版本信息 */
+interface NpmVersionMeta {
+  version: string;
+  dependencies?: Record<string, string>;
+  dist?: { tarball?: string; integrity?: string };
+}
+
+interface NpmPackument {
+  name: string;
+  versions: Record<string, NpmVersionMeta>;
+}
+
+/** 并发上限：避免同时打爆官方源触发限流（限流表现为 tarball 下载超时） */
+const MAX_CONCURRENCY = 6;
+
+async function mapWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<void>
+): Promise<void> {
+  let index = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (index < items.length) {
+      const item = items[index++];
+      await fn(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
+/** 驱动统一管理目录：userData/drivers（旧版单文件产物 *.cjs 会被清理） */
+function driversDir(): string {
+  return join(app.getPath('userData'), 'drivers');
+}
+
+function nodeModulesDir(): string {
+  return join(driversDir(), 'node_modules');
+}
+
+/** 已安装的官方包名 → 版本（会话内缓存，避免重复读盘） */
+const installedVersions = new Map<string, string>();
+
+/** 官方包是否已安装，返回磁盘上的版本（未安装返回 null） */
+function installedVersionOf(name: string): string | null {
+  const pkgJson = join(nodeModulesDir(), name, 'package.json');
+  if (!existsSync(pkgJson)) return null;
+  try {
+    const version = JSON.parse(readFileSync(pkgJson, 'utf8')).version as string;
+    return typeof version === 'string' ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 官方包是否已安装且版本满足范围 */
+function isSatisfied(name: string, range: string): boolean {
+  const cached = installedVersions.get(name);
+  if (cached && semver.satisfies(cached, range)) return true;
+  const installed = installedVersionOf(name);
+  if (installed && semver.satisfies(installed, range)) {
+    installedVersions.set(name, installed);
+    return true;
+  }
+  return false;
+}
+
+/** 官方 registry 元数据（install-v1 缩略格式，包与依赖递归共用；会话内缓存） */
+const packumentCache = new Map<string, Promise<NpmPackument>>();
+
+function getPackument(name: string): Promise<NpmPackument> {
+  let pending = packumentCache.get(name);
+  if (!pending) {
+    pending = (async () => {
+      assertHttpsUrl(`${REGISTRY}/${name}`, 'npm 源');
+      const url = `${REGISTRY}/${name}`;
+      const response = await fetch(url, {
+        headers: { Accept: 'application/vnd.npm.install-v1+json' },
+        signal: AbortSignal.timeout(30_000)
+      });
+      if (!response.ok) {
+        throw new Error(`官方 npm 源请求失败：HTTP ${response.status}（${url}）`);
+      }
+      return (await response.json()) as NpmPackument;
+    })();
+    packumentCache.set(name, pending);
+  }
+  return pending;
+}
+
+/** 在官方元数据中挑选满足范围的最新版本 */
+function pickVersion(packument: NpmPackument, range: string): NpmVersionMeta {
+  const versions = Object.keys(packument.versions).filter((v) => semver.valid(v));
+  const picked = semver.maxSatisfying(versions, range);
+  if (!picked) {
+    throw new Error(`官方 npm 源中未找到满足版本范围 ${range} 的 ${packument.name}`);
+  }
+  return packument.versions[picked];
+}
+
+/** tarball 完整性校验（强制 sha512：缺失或算法不符一律拒绝安装，防供应链篡改） */
+function verifyIntegrity(buffer: Buffer, integrity?: string): void {
+  const match = /^sha512-([A-Za-z0-9+/=]+)$/.exec(integrity ?? '');
+  if (!match) {
+    throw new Error('官方包缺少 sha512 完整性信息，已拒绝安装（来源不可信）');
+  }
+  const digest = createHash('sha512').update(buffer).digest('base64');
+  if (digest !== match[1]) {
+    throw new Error('官方包完整性校验失败（sha512 不匹配，来源可能被篡改）');
+  }
+}
+
+/** 下载官方 tarball（网络慢/抖动时重试；大包如 client-node 可达 MB 级） */
+async function fetchTarball(url: string): Promise<Buffer> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: 'application/octet-stream' },
+        signal: AbortSignal.timeout(300_000)
+      });
+      if (!response.ok) {
+        throw new Error(`官方包下载失败：HTTP ${response.status}（${url}）`);
+      }
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if (attempt >= 2) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+  }
+}
+
+/** 下载并解压单个官方包到 node_modules/<name>（覆盖式安装，先清残留） */
+async function installOne(packument: NpmPackument, meta: NpmVersionMeta): Promise<void> {
+  if (!meta.dist?.tarball) {
+    throw new Error(`官方包 ${packument.name}@${meta.version} 缺少下载地址`);
+  }
+  assertPackageName(packument.name);
+  assertHttpsUrl(meta.dist.tarball, '驱动包下载');
+  const buffer = await fetchTarball(meta.dist.tarball);
+  verifyIntegrity(buffer, meta.dist.integrity);
+  const target = join(nodeModulesDir(), packument.name);
+  await rm(target, { recursive: true, force: true });
+  await mkdir(target, { recursive: true });
+  // tarball 顶层为 package/，strip 1 去掉；临时文件承载 tar 流（tar.x 类型仅支持 file 路径）
+  const tmpFile = join(tmpdir(), `yolen-driver-${randomBytes(8).toString('hex')}.tgz`);
+  await writeFile(tmpFile, buffer);
+  try {
+    await tar.x({ file: tmpFile, cwd: target, strip: 1 });
+  } finally {
+    await rm(tmpFile, { force: true });
+  }
+  installedVersions.set(packument.name, meta.version);
+}
+
+/**
+ * 递归安装：主包 + dependencies。
+ * optionalDependencies 不安装——其中的原生绑定（kerberos / snappy / msnodesqlv8 等）
+ * 在目标平台上不可用时官方安装器会跳过，且驱动运行不使用它们。
+ * 并发去重按包名：同一包可能被多个依赖以不同 range 请求，同包只安装一次（复用任务），
+ * 避免并发 rm/写同一目录冲突；升级语义：磁盘版本低于本次选中的最高版本时重装（只升不降）。
+ */
+const installing = new Map<string, Promise<void>>();
+
+async function installTree(name: string, range: string): Promise<void> {
+  assertPackageName(name);
+  const inflight = installing.get(name);
+  if (inflight) return inflight;
+  const task = (async () => {
+    const packument = await getPackument(name);
+    const meta = pickVersion(packument, range);
+    const current = installedVersionOf(name);
+    if (current === null || semver.lt(current, meta.version)) {
+      await installOne(packument, meta);
+    }
+    const deps = Object.entries(meta.dependencies ?? {});
+    await mapWithConcurrency(deps, MAX_CONCURRENCY, ([dep, depRange]) =>
+      installTree(dep, depRange)
+    );
+  })();
+  installing.set(name, task);
+  try {
+    await task;
+  } finally {
+    installing.delete(name);
+  }
+}
+
+/** 清理 Node 模块缓存中驱动目录下的条目（重装升级后使新代码生效） */
+function invalidateDriverModuleCache(): void {
+  const cache = (Module as unknown as { _cache: Record<string, unknown> })._cache;
+  for (const key of Object.keys(cache)) {
+    if (key.startsWith(nodeModulesDir())) {
+      delete cache[key];
+    }
+  }
+}
+
+/** 清理旧版单文件驱动（esbuild 产物 *.cjs，与"官方包直装"机制不兼容的残留） */
+async function cleanLegacyDrivers(): Promise<void> {
+  const dir = driversDir();
+  if (!existsSync(dir)) return;
+  for (const file of readdirSync(dir)) {
+    if (file.endsWith('.cjs')) {
+      await rm(join(dir, file), { force: true });
+    }
+  }
+}
+
+export interface DriverState {
+  ok: boolean;
+  error?: string;
+}
+
+/**
+ * 用户点击「下载驱动」：从官方 npm 源安装驱动包及依赖。
+ * 幂等：已装且版本满足直接成功（不发起网络请求）；重装/升级后清理模块缓存使新驱动生效。
+ */
+export async function ensureDriver(spec: DriverSpec): Promise<DriverState> {
+  try {
+    if (isDriverInstalled(spec)) return { ok: true };
+    await cleanLegacyDrivers();
+    await installTree(spec.package, spec.version);
+    invalidateDriverModuleCache();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: messageOf(error) };
+  }
+}
+
+/** 驱动是否已安装（供表单/面板展示） */
+export function isDriverInstalled(spec: DriverSpec): boolean {
+  return isSatisfied(spec.package, spec.version);
+}
+
+/** 同步加载 CJS 官方驱动（依赖在 <drivers>/node_modules 扁平安装，Node 沿父级解析） */
+export function loadDriverCjs(spec: DriverSpec): unknown {
+  const req = createRequire(join(nodeModulesDir(), '__yolen_require.cjs'));
+  // entry 可覆盖主入口（如 mysql2 需加载 mysql2/promise）
+  return req(spec.entry ?? spec.package);
+}
+
+/** 异步加载 ESM 官方驱动（读官方包 package.json 的 main 入口，dynamic import 官方文件） */
+export async function importDriverEsm(spec: DriverSpec): Promise<unknown> {
+  assertPackageName(spec.package);
+  const pkgDir = join(nodeModulesDir(), spec.package);
+  const pkgJson = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as {
+    main?: string;
+    version?: string;
+  };
+  const entry = pathToFileURL(join(pkgDir, pkgJson.main ?? 'index.js')).href;
+  // 版本查询串：驱动重装升级后 URL 变化 → 强制重新加载（ESM import 缓存无法主动清除）
+  return import(`${entry}?v=${pkgJson.version ?? ''}`);
+}

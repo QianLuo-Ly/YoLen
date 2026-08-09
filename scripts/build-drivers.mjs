@@ -1,6 +1,8 @@
 /**
- * 数据库驱动构建脚本：将 mysql2 / pg（及依赖）打包为独立 CJS 单文件，
- * 统一输出到项目根 drivers/ 目录管理。驱动不随应用打包，运行时按需加载。
+ * 【已废弃，仅保留作离线构建参考】驱动单文件打包脚本。
+ * 运行时驱动下载已改为「官方 npm registry 直装」（见 src/main/drivers/install.ts）：
+ * 用户点击「下载驱动」→ 从官方 npm 下载官方包及依赖到 userData/drivers/node_modules，
+ * 不再使用本脚本产出的单文件。本脚本仅用于本地离线打包调试。
  *
  * 用法：node scripts/build-drivers.mjs
  */
@@ -18,7 +20,19 @@ const targets = [
   { name: 'ioredis', entry: 'ioredis', outfile: resolve(outDir, 'ioredis.cjs') },
   { name: 'mongodb', entry: 'mongodb', outfile: resolve(outDir, 'mongodb.cjs') },
   { name: 'elasticsearch', entry: '@elastic/elasticsearch', outfile: resolve(outDir, 'es.cjs') },
-  { name: 'mssql', entry: 'mssql', outfile: resolve(outDir, 'mssql.cjs') }
+  { name: 'mssql', entry: 'mssql', outfile: resolve(outDir, 'mssql.cjs') },
+  { name: 'rabbitmq', entry: 'amqplib', outfile: resolve(outDir, 'mq-rabbitmq.cjs') },
+  { name: 'kafka', entry: 'kafkajs', outfile: resolve(outDir, 'mq-kafka.cjs') },
+  {
+    name: 'activemq',
+    entry: 'stompit',
+    outfile: resolve(outDir, 'mq-activemq.cjs')
+  },
+  {
+    name: 'k8s',
+    entry: '@kubernetes/client-node',
+    outfile: resolve(outDir, 'k8s.cjs')
+  }
 ];
 
 for (const t of targets) {
