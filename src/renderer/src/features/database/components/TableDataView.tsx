@@ -3,6 +3,7 @@ import type { DbFieldInfo, DbKind, DbQueryResult } from '@shared/types';
 import { ResultTable, type RowAction } from './ResultTable';
 import { DdlModal } from './DdlModal';
 import { ExportModal } from './ExportModal';
+import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSep } from '@/components/ui/Toolbar';
 
 import {
   CheckIcon,
@@ -17,14 +18,16 @@ import {
 } from '@/components/icons';
 import {
   buildDeleteSql,
+  buildWhereClause,
   cellText,
   extractTableRefs,
   quoteIdent,
   sqlLiteral,
+  sqlLiteralFor,
   tableRef
 } from './sql';
-import { createBlankRequest, saveRequest } from '@/features/api-client/store';
-import { OPEN_API_REQUEST_EVENT, TABLE_COMMENT_EVENT } from '@/features/types';
+import { createAndOpenApiRequest } from '@/features/api-client';
+import { TABLE_COMMENT_EVENT } from '@/features/types';
 import { loadConnection, setCurrentConnectionId } from '../store';
 interface Props {
   connectionId: string;
@@ -35,6 +38,8 @@ interface Props {
 }
 
 const PAGE_SIZE = 200;
+/** 分页查询每页行数（多查 1 行用于探测是否还有更多，展示时截断回 PAGE_SIZE） */
+const PAGE_QUERY_LIMIT = PAGE_SIZE + 1;
 
 /** 根据数据库类型拼接查询 SQL（支持排序、筛选与分页）；orderByRaw 为文本 ORDER BY（优先于表头 sort） */
 function buildSelectSql(
@@ -45,7 +50,8 @@ function buildSelectSql(
   sort: { col: string; dir: 'ASC' | 'DESC' } | null,
   offset: number,
   where = '',
-  orderByRaw = ''
+  orderByRaw = '',
+  limit = PAGE_SIZE
 ): string {
   const parts = [`SELECT * FROM ${tableRef(kind, database, table, schema)}`];
   const w = where.trim();
@@ -59,11 +65,23 @@ function buildSelectSql(
   if (kind === 'mssql') {
     // SQL Server 无 LIMIT/OFFSET：OFFSET-FETCH 必须带 ORDER BY（无排序时用 (SELECT NULL)）
     if (!order) parts.push(`ORDER BY (SELECT NULL)`);
-    parts.push(`OFFSET ${offset} ROWS FETCH NEXT ${PAGE_SIZE} ROWS ONLY`);
+    parts.push(`OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`);
   } else {
-    parts.push(`LIMIT ${PAGE_SIZE} OFFSET ${offset}`);
+    parts.push(`LIMIT ${limit} OFFSET ${offset}`);
   }
   return parts.join(' ');
+}
+
+/**
+ * 行内容指纹：提交时校验目标行是否仍是记录待提交变更时的行。
+ * 排序/刷新/筛选或他人并发修改会重建 result、使行号索引错位；
+ * 指纹不一致则拒绝提交该行并提示刷新，杜绝静默错写其他行。
+ */
+function rowFingerprint(row: Record<string, unknown>): string {
+  return Object.keys(row)
+    .sort()
+    .map((k) => `${k}=${JSON.stringify(row[k] ?? null)}`)
+    .join('\u0000');
 }
 
 /**
@@ -75,19 +93,29 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   const [result, setResult] = useState<DbQueryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
+  // 驱动未安装：自动连接失败且错误为「驱动未安装」时置位，错误区给出「下载驱动」操作
+  const [driverMissing, setDriverMissing] = useState(false);
+  const [downloadingDriver, setDownloadingDriver] = useState(false);
+  // 驱动下载成功后递增，重新触发自动连接
+  const [retryTick, setRetryTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
   // 行内新增模式：表格末尾出现可编辑新行（DataGrip 风格，字段多靠横向滚动）
   const [insertMode, setInsertMode] = useState(false);
   const [insertValues, setInsertValues] = useState<Record<string, string>>({});
-  // DataGrip 式待提交缓冲：单元格更新 / 删除标记，点「提交」才写入数据库
-  const [pendingUpdates, setPendingUpdates] = useState<Record<string, string>>({});
-  const [pendingDeletes, setPendingDeletes] = useState<Set<number>>(new Set());
+  // DataGrip 式待提交缓冲：单元格更新 / 删除标记，点「提交」才写入数据库；
+  // 每条记录携带记录时的行指纹（fp），提交时校验行未变化（排序/刷新/他人修改后防错行写入）
+  const [pendingUpdates, setPendingUpdates] = useState<
+    Record<string, { value: string; fp: string }>
+  >({});
+  const [pendingDeletes, setPendingDeletes] = useState<Map<number, string>>(new Map());
   const [committing, setCommitting] = useState(false);
   // 表字段元数据（名称 → 类型/注释），用于表头悬停提示与列名补全
   const [fieldsInfo, setFieldsInfo] = useState<Record<string, DbFieldInfo>>({});
   // 分页与排序状态
   const [offset, setOffset] = useState(0);
+  // 查询代际号：加载更多 / 刷新 / 参数变化共用，最新一代胜出（防飞行中分页拼接错位）
+  const loadGenRef = useRef(0);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [sort, setSort] = useState<{ col: string; dir: 'ASC' | 'DESC' } | null>(null);
@@ -136,9 +164,14 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
           if (cancelled) return;
           if (res.ok) {
             setCurrentConnectionId(connectionId);
+            setDriverMissing(false);
             setReady(true);
           } else {
             setError(res.error ?? '自动连接失败，请在面板中手动连接');
+            // 驱动未安装：错误区给出「下载驱动」入口（下载成功后自动重连）
+            if (res.error?.includes('驱动未安装')) {
+              setDriverMissing(true);
+            }
           }
         })
         .catch((e) => {
@@ -166,18 +199,22 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     return () => {
       cancelled = true;
     };
-  }, [connectionId]);
+  }, [connectionId, retryTick]);
 
   // 查询表数据（连接就绪后；排序/筛选变化时重置到第一页）
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
-    query(buildSelectSql(kind, database, table, schema, sort, 0, filter, sqlOrderBy))
+    // 新代际：使飞行中的「加载更多」结果作废，避免拼接错位
+    loadGenRef.current += 1;
+    // 多查 1 行探测是否还有更多（hasMore = 返回行数 > PAGE_SIZE，避免恰好满页时多一次加载）
+    query(buildSelectSql(kind, database, table, schema, sort, 0, filter, sqlOrderBy, PAGE_QUERY_LIMIT))
       .then((res) => {
         if (cancelled) return;
-        setResult(res);
+        const rows = res.rows.slice(0, PAGE_SIZE);
+        setResult({ ...res, rows, rowCount: rows.length });
         setError(res.ok ? null : (res.error ?? '查询失败'));
-        setHasMore(res.ok && res.rows.length >= PAGE_SIZE);
+        setHasMore(res.ok && res.rows.length > PAGE_SIZE);
         setOffset(0);
       })
       .catch((e) => {
@@ -187,6 +224,28 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       cancelled = true;
     };
   }, [ready, connectionId, kind, database, table, schema, sort, filter, sqlOrderBy, query]);
+
+  /** 下载当前连接类型的驱动（驱动未安装时错误区显示入口；成功后自动重连） */
+  const handleDownloadDriver = async () => {
+    const config = loadConnection(connectionId);
+    if (!config || downloadingDriver) return;
+    setDownloadingDriver(true);
+    setError(null);
+    try {
+      const res = await window.yolen.ensureDbDriver(config.kind);
+      if (res.ok) {
+        setDriverMissing(false);
+        // 递增重连 tick，重新触发自动连接
+        setRetryTick((t) => t + 1);
+      } else {
+        setError(res.error ?? '驱动下载失败');
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setDownloadingDriver(false);
+    }
+  };
 
   // 懒加载字段元数据（类型 / 注释），用于表头悬停提示
   useEffect(() => {
@@ -240,11 +299,16 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
+    // 新代际：作废飞行中的「加载更多」
+    loadGenRef.current += 1;
     try {
-      const res = await query(buildSelectSql(kind, database, table, schema, sort, 0, filter, sqlOrderBy));
-      setResult(res);
+      const res = await query(
+        buildSelectSql(kind, database, table, schema, sort, 0, filter, sqlOrderBy, PAGE_QUERY_LIMIT)
+      );
+      const rows = res.rows.slice(0, PAGE_SIZE);
+      setResult({ ...res, rows, rowCount: rows.length });
       setError(res.ok ? null : (res.error ?? '查询失败'));
-      setHasMore(res.ok && res.rows.length >= PAGE_SIZE);
+      setHasMore(res.ok && res.rows.length > PAGE_SIZE);
       setOffset(0);
       setSelectedRows(new Set());
     } finally {
@@ -285,24 +349,32 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     const errors: string[] = [];
     try {
       // 1. 单元格更新：UPDATE ... SET col = 新值 WHERE 主键/整行
-      for (const [key, value] of Object.entries(pendingUpdates)) {
+      for (const [key, pending] of Object.entries(pendingUpdates)) {
         const sep = key.indexOf(':');
         const i = Number(key.slice(0, sep));
         const field = key.slice(sep + 1);
         const row = result.rows[i];
         if (!row) continue;
+        // 行指纹校验：排序/刷新/并发修改后行号索引已错位，拒绝提交防静默错写其他行
+        if (rowFingerprint(row) !== pending.fp) {
+          errors.push(
+            `更新第 ${i + 1} 行「${field}」：行数据已变化（排序/刷新或他人修改），请刷新后重试`
+          );
+          continue;
+        }
         const pk = primaryCols();
-        const where = (pk ?? result.fields)
-          .map((f) => {
-            const v = row[f];
-            return v === null || v === undefined
-              ? `${quoteIdent(kind, f)} IS NULL`
-              : `${quoteIdent(kind, f)} = ${sqlLiteral(kind, v)}`;
-          })
-          .join(' AND ');
-        const sql = `UPDATE ${tableRef(kind, database, table, schema)} SET ${quoteIdent(kind, field)} = ${sqlLiteral(kind, value)} WHERE ${where}`;
+        const where = buildWhereClause(kind, pk ?? result.fields, row);
+        // 值按列类型序列化（pg 的 bytea/数组列按 PG 语义写回，其余与通用一致）
+        const sql = `UPDATE ${tableRef(kind, database, table, schema)} SET ${quoteIdent(kind, field)} = ${sqlLiteralFor(kind, pending.value, fieldsInfo?.[field]?.type)} WHERE ${where}`;
         const res = await query(sql);
-        if (!res.ok) errors.push(`更新第 ${i + 1} 行「${field}」：${res.error ?? '失败'}`);
+        if (!res.ok) {
+          errors.push(`更新第 ${i + 1} 行「${field}」：${res.error ?? '失败'}`);
+        } else if (res.rowCount === 0) {
+          // 0 行受影响：主键为 BIGINT（JS number 精度丢失）或行已被他人修改/删除——绝不静默，提示刷新重试
+          errors.push(
+            `更新第 ${i + 1} 行「${field}」：0 行受影响（数据可能已变更，或主键为 BIGINT 超出精度，请刷新后重试）`
+          );
+        }
       }
       // 2. 新增（编辑行）：INSERT 只提交填了值的列，自增列自动生成
       if (insertMode) {
@@ -314,19 +386,38 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
           errors.push('新增：请至少填写一个字段值');
         } else {
           const colList = cols.map((f) => quoteIdent(kind, f)).join(', ');
-          const valList = cols.map((f) => sqlLiteral(kind, values[f].trim())).join(', ');
+          const valList = cols
+            .map((f) => sqlLiteralFor(kind, values[f].trim(), fieldsInfo?.[f]?.type))
+            .join(', ');
           const sql = `INSERT INTO ${tableRef(kind, database, table, schema)} (${colList}) VALUES (${valList})`;
           const res = await query(sql);
           if (!res.ok) errors.push(`新增：${res.error ?? '失败'}`);
         }
       }
-      // 3. 删除：优先按主键列定位（无主键回退整行等值）
-      for (const idx of pendingDeletes) {
+      // 3. 删除：优先按主键列定位（无主键回退整行等值）；行指纹校验防排序/刷新后误删其他行
+      for (const [idx, fp] of pendingDeletes) {
         const row = result.rows[idx];
         if (!row) continue;
-        const sql = buildDeleteSql(kind, database, table, result.fields, row, primaryCols());
+        if (rowFingerprint(row) !== fp) {
+          errors.push(`删除第 ${idx + 1} 行：行数据已变化（排序/刷新或他人修改），请刷新后重试`);
+          continue;
+        }
+        const sql = buildDeleteSql(
+          kind,
+          database,
+          table,
+          result.fields,
+          row,
+          primaryCols(),
+          schema
+        );
         const res = await query(sql);
-        if (!res.ok) errors.push(`删除第 ${idx + 1} 行：${res.error ?? '失败'}`);
+        if (!res.ok) {
+          errors.push(`删除第 ${idx + 1} 行：${res.error ?? '失败'}`);
+        } else if (res.rowCount === 0) {
+          // 0 行受影响：数据已被人删除/修改（或主键为 BIGINT 精度丢失）——提示而非静默「成功」
+          errors.push(`删除第 ${idx + 1} 行：0 行受影响（数据可能已变更，请刷新后重试）`);
+        }
       }
     } catch (e) {
       errors.push(String(e));
@@ -334,7 +425,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       setCommitting(false);
     }
     setPendingUpdates({});
-    setPendingDeletes(new Set());
+    setPendingDeletes(new Map());
     setInsertMode(false);
     setInsertValues({});
     if (errors.length > 0) {
@@ -359,7 +450,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   /** 回滚所有待提交更改（不写入数据库） */
   const handleRollback = useCallback(() => {
     setPendingUpdates({});
-    setPendingDeletes(new Set());
+    setPendingDeletes(new Map());
     setInsertMode(false);
     setInsertValues({});
     setError(null);
@@ -375,30 +466,32 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     setError(null);
   }, []);
 
-  /** 加载更多：追加下一页数据 */
+  /** 加载更多：追加下一页数据（多查 1 行探测；加载期间参数变化则丢弃旧结果防错位） */
   const handleLoadMore = async () => {
     if (loadingMore) return;
+    const gen = loadGenRef.current;
     setLoadingMore(true);
     try {
       const next = offset + PAGE_SIZE;
-      const res = await query(buildSelectSql(kind, database, table, schema, sort, next, filter, sqlOrderBy));
+      const res = await query(
+        buildSelectSql(kind, database, table, schema, sort, next, filter, sqlOrderBy, PAGE_QUERY_LIMIT)
+      );
+      // 飞行中用户刷新/换排序/换筛选：新代际已开始，丢弃本次分页结果
+      if (gen !== loadGenRef.current) return;
       if (res.ok) {
+        const rows = res.rows.slice(0, PAGE_SIZE);
         setResult((prev) =>
           prev
-            ? {
-                ...res,
-                rows: [...prev.rows, ...res.rows],
-                rowCount: prev.rowCount + res.rowCount
-              }
-            : res
+            ? { ...res, rows: [...prev.rows, ...rows], rowCount: prev.rowCount + rows.length }
+            : { ...res, rows, rowCount: rows.length }
         );
-        setHasMore(res.rows.length >= PAGE_SIZE);
+        setHasMore(res.rows.length > PAGE_SIZE);
         setOffset(next);
       } else {
         setError(res.error ?? '加载更多失败');
       }
     } catch (e) {
-      setError(String(e));
+      if (gen === loadGenRef.current) setError(String(e));
     } finally {
       setLoadingMore(false);
     }
@@ -444,7 +537,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         });
         return;
       }
-      setPendingUpdates((prev) => ({ ...prev, [key]: value }));
+      setPendingUpdates((prev) => ({ ...prev, [key]: { value, fp: rowFingerprint(row) } }));
     },
     [result]
   );
@@ -453,12 +546,13 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   const handleToggleDelete = useCallback(() => {
     if (!result || selectedRows.size === 0) return;
     setPendingDeletes((prev) => {
-      const next = new Set(prev);
+      const next = new Map(prev);
       for (const idx of selectedRows) {
         if (next.has(idx)) {
           next.delete(idx);
         } else {
-          next.add(idx);
+          // 记录行指纹：提交时校验行未变化（排序/刷新后行号错位防误删其他行）
+          next.set(idx, rowFingerprint(result.rows[idx] ?? {}));
         }
       }
       return next;
@@ -485,16 +579,19 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   /** 跨模块联动：将当前表（或主键定位的单行）生成 GET 请求，交给 API 客户端 */
   const buildApiRequest = (row: Record<string, unknown> | undefined) => {
     const pk = primaryCols();
-    let url = `http://localhost:3000/api/${table}`;
-    let name2 = `GET ${table}`;
+    // 从连接配置取 host/port（不再硬编码 localhost:3000）
+    const conn = loadConnection(connectionId);
+    const host = conn?.host || 'localhost';
+    const port = conn?.port ? `:${conn.port}` : '';
+    let url = `http://${host}${port}/api/${table}`;
+    let name = `GET ${table}`;
     if (pk && row) {
       const pkPath = pk.map((c) => encodeURIComponent(cellText(row[c]))).join('/');
       url = `${url}/${pkPath}`;
-      name2 = `GET ${table}/${pkPath}`;
+      name = `GET ${table}/${pkPath}`;
     }
-    const req = createBlankRequest('http', { name: name2, method: 'GET', url });
-    saveRequest(req);
-    window.dispatchEvent(new CustomEvent(OPEN_API_REQUEST_EVENT, { detail: req.id }));
+    // 经 api-client 公共入口创建并打开请求（不直接 import 内部 store）
+    createAndOpenApiRequest({ name, method: 'GET', url });
   };
 
   /** 生成 API 请求（跨模块联动）：选中单行且表有主键时按主键定位，否则请求整表 */
@@ -516,14 +613,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     }
     const pk = primaryCols();
     const targetCols = pk && pk.length > 0 ? pk : result.fields;
-    const where = targetCols
-      .map((f) => {
-        const v = row[f];
-        return v === null || v === undefined
-          ? `${quoteIdent(kind, f)} IS NULL`
-          : `${quoteIdent(kind, f)} = ${sqlLiteral(kind, v)}`;
-      })
-      .join(' AND ');
+    const where = buildWhereClause(kind, targetCols, row);
     let sql = '';
     let label = '';
     if (action === 'insert') {
@@ -620,19 +710,17 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
 
   return (
     <div className="table-view">
-      {/* 功能按钮栏：透明工具条，图标+文字按钮，分组分隔 */}
-      <div className="table-toolbar">
-        <div className="toolbar-group">
-          <button
-            className="toolbar-btn"
+      {/* 功能按钮栏：透明工具条，图标按钮，分组分隔（Toolbar 组件统一尺寸） */}
+      <Toolbar>
+        <ToolbarGroup>
+          <ToolbarButton
+            icon={RefreshIcon}
             title="刷新数据"
             disabled={refreshing || !ready}
             onClick={() => void handleRefresh()}
-          >
-            <RefreshIcon size={18} />
-          </button>
-          <button
-            className="toolbar-btn"
+          />
+          <ToolbarButton
+            icon={PlusIcon}
             title="新增数据（提交后生效）"
             disabled={!ready}
             onClick={() => {
@@ -640,77 +728,64 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
               setInsertValues({});
               setInsertMode(true);
             }}
-          >
-            <PlusIcon size={18} />
-          </button>
-          <button
-            className="toolbar-btn danger"
+          />
+          <ToolbarButton
+            icon={TrashIcon}
+            variant="danger"
             title="标记删除选中行（提交后生效）"
             disabled={!ready || committing || selectedRows.size === 0}
             onClick={handleToggleDelete}
-          >
-            <TrashIcon size={18} />
-          </button>
-        </div>
-        <span className="toolbar-sep" />
-        <div className="toolbar-group">
-          <button
-            className="toolbar-btn accent"
+          />
+        </ToolbarGroup>
+        <ToolbarSep />
+        <ToolbarGroup>
+          <ToolbarButton
+            icon={CheckIcon}
+            variant="accent"
             title="提交所有更改（写入数据库）"
             disabled={pendingCount === 0 || committing}
+            badge={pendingCount > 0 ? pendingCount : undefined}
             onClick={() => void handleCommit()}
-          >
-            <CheckIcon size={18} />
-            {pendingCount > 0 && <span className="toolbar-badge">{pendingCount}</span>}
-          </button>
-          <button
-            className="toolbar-btn"
+          />
+          <ToolbarButton
+            icon={CloseIcon}
             title="回滚所有待提交更改"
             disabled={pendingCount === 0}
             onClick={handleRollback}
-          >
-            <CloseIcon size={18} />
-          </button>
-        </div>
-        <span className="toolbar-sep" />
-        <div className="toolbar-group">
-          <button
-            className="toolbar-btn"
+          />
+        </ToolbarGroup>
+        <ToolbarSep />
+        <ToolbarGroup>
+          <ToolbarButton
+            icon={CodeIcon}
             title="查看建表语句 (DDL)"
             disabled={!ready || ddlLoading}
             onClick={() => void handleOpenDdl()}
-          >
-            <CodeIcon size={18} />
-          </button>
-          <button
-            className="toolbar-btn"
+          />
+          <ToolbarButton
+            icon={DownloadIcon}
             title="导出数据"
             disabled={!ready || !result}
             onClick={() => setExportOpen(true)}
-          >
-            <DownloadIcon size={18} />
-          </button>
-          <button
-            className="toolbar-btn"
+          />
+          <ToolbarButton
+            icon={CopyIcon}
             title="复制当前查询 SQL（含筛选/排序）"
             disabled={!ready}
             onClick={() => void handleCopySql()}
-          >
-            <CopyIcon size={18} />
-          </button>
-        </div>
-        <span className="toolbar-sep" />
-        <div className="toolbar-group">
-          <button
-            className="toolbar-btn accent"
+          />
+        </ToolbarGroup>
+        <ToolbarSep />
+        <ToolbarGroup>
+          <ToolbarButton
+            icon={LinkIcon}
+            variant="accent"
             title="生成 API 请求（跨模块联动）"
             disabled={!ready || !result}
             onClick={handleToApi}
-          >
-            <LinkIcon size={18} />
-          </button>
-        </div>
-      </div>
+          />
+        </ToolbarGroup>
+      </Toolbar>
 
       {/* DataGrip 两段式筛选：WHERE + ORDER BY（回车提交生效，仅限查询当前表数据） */}
       <div className="sql-filter-bar">
@@ -806,7 +881,20 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
 
       {connecting && <div className="db-error info">正在连接 {connection?.name ?? '数据库'}…</div>}
       {notice && <div className="db-error ok">{notice}</div>}
-      {error && !connecting && <div className="db-error">{error}</div>}
+      {error && !connecting && (
+        <div className="db-error driver-missing">
+          {error}
+          {driverMissing && (
+            <button
+              className="btn-save driver-btn"
+              disabled={downloadingDriver}
+              onClick={() => void handleDownloadDriver()}
+            >
+              {downloadingDriver ? '下载中…' : '下载驱动'}
+            </button>
+          )}
+        </div>
+      )}
 
       {result ? (
         <ResultTable
@@ -829,7 +917,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
                 }
               : null
           }
-          pendingDeleteIndexes={pendingDeletes}
+          pendingDeleteIndexes={new Set(pendingDeletes.keys())}
           pendingUpdateCells={pendingUpdates}
         />
       ) : (

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { dbKindMeta } from '@shared/types';
-import { Modal } from '@/components/ui/Modal';
+import { FormModal } from '@/components/ui/FormModal';
+import { FormField } from '@/components/ui/FormField';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { loadConnection, setCurrentConnectionId } from '../store';
 
@@ -71,49 +72,40 @@ export function CreateDatabaseModal({ connId, onClose }: Props) {
   };
 
   return (
-    <Modal open title={`新建数据库 · ${connection?.name ?? ''}`} width={460} onClose={onClose}>
-      <div className="modal-form">
-        {isRedis ? (
-          <p className="modal-confirm-text">
-            Redis 使用内置 db 编号（0-15），无需创建数据库。
-            <br />
-            连接后展开节点即可看到全部 db 编号。
-          </p>
-        ) : (
-          <>
-            <label className="setting-field">
-              <span className="setting-field-label">{kind === 'es' ? '索引名' : '数据库名'}</span>
-              <input
-                className="text-input"
-                value={name}
-                placeholder={kind === 'es' ? '如 my-index（小写）' : '如 my_database'}
-                spellCheck={false}
-                autoFocus
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleCreate();
-                }}
-              />
-            </label>
-            <p className="modal-confirm-text">{CREATE_HINTS[kind] ?? meta.label}</p>
-          </>
-        )}
-        {error && <div className="modal-error">{error}</div>}
-      </div>
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={onClose}>
-          取消
-        </button>
-        {!isRedis && (
-          <button
-            className="btn-send"
-            disabled={creating || !name.trim()}
-            onClick={() => void handleCreate()}
-          >
-            {creating ? '创建中…' : '创建'}
-          </button>
-        )}
-      </div>
-    </Modal>
+    <FormModal
+      title={`新建数据库 · ${connection?.name ?? ''}`}
+      width={460}
+      onClose={onClose}
+      onSubmit={() => void handleCreate()}
+      submitLabel="创建"
+      busy={creating}
+      busyLabel="创建中…"
+      submitDisabled={!name.trim()}
+      error={error}
+      hideSubmit={isRedis}
+      compact
+    >
+      {isRedis ? (
+        <p className="modal-confirm-text">
+          Redis 使用内置 db 编号（0-15），无需创建数据库。
+          <br />
+          连接后展开节点即可看到全部 db 编号。
+        </p>
+      ) : (
+        <>
+          <FormField label={kind === 'es' ? '索引名' : '数据库名'}>
+            <input
+              className="text-input"
+              value={name}
+              placeholder={kind === 'es' ? '如 my-index（小写）' : '如 my_database'}
+              spellCheck={false}
+              autoFocus
+              onChange={(e) => setName(e.target.value)}
+            />
+          </FormField>
+          <p className="modal-confirm-text">{CREATE_HINTS[kind] ?? meta.label}</p>
+        </>
+      )}
+    </FormModal>
   );
 }

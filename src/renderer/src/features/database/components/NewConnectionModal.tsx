@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { dbKindMeta, type DbConnectionConfig, type DbKind } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
+import { FormField } from '@/components/ui/FormField';
+import { ModalActions } from '@/components/ui/ModalActions';
 import { KindSelect } from './KindSelect';
+import { DriverStatusRow } from '@/components/ui/DriverStatusRow';
+import { useDriverStatus } from '@/hooks/useDriverStatus';
 import { parseConnectionString } from '@/utils/connectionString';
 import {
   createBlankConfig,
@@ -23,73 +27,44 @@ export function NewConnectionModal({ onClose, initial }: Props) {
   const [kind, setKind] = useState<DbKind>(initial?.kind ?? 'mysql');
   const meta = dbKindMeta(kind);
   const [config, setConfig] = useState<DbConnectionConfig>(() =>
-    initial ? { ...initial, databases: [...(initial.databases ?? [])] } : createBlankConfig('mysql')
+    initial
+      ? {
+          ...initial,
+          databases: [...(initial.databases ?? [])],
+          // 安全：不把密文/明文密码带入渲染层 state，编辑模式密码留空表示保持不变
+          password: ''
+        }
+      : createBlankConfig('mysql')
   );
-  const [installedDrivers, setInstalledDrivers] = useState<DbKind[]>([]);
-  const [downloading, setDownloading] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [creating, setCreating] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   // 连接串导入（JDBC / redis:// / mongodb:// / http(s)://，粘贴自动触发）
   const [connStr, setConnStr] = useState('');
 
-  // 当前选中类型的驱动是否已就绪
-  const driverReady = installedDrivers.includes(kind);
+  // 驱动安装状态（挂载查询 + 下载，逻辑与 mq 表单共用 useDriverStatus）
+  // listDbDrivers 返回已安装 kind 列表，适配为统一的 {kind, installed} 契约
+  const driver = useDriverStatus<DbKind>({
+    listDrivers: async () =>
+      (await window.yolen.listDbDrivers()).map((kind) => ({ kind, installed: true })),
+    ensureDriver: (k) => window.yolen.ensureDbDriver(k),
+    onInstalled: () => notifyDriversChanged()
+  });
+  const driverReady = driver.isReady(kind);
 
-  // 打开弹窗时读取已安装驱动（驱动下载栏直接展示就绪状态）
-  useEffect(() => {
-    window.yolen
-      .listDbDrivers()
-      .then(setInstalledDrivers)
-      .catch(() => setInstalledDrivers([]));
-  }, []);
-
-  // 编辑模式：初始密码为加密存储时，解密后显示明文供修改
-  useEffect(() => {
-    if (!initial?.password || !initial.password.startsWith('enc:')) return;
-    let cancelled = false;
-    window.yolen
-      .decryptSecret(initial.password)
-      .then((plain) => {
-        if (!cancelled) setConfig((prev) => ({ ...prev, password: plain }));
-      })
-      .catch(() => {
-        // 解密失败保留原值
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [initial]);
+  /** 测试/连接用的有效密码：新输入优先，留空时用已保存的密文（主进程 resolvePassword 解密） */
+  const effectivePassword = () => config.password || (isEdit ? (initial?.password ?? '') : '');
 
   const selectKind = (next: DbKind) => {
     setKind(next);
     setConfig((prev) => ({ ...prev, kind: next, port: DEFAULT_PORTS[next] }));
-    setDownloadError(null);
+    driver.clearError();
     setTestResult(null);
   };
 
   const update = (patch: Partial<DbConnectionConfig>) => {
     setConfig((prev) => ({ ...prev, ...patch }));
     setTestResult(null);
-  };
-
-  const handleDownloadDriver = async () => {
-    setDownloading(true);
-    setDownloadError(null);
-    try {
-      const result = await window.yolen.ensureDbDriver(kind);
-      if (result.ok) {
-        setInstalledDrivers((prev) => (prev.includes(kind) ? prev : [...prev, kind]));
-        notifyDriversChanged();
-      } else {
-        setDownloadError(result.error ?? '驱动下载失败');
-      }
-    } catch (error) {
-      setDownloadError(String(error));
-    } finally {
-      setDownloading(false);
-    }
   };
 
   /** 连接串输入变化：粘贴/输入后自动解析并回填表单（解析成功才回填，失败静默等待完整输入） */
@@ -108,9 +83,12 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       port: parsed.port,
       user: parsed.user,
       password: parsed.password,
-      databases: parsed.database ? [parsed.database] : prev.databases
+      databases: parsed.database ? [parsed.database] : prev.databases,
+      // PG/MSSQL 连接串带 SSL 参数时自动勾选（PG 用 sslmode/ssl，MSSQL 用 encrypt；其余类型不覆盖已有设置）
+      ssl:
+        newKind === 'postgres' || newKind === 'mssql' ? (parsed.ssl ?? prev.ssl) : prev.ssl
     }));
-    setDownloadError(null);
+    driver.clearError();
     setTestResult({
       ok: true,
       message: `已解析：${newKind} · ${parsed.host}:${parsed.port}${parsed.database ? `/${parsed.database}` : ''}${parsed.user ? ` · 用户 ${parsed.user}` : ''}`
@@ -122,7 +100,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
     setTesting(true);
     setTestResult(null);
     try {
-      const result = await window.yolen.testDb(config);
+      const result = await window.yolen.testDb({ ...config, password: effectivePassword() });
       setTestResult({
         ok: result.ok,
         message: result.ok ? '连接成功' : (result.error ?? '连接失败')
@@ -138,8 +116,12 @@ export function NewConnectionModal({ onClose, initial }: Props) {
     if (creating) return;
     setCreating(true);
     try {
-      // 密码加密后存储（safeStorage，主进程解密）
-      const password = config.password ? await window.yolen.encryptSecret(config.password) : '';
+      // 密码加密后存储（safeStorage，主进程解密）；编辑模式留空时保留原密文
+      const password = config.password
+        ? await window.yolen.encryptSecret(config.password)
+        : isEdit
+          ? (initial?.password ?? '')
+          : '';
       const saved = {
         ...config,
         name: config.name.trim() || meta.namePlaceholder,
@@ -147,7 +129,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       };
       saveConnection(saved);
       // 创建/保存成功后自动连接（用明文密码走本次连接；失败留在弹窗提示，可修正后重试）
-      const res = await window.yolen.connectDb({ ...saved, password: config.password });
+      const res = await window.yolen.connectDb({ ...saved, password: effectivePassword() });
       if (!res.ok) {
         setTestResult({ ok: false, message: `连接失败：${res.error ?? '未知错误'}` });
         return;
@@ -172,24 +154,13 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       <div className="kind-select-row">
         <span className="setting-field-label">类型</span>
         <KindSelect value={kind} onChange={selectKind} />
-        <span
-          className={`driver-state${driverReady ? ' ready' : downloading ? ' downloading' : ''}`}
-        >
-          {driverReady ? '驱动已就绪' : downloading ? '下载中…' : '驱动未下载'}
-        </span>
-        {driverReady ? (
-          <span className="driver-ready">✓</span>
-        ) : (
-          <button
-            className="btn-save driver-btn"
-            disabled={downloading}
-            onClick={handleDownloadDriver}
-          >
-            {downloading ? '下载中…' : '下载驱动'}
-          </button>
-        )}
+        <DriverStatusRow
+          ready={driverReady}
+          downloading={driver.downloading}
+          onDownload={() => void driver.handleDownload(kind)}
+        />
       </div>
-      {downloadError && <div className="modal-error">{downloadError}</div>}
+      {driver.downloadError && <div className="modal-error">{driver.downloadError}</div>}
 
       <div className="modal-form">
         {/* 连接串导入：与输入框同一行，粘贴后自动解析回填（无按钮） */}
@@ -198,24 +169,22 @@ export function NewConnectionModal({ onClose, initial }: Props) {
           <input
             className="text-input conn-str-input"
             value={connStr}
-            placeholder="jdbc:mysql://user:pass@host:3306/db?useUnicode=true&…"
+            placeholder="粘贴连接串：jdbc:mysql://… / jdbc:postgresql://… / jdbc:sqlserver://host:1433;databaseName=db / redis://…"
             spellCheck={false}
             onChange={(e) => handleConnStrChange(e.target.value)}
           />
         </div>
-        <label className="setting-field">
-          <span className="setting-field-label">名称</span>
+        <FormField label="名称">
           <input
             className="text-input"
             value={config.name}
             placeholder={meta.namePlaceholder}
             onChange={(e) => update({ name: e.target.value })}
           />
-        </label>
+        </FormField>
         {/* 主机 | 端口 */}
         <div className="setting-fields">
-          <label className="setting-field">
-            <span className="setting-field-label">主机</span>
+          <FormField label="主机">
             <input
               className="text-input"
               value={config.host}
@@ -223,9 +192,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
               spellCheck={false}
               onChange={(e) => update({ host: e.target.value })}
             />
-          </label>
-          <label className="setting-field">
-            <span className="setting-field-label">端口</span>
+          </FormField>
+          <FormField label="端口">
             <input
               type="number"
               className="text-input"
@@ -234,13 +202,12 @@ export function NewConnectionModal({ onClose, initial }: Props) {
               max={65535}
               onChange={(e) => update({ port: Number(e.target.value) || 0 })}
             />
-          </label>
+          </FormField>
         </div>
         {/* 用户名 | 密码 */}
         <div className="setting-fields">
           {meta.needsUser && (
-            <label className="setting-field">
-              <span className="setting-field-label">用户名</span>
+            <FormField label="用户名">
               <input
                 className="text-input"
                 value={config.user}
@@ -248,31 +215,49 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 spellCheck={false}
                 onChange={(e) => update({ user: e.target.value })}
               />
-            </label>
+            </FormField>
           )}
-          <label className="setting-field">
-            <span className="setting-field-label">密码{meta.needsPassword ? '' : '（可选）'}</span>
+          <FormField
+            label={isEdit ? '密码（留空保持不变）' : meta.needsPassword ? '密码' : '密码（可选）'}
+          >
             <input
               type="password"
               className="text-input"
               value={config.password}
-              placeholder={meta.needsPassword ? '••••••••' : '留空表示无认证'}
+              placeholder={
+                isEdit ? '留空保持不变' : meta.needsPassword ? '••••••••' : '留空表示无认证'
+              }
+              autoComplete="new-password"
               onChange={(e) => update({ password: e.target.value })}
             />
-          </label>
+          </FormField>
         </div>
-        {/* 数据库（Redis / ES 无库概念） */}
-        {kind !== 'redis' && kind !== 'es' && (
-          <label className="setting-field">
-            <span className="setting-field-label">数据库</span>
+        {/* 数据库（Redis = db 编号；ES 无库概念） */}
+        {kind !== 'es' && (
+          <FormField label={kind === 'redis' ? 'DB 编号' : '数据库'}>
             <input
               className="text-input"
               value={config.databases[0] ?? ''}
-              placeholder="数据库名（可选，可稍后多选）"
+              placeholder={
+                kind === 'redis' ? 'db 编号（0-15，留空默认 0）' : '数据库名（可选，可稍后多选）'
+              }
               spellCheck={false}
               onChange={(e) => update({ databases: e.target.value ? [e.target.value] : [] })}
             />
-          </label>
+          </FormField>
+        )}
+        {/* PostgreSQL SSL 开关：云端实例常强制 SSL，开启后自签名证书也放行 */}
+        {kind === 'postgres' && (
+          <FormField label="SSL">
+            <label className="form-check">
+              <input
+                type="checkbox"
+                checked={Boolean(config.ssl)}
+                onChange={(e) => update({ ssl: e.target.checked })}
+              />
+              <span>启用 SSL（允许自签名证书）</span>
+            </label>
+          </FormField>
         )}
 
         {testResult && (
@@ -280,17 +265,18 @@ export function NewConnectionModal({ onClose, initial }: Props) {
         )}
       </div>
 
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={() => onClose()}>
-          取消
-        </button>
-        <button className="btn-save" disabled={testing || !driverReady} onClick={handleTest}>
-          {testing ? '测试中…' : '测试连接'}
-        </button>
-        <button className="btn-send" disabled={creating} onClick={() => void handleCreate()}>
-          {creating ? '连接中…' : isEdit ? '保存' : '创建'}
-        </button>
-      </div>
+      <ModalActions
+        onCancel={() => onClose()}
+        onConfirm={() => void handleCreate()}
+        confirmLabel={isEdit ? '保存' : '创建'}
+        busy={creating}
+        busyLabel="连接中…"
+        extra={
+          <button className="btn-save" disabled={testing || !driverReady} onClick={handleTest}>
+            {testing ? '测试中…' : '测试连接'}
+          </button>
+        }
+      />
     </Modal>
   );
 }

@@ -1,11 +1,12 @@
 import { app, ipcMain, safeStorage } from 'electron';
-import { existsSync, readdirSync } from 'fs';
-import { copyFile, mkdir, writeFile } from 'fs/promises';
-import { join } from 'path';
-import { messageOf, quoteIdent } from '@shared/utils';
+import { ENC_PREFIX, messageOf, quoteIdent } from '@shared/utils';
 import { isTrustedSender } from '../trust';
+import { DB_DRIVERS } from '../../drivers/registry';
+import { ensureDriver, isDriverInstalled } from '../../drivers/install';
+import { clearDriverCache, loadDriverModule } from '../../drivers/loader';
 import {
   IpcChannels,
+  SettingKeys,
   type DbConnectionConfig,
   type DbConnectResult,
   type DbCreateResult,
@@ -14,6 +15,7 @@ import {
   type DbFieldsResult,
   type DbKind,
   type DbListResult,
+  PG_SYSTEM_SCHEMAS,
   type DbQueryOptions,
   type DbQueryResult,
   type DbTableCommentResult,
@@ -22,8 +24,13 @@ import {
   type MongoWriteResult
 } from '@shared/types';
 
-/** 加密后的密码前缀标记 */
-const ENC_PREFIX = 'enc:';
+const DECRYPT_ALLOWED_KEYS = new Set([
+  'yolen.api.requests',
+  'yolen.api.history',
+  'yolen.api.environments',
+  'yolen.api.env',
+  SettingKeys.PROXY_PASSWORD
+]);
 
 /** 解析连接密码：加密存储的值（enc: 前缀）解密为明文，否则原样返回 */
 function resolvePassword(password: string): string {
@@ -40,8 +47,11 @@ function resolvePassword(password: string): string {
 
 /** 连接错误信息美化：驱动原始信息 → 可操作提示（含认证失败的常见场景指引） */
 function friendlyDbError(error: unknown, kind: DbKind): string {
-  const msg = messageOf(error);
-  if (/authentication failed|auth failed|unauthorized/i.test(msg)) {
+  let msg = messageOf(error);
+  // 脱敏：剥离 URL 式凭据（如 mongodb://user:pass@host），避免错误信息泄漏用户名/密码
+  msg = msg.replace(/\/\/[^/@\s]+@/g, '//***@');
+  // security_exception / not authorized：Elasticsearch 认证失败时错误 message 即 error.type（如 security_exception）
+  if (/authentication failed|auth failed|unauthorized|security_exception|not authorized/i.test(msg)) {
     if (kind === 'mongodb') {
       return '认证失败：本地 MongoDB 默认无认证，请清空用户名和密码后重试；若服务器开启了认证，请确认用户名/密码正确';
     }
@@ -50,9 +60,82 @@ function friendlyDbError(error: unknown, kind: DbKind): string {
   return msg;
 }
 
+/** MongoDB 集合/库已存在（NamespaceExists，错误码 48）判定，用于把原生错转成友好提示 */
+function isNamespaceExists(error: unknown): boolean {
+  const e = error as { code?: unknown; codeName?: unknown };
+  return e?.code === 48 || e?.codeName === 'NamespaceExists';
+}
+
+/** Elasticsearch 索引已存在（resource_already_exists_exception）判定 */
+function isEsAlreadyExists(error: unknown): boolean {
+  const e = error as { meta?: { body?: { error?: { type?: string } } } };
+  return e?.meta?.body?.error?.type === 'resource_already_exists_exception';
+}
+
+/**
+ * PG 类型串：information_schema 的 data_type 补长度/精度与数组元素类型。
+ * character varying → varchar(n)、numeric 补 (precision,scale)、数组列用 udt_name 还原元素类型。
+ * 与 mssql 分支（类型 + 长度/精度拼接）语义对齐，避免 DDL/字段表头丢失类型信息。
+ */
+function pgColumnType(r: Record<string, unknown>): string {
+  const raw = String(r['data_type'] ?? '');
+  // 数组列：data_type 恒为 ARRAY，用 udt_name（如 _text / _int4）还原为 text[] / int4[]
+  if (raw === 'ARRAY' && r['udt_name']) {
+    return `${String(r['udt_name']).replace(/^_/, '')}[]`;
+  }
+  const base =
+    raw === 'character varying' ? 'varchar' : raw === 'character' ? 'char' : raw;
+  const maxLen = r['max_len'] ?? r['character_maximum_length'];
+  if (maxLen != null && maxLen !== '') return `${base}(${maxLen})`;
+  const prec = r['precision'] ?? r['numeric_precision'];
+  if (prec != null && prec !== '' && (base === 'numeric' || base === 'decimal')) {
+    const scale = r['scale'] ?? r['numeric_scale'];
+    return scale != null && scale !== '' ? `${base}(${prec},${scale})` : `${base}(${prec})`;
+  }
+  return base;
+}
+
+/**
+ * SQL Server DDL 类型串（基于 information_schema.columns 字段）：
+ * character_maximum_length（varchar/nvarchar，-1 = max）、numeric_precision/scale（decimal/numeric）、
+ * datetime_precision（datetime2/datetimeoffset/time 的小数秒位数）。
+ * 与 listFields 的 sys.columns CASE 语义对齐，避免 datetime2 被拼成非法语法 (7,0)。
+ */
+function mssqlDdlType(r: Record<string, unknown>): string {
+  const base = String(r['type'] ?? '');
+  const maxLen = r['max_len'];
+  if (maxLen != null && maxLen !== '') {
+    return `${base}(${Number(maxLen) === -1 ? 'max' : maxLen})`;
+  }
+  const prec = r['precision'];
+  const scale = r['scale'];
+  if (prec != null && prec !== '') {
+    if (base === 'decimal' || base === 'numeric') return `${base}(${prec},${scale ?? 0})`;
+    // int/bigint/float 等 precision 有值但类型本身不带括号
+    return base;
+  }
+  const dtPrec = r['dt_prec'];
+  if (dtPrec != null && dtPrec !== '') {
+    if (base === 'datetime2' || base === 'datetimeoffset' || base === 'time') {
+      return `${base}(${dtPrec})`;
+    }
+  }
+  return base;
+}
+
 interface ActiveConnection {
   kind: DbKind;
+  /** 连接配置快照（幂等重连比较用） */
+  host?: string;
+  port?: number;
+  user?: string;
+  /** 实际绑定的默认库（PostgreSQL 连接固定单库，用于多库校验） */
+  database?: string;
+  /** 是否启用 SSL（PostgreSQL 建连时生效；编辑连接后幂等比较用） */
+  ssl?: boolean;
   close: () => Promise<void>;
+  /** 活性探测：重连/复用前验证连接真实可用（未实现则视为可用） */
+  ping?: () => Promise<void>;
   query: (
     sql: string,
     params?: unknown[],
@@ -118,107 +201,34 @@ function toRows(value: unknown): {
 
 /** 活跃连接池：id → 连接（主进程常驻，按配置 id 管理） */
 const connections = new Map<string, ActiveConnection>();
-/** 驱动模块缓存（按需加载一次） */
-const driverCache = new Map<DbKind, unknown>();
-
-/** 类型 → 驱动文件名（esbuild 产物命名；es 走官方 SDK 同样需下载） */
-const DRIVER_FILES: Record<DbKind, string> = {
-  mysql: 'mysql2.cjs',
-  postgres: 'pg.cjs',
-  redis: 'ioredis.cjs',
-  mongodb: 'mongodb.cjs',
-  es: 'es.cjs',
-  mssql: 'mssql.cjs'
-};
+/** 连接建立中（id → in-flight promise）：并发 connectDb 复用同一建立过程，避免重复建连接泄漏 */
+const connecting = new Map<string, Promise<void>>();
 
 /**
- * 驱动下载源（项目内维护的"官网下载链接"）。
- * 每个驱动由 scripts/build-drivers.mjs 从官方 npm 包打包为单文件，发布到下方 URL 前缀下。
- * 点击「下载驱动」→ 实时 fetch {DRIVER_BASE_URL}/{DRIVER_FILES[kind]} 到 userData/drivers/。
- * 默认前缀可部署到 GitHub Releases（仓库名 yolen-app/drivers）；也可用环境变量 YOLEN_DRIVER_URL 覆盖。
+ * 驱动统一管理（见 src/main/drivers/）：
+ * 点击「下载驱动」→ 从官方 npm registry 安装官方驱动包（DB_DRIVERS 仅维护官方包名 + 版本范围）；
+ * 加载 → createRequire 直接加载官方包（依赖随包安装到 userData/drivers/node_modules）。
  */
-const DRIVER_BASE_URL =
-  process.env.YOLEN_DRIVER_URL ?? 'https://github.com/yolen-app/drivers/releases/latest/download';
 
-/** 驱动统一管理目录：userData/drivers */
-function driverDir(): string {
-  return join(app.getPath('userData'), 'drivers');
-}
-
-function driverPath(kind: DbKind): string {
-  return join(driverDir(), DRIVER_FILES[kind]);
-}
-
-/** 开发模式的本地驱动源（项目 drivers/ 统一管理；dev 下 appPath/cwd 均可能指向项目根） */
-function localDriverSource(kind: DbKind): string {
-  const fileName = DRIVER_FILES[kind];
-  const candidates = [
-    join(app.getAppPath(), 'drivers', fileName),
-    join(process.cwd(), 'drivers', fileName)
-  ];
-  return candidates.find((p) => existsSync(p)) ?? candidates[0];
-}
-
-/**
- * 下载 / 就绪驱动文件到统一管理目录。
- * 实时下载：走项目维护的驱动下载链接（DRIVER_BASE_URL）；开发模式下载失败时回退本地 drivers/ 复制。
- */
-async function ensureDriver(kind: DbKind): Promise<{ ok: boolean; error?: string }> {
-  const target = driverPath(kind);
-  if (existsSync(target)) return { ok: true };
-
-  // 开发模式本地兜底（离线 / 链接不可用时仍可开发测试）
-  const fallbackLocal = async (): Promise<boolean> => {
-    if (app.isPackaged) return false;
-    const source = localDriverSource(kind);
-    if (!existsSync(source)) return false;
-    await copyFile(source, target);
-    return true;
-  };
-
-  try {
-    await mkdir(driverDir(), { recursive: true });
-    const url = `${DRIVER_BASE_URL}/${DRIVER_FILES[kind]}`;
-    // 下载 60s 超时：网络黑洞时给出可重试的错误而非无限转圈
-    const response = await fetch(url, {
-      headers: { Accept: 'application/octet-stream' },
-      signal: AbortSignal.timeout(60_000)
-    });
-    if (response.ok) {
-      const buffer = Buffer.from(await response.arrayBuffer());
-      await writeFile(target, buffer);
-      return { ok: true };
-    }
-    if (await fallbackLocal()) return { ok: true };
-    return { ok: false, error: `驱动下载失败：HTTP ${response.status}（${url}）` };
-  } catch (error) {
-    if (await fallbackLocal()) return { ok: true };
-    return { ok: false, error: messageOf(error) };
-  }
-}
-
-/** 加载驱动模块（先从统一管理目录就绪） */
+/** 加载驱动模块（未安装时抛出提示）；缓存由 drivers/loader 统一管理 */
 function loadDriver(kind: DbKind): unknown {
-  const cached = driverCache.get(kind);
-  if (cached) return cached;
-  if (!existsSync(driverPath(kind))) {
-    throw new Error(`驱动未安装（${kind}），请先下载驱动`);
-  }
-  // 动态 require：打包器无法静态分析变量路径，保留运行时加载（必要豁免）
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mod = require(driverPath(kind)) as unknown;
-  driverCache.set(kind, mod);
-  return mod;
+  return loadDriverModule(DB_DRIVERS[kind]);
 }
 
-/** 行数据安全序列化：Date/Buffer 等转为 IPC 可克隆的值 */
-function sanitize(value: unknown): unknown {
+/** 行数据安全序列化：BigInt/Date/Buffer 等转为 IPC 可克隆的值 */
+function sanitize(value: unknown, transform?: (v: unknown) => unknown): unknown {
+  // transform 钩子：类型实例 → 可序列化值（如 Mongo ObjectId → 24 位 hex 字符串），递归处处生效
+  if (transform) {
+    const t = transform(value);
+    if (t !== value) return sanitize(t, transform);
+  }
+  if (typeof value === 'bigint') return value.toString();
   if (value instanceof Date) return value.toISOString();
   if (Buffer.isBuffer(value)) return `0x${value.toString('hex')}`;
-  if (Array.isArray(value)) return value.map(sanitize);
+  if (Array.isArray(value)) return value.map((v) => sanitize(v, transform));
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, sanitize(v)])
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, sanitize(v, transform)])
     );
   }
   return value;
@@ -252,8 +262,27 @@ function buildConnectOptions(config: DbConnectionConfig) {
 /** 查询结果行数硬上限：防大表全量拉取冻结内存/UI */
 const QUERY_ROW_LIMIT = 1000;
 
+/** 查询超时（毫秒）：mysql2 客户端侧上限，对齐 pg statement_timeout / mssql requestTimeout，防挂起占用连接 */
+const QUERY_TIMEOUT_MS = 30_000;
+
+/** MySQL 系统库（SHOW DATABASES 结果中过滤，与 pg/mssql 的系统库过滤一致） */
+const MYSQL_SYSTEM_DBS = new Set(['information_schema', 'mysql', 'performance_schema', 'sys']);
+
 function limitRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
   return rows.length > QUERY_ROW_LIMIT ? rows.slice(0, QUERY_ROW_LIMIT) : rows;
+}
+
+/**
+ * 关系型查询结果归一化：sanitize 序列化 + 行数截断 + 结果组装（mysql/pg/mssql 共用）。
+ * fields 由调用方提供（驱动字段名或行键并集）；截断时置 hasMore 供渲染层提示。
+ */
+function normalizeRows(
+  rows: unknown[],
+  fieldNames: string[]
+): { fields: string[]; rows: Record<string, unknown>[]; rowCount: number; hasMore?: boolean } {
+  const truncated = rows.length > QUERY_ROW_LIMIT;
+  const capped = limitRows(rows.map((r) => sanitize(r) as Record<string, unknown>));
+  return { fields: fieldNames, rows: capped, rowCount: capped.length, hasMore: truncated };
 }
 
 async function createConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
@@ -261,34 +290,62 @@ async function createConnection(config: DbConnectionConfig): Promise<ActiveConne
     const driver = loadDriver('mysql') as {
       createConnection: (opts: Record<string, unknown>) => Promise<{
         end: () => Promise<void>;
-        query: (sql: string, values?: unknown[]) => Promise<unknown>;
+        query: (
+          sql: string | { sql: string; timeout: number },
+          values?: unknown[]
+        ) => Promise<unknown>;
+        on: (ev: string, fn: (err: Error) => void) => void;
+        /** mysql2 连接状态（'closed' 表示连接已失效，服务端断开/网络错误后） */
+        state?: string;
       }>;
     };
     const conn = await driver.createConnection({
       ...buildConnectOptions(config),
       connectTimeout: 10_000,
+      // 连接字符集 utf8mb4：完整支持中文/emoji 等 4 字节字符（mysql2 默认 utf8mb3，插入 emoji 会报错或乱码）
+      charset: 'UTF8MB4_UNICODE_CI',
       // 日期列以原生字符串返回（不转 JS Date），避免 ISO 格式被 MySQL 拒绝
-      dateStrings: true
+      dateStrings: true,
+      // BIGINT 大数（雪花 ID 等）以字符串返回，避免 JS 浮点静默丢精度（开启 supportBigNumbers 时必须同时开启）
+      supportBigNumbers: true,
+      bigNumberStrings: true
+    });
+    // 服务端断连等异步错误必须监听，否则 mysql2 抛 uncaughtException 崩溃主进程（与 pg/redis 一致）
+    conn.on('error', (err: Error) => {
+      console.error(`[mysql] 连接错误（${config.name ?? config.host}）:`, err?.message ?? err);
+      // 连接已失效：从池中移除（残留 closed 连接会让后续查询反复失败；下次操作走 connectDb 幂等重建）
+      void disconnect(config.id);
     });
     return {
       kind: 'mysql',
+      host: config.host,
+      port: config.port,
+      user: config.user,
       close: () => conn.end(),
+      ping: async () => {
+        await conn.query('SELECT 1');
+      },
       query: async (sql, params) => {
-        const [rows, fields] = (await conn.query(sql, params)) as [
-          unknown,
-          { map: (fn: (f: { name: string }) => string) => string[] } | undefined
-        ];
-        const fieldNames = fields?.map((f) => f.name) ?? [];
-        if (Array.isArray(rows)) {
-          const capped = limitRows(rows.map((r) => sanitize(r) as Record<string, unknown>));
-          return {
-            fields: fieldNames,
-            rows: capped,
-            rowCount: capped.length
-          };
+        try {
+          // 查询超时保护：客户端侧 30s 上限（对齐 pg statement_timeout / mssql requestTimeout）
+          const [rows, fields] = (await conn.query({ sql, timeout: QUERY_TIMEOUT_MS }, params)) as [
+            unknown,
+            { map: (fn: (f: { name: string }) => string) => string[] } | undefined
+          ];
+          const fieldNames = fields?.map((f) => f.name) ?? [];
+          if (Array.isArray(rows)) {
+            return normalizeRows(rows, fieldNames);
+          }
+          const header = rows as { affectedRows?: number };
+          return { fields: [], rows: [], rowCount: header.affectedRows ?? 0 };
+        } catch (error) {
+          // 连接已失效（服务端断开/网络错误）：从池中移除，避免残留 closed 连接反复报错；
+          // 下次操作（刷新/重连）走 connectDb 的 ping 活性探测 → 自动重建
+          if (conn.state === 'closed') {
+            void disconnect(config.id);
+          }
+          throw error;
         }
-        const header = rows as { affectedRows?: number };
-        return { fields: [], rows: [], rowCount: header.affectedRows ?? 0 };
       }
     };
   }
@@ -298,6 +355,10 @@ async function createConnection(config: DbConnectionConfig): Promise<ActiveConne
   if (config.kind === 'es') return createEsConnection(config);
   if (config.kind === 'mssql') return createMssqlConnection(config);
 
+  // PostgreSQL 专用分支（显式守卫：后续新增类型不得误走 pg 连接逻辑）
+  if (config.kind !== 'postgres') {
+    throw new Error(`不支持的数据库类型：${config.kind}`);
+  }
   const driver = loadDriver('postgres') as {
     Client: new (opts: Record<string, unknown>) => {
       connect: () => Promise<void>;
@@ -314,7 +375,9 @@ async function createConnection(config: DbConnectionConfig): Promise<ActiveConne
   };
   const client = new driver.Client({
     ...buildConnectOptions(config),
-    connectionTimeoutMillis: 10_000
+    connectionTimeoutMillis: 10_000,
+    // SSL：配置开启后启用（自签名证书放行，兼容云端强制 SSL 的 PostgreSQL；服务端要求 SSL 时否则连不上）
+    ...(config.ssl ? { ssl: { rejectUnauthorized: false } } : {})
   });
   // PG 服务器断连/会话被终止时若无 error 监听会抛 uncaughtException 崩溃主进程
   (client as unknown as { on: (ev: string, fn: (e: Error) => void) => void }).on(
@@ -332,15 +395,23 @@ async function createConnection(config: DbConnectionConfig): Promise<ActiveConne
   }
   return {
     kind: 'postgres',
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    // 记录实际绑定库：PG 连接固定单库，供 listTables 校验请求库避免跨库误导
+    database: config.databases[0],
+    // 记录 SSL 配置：编辑连接后幂等比较发现差异 → 断开重建使新配置生效
+    ssl: Boolean(config.ssl),
     close: () => client.end(),
+    ping: async () => {
+      await client.query('SELECT 1');
+    },
     query: async (sql, params) => {
       const res = await client.query(sql, params);
-      const capped = limitRows(res.rows.map((r) => sanitize(r) as Record<string, unknown>));
-      return {
-        fields: res.fields.map((f) => f.name),
-        rows: capped,
-        rowCount: capped.length
-      };
+      return normalizeRows(
+        res.rows,
+        res.fields.map((f) => f.name)
+      );
     }
   };
 }
@@ -357,10 +428,15 @@ async function createRedisConnection(config: DbConnectionConfig): Promise<Active
     call: (cmd: string, ...args: unknown[]) => Promise<unknown>;
   };
   // 每个 db 一个独立连接（创建时固定 db 编号），彻底消除 SELECT n 并发交错读到错误库
-  const clients = new Map<string, { client: RedisInstance }>();
+  const clients = new Map<string, { client: RedisInstance; dead: boolean }>();
   const getClient = async (db: string): Promise<RedisInstance> => {
     const key = String(Number(db) || 0);
     let entry = clients.get(key);
+    // 断线后标记 dead 的 client 重建：retryStrategy 为 null 不自动重连，缓存断线 client 会让所有命令持续失败
+    if (entry?.dead) {
+      clients.delete(key);
+      entry = undefined;
+    }
     if (!entry) {
       const client = new driver.Redis({
         host: config.host,
@@ -372,14 +448,30 @@ async function createRedisConnection(config: DbConnectionConfig): Promise<Active
         maxRetriesPerRequest: 1,
         retryStrategy: () => null
       });
+      // 服务端断连等异步错误必须监听，否则 ioredis 抛 uncaughtException 崩溃主进程
+      (client as unknown as { on: (ev: string, fn: (e: Error) => void) => void }).on(
+        'error',
+        (err: Error) => {
+          console.error(
+            `[redis] 连接错误（${config.name ?? config.host} db${key}）:`,
+            err?.message ?? err
+          );
+        }
+      );
       await client.connect();
-      entry = { client };
+      entry = { client, dead: false };
       clients.set(key, entry);
     }
     return entry.client;
   };
+  // 立即建立 db0 真实连接：Redis 为懒连接，若服务端已关闭 connect() 在此抛错，
+  // 避免 DB_TEST / 新建连接在服务端不可达时“假成功”
+  await getClient('0');
   return {
     kind: 'redis',
+    host: config.host,
+    port: config.port,
+    user: config.user,
     close: async () => {
       for (const { client } of clients.values()) {
         try {
@@ -390,9 +482,15 @@ async function createRedisConnection(config: DbConnectionConfig): Promise<Active
       }
       clients.clear();
     },
+    ping: async () => {
+      // 服务端关闭后连接条目仍在池中，但底层已断（status 'end'）：PING 会抛错，供重连时探测
+      const client = await getClient('0');
+      await client.call('PING');
+    },
     query: async (cmd, params) => {
       // context（params[0]）= db 编号；缺省用 0
-      const client = await getClient(String(params?.[0] ?? '0'));
+      const dbKey = String(params?.[0] ?? '0');
+      const client = await getClient(dbKey);
       // 解析命令：支持引号包裹参数及 \" 转义（如 SET key "hello \"world\""）
       const tokens: string[] = [];
       const re = /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|(\S+)/g;
@@ -405,10 +503,41 @@ async function createRedisConnection(config: DbConnectionConfig): Promise<Active
       }
       if (tokens.length === 0) return { fields: [], rows: [], rowCount: 0 };
       const name = tokens[0]!.toUpperCase();
-      const raw = await client.call(name, ...tokens.slice(1));
-      return toRows(raw);
+      try {
+        const raw = await client.call(name, ...tokens.slice(1));
+        const normalized = toRows(raw);
+        // 大 key 保护：结果超 QUERY_ROW_LIMIT 截断并标记 hasMore（与关系型一致），防打爆内存与 IPC 大包
+        if (normalized.rows.length > QUERY_ROW_LIMIT) {
+          return {
+            ...normalized,
+            rows: normalized.rows.slice(0, QUERY_ROW_LIMIT),
+            hasMore: true
+          };
+        }
+        return normalized;
+      } catch (error) {
+        // 连接类错误（断线/被服务端关闭）：标记该 db client 失效，下次操作自动重建而非持续失败
+        if (/closed|ended|ECONNREFUSED|socket|connect/i.test(messageOf(error))) {
+          const entry = clients.get(dbKey);
+          if (entry) entry.dead = true;
+        }
+        throw error;
+      }
     },
-    listDatabases: async () => Array.from({ length: 16 }, (_, i) => String(i)),
+    listDatabases: async () => {
+      // 服务器 CONFIG databases 决定 db 数（Redis 6+ 需 ACL 权限，失败回退默认 16 个）
+      try {
+        const client = await getClient('0');
+        const res = (await client.call('CONFIG', 'GET', 'databases')) as [string, string][];
+        const count = Number(res?.[0]?.[1]);
+        if (Number.isFinite(count) && count > 0 && count <= 1024) {
+          return Array.from({ length: count }, (_, i) => String(i));
+        }
+      } catch {
+        // 权限不足 / 服务器不支持：回退默认 16 个 db
+      }
+      return Array.from({ length: 16 }, (_, i) => String(i));
+    },
     listTables: async (database) => {
       // 目标 db 的独立客户端上直接 SCAN（无需 SELECT，无串扰）
       const client = await getClient(database);
@@ -427,6 +556,14 @@ async function createRedisConnection(config: DbConnectionConfig): Promise<Active
   };
 }
 
+/** mongodb FindCursor 最小链式类型：maxTimeMS/skip/limit 均返回自身，支持连续链式调用 */
+interface MongoFindCursor {
+  maxTimeMS(ms: number): MongoFindCursor;
+  skip(n: number): MongoFindCursor;
+  limit(n: number): MongoFindCursor;
+  toArray(): Promise<Record<string, unknown>[]>;
+}
+
 /** 创建 MongoDB 连接：query 为 JSON 过滤器（params[0] = "db|collection"） */
 async function createMongoConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
   const driver = loadDriver('mongodb') as {
@@ -442,12 +579,7 @@ async function createMongoConnection(config: DbConnectionConfig): Promise<Active
         dropCollection: (name: string) => Promise<unknown>;
         dropDatabase: () => Promise<unknown>;
         collection: (name: string) => {
-          find: (filter: Record<string, unknown>) => {
-            skip: (n: number) => {
-              limit: (n: number) => { toArray: () => Promise<Record<string, unknown>[]> };
-            };
-            limit: (n: number) => { toArray: () => Promise<Record<string, unknown>[]> };
-          };
+          find: (filter: Record<string, unknown>) => MongoFindCursor;
           insertMany: (docs: Record<string, unknown>[]) => Promise<{ insertedCount: number }>;
           replaceOne: (
             filter: Record<string, unknown>,
@@ -458,29 +590,36 @@ async function createMongoConnection(config: DbConnectionConfig): Promise<Active
         admin: () => {
           listDatabases: () => Promise<{ databases: { name: string }[] }>;
         };
+        command: (cmd: Record<string, unknown>) => Promise<unknown>;
       };
     };
-    ObjectId: new (id?: string) => unknown;
+    ObjectId: new (id?: string) => { toHexString: () => string };
   };
   const password = resolvePassword(config.password);
-  // 仅当用户名非空时才拼认证段：
+  // 仅当用户名与密码都非空时才拼认证段：
   // - 避免空用户名 + 密码产生 `:pass@` 无效 URI（驱动抛 MongoParseError）
-  // - 避免对无认证服务器（本地 mongo 默认）发送凭据导致 Authentication failed
-  // - 服务器开启认证时用户需填写用户名（表单已支持）
-  const auth = config.user
+  // - 避免用户名非空 + 空密码产生 `user:@` 空凭据段，向无认证服务器误发凭据触发 Authentication failed
+  // - 服务器开启认证时用户需填写用户名和密码（表单已支持）
+  const auth = config.user && password
     ? `${encodeURIComponent(config.user)}:${encodeURIComponent(password)}@`
     : '';
   const uri = `mongodb://${auth}${config.host}:${config.port}/`;
   const client = new driver.MongoClient(uri, {
     connectTimeoutMS: 10_000,
-    serverSelectionTimeoutMS: 10_000
+    serverSelectionTimeoutMS: 10_000,
+    // 与 MySQL(30s)/PG/mssql 统一：慢查询 30s 后中断，避免无限挂起占住连接
+    socketTimeoutMS: 30_000
   });
   await client.connect();
-  /** 还原 sanitize 后的 _id：{ buffer: '0x…' } 或 24 位 hex 字符串 → ObjectId（否则匹配不到文档） */
+  /** 还原 _id → ObjectId：{ buffer: '0x…' }（旧序列化）、{$oid:'…'}（EJSON 标准）或 24 位 hex 字符串 */
   const toBsonId = (filter: Record<string, unknown>): Record<string, unknown> => {
     const id = filter._id;
-    if (id && typeof id === 'object') {
-      const buffer = (id as { buffer?: unknown }).buffer;
+    if (id && typeof id === 'object' && !Array.isArray(id)) {
+      const obj = id as Record<string, unknown>;
+      if (typeof obj['$oid'] === 'string' && /^[0-9a-fA-F]{24}$/.test(obj['$oid'])) {
+        return { ...filter, _id: new driver.ObjectId(obj['$oid']) };
+      }
+      const buffer = obj.buffer;
       if (typeof buffer === 'string' && buffer.startsWith('0x')) {
         return { ...filter, _id: new driver.ObjectId(buffer.slice(2)) };
       }
@@ -492,11 +631,20 @@ async function createMongoConnection(config: DbConnectionConfig): Promise<Active
   };
   return {
     kind: 'mongodb',
+    host: config.host,
+    port: config.port,
+    user: config.user,
     close: () => client.close(),
+    ping: async () => {
+      await client.db().command({ ping: 1 });
+    },
     query: async (filterJson, params, options) => {
       const [dbName = '', collection = ''] = String(params?.[0] ?? '').split('|');
       if (!dbName || !collection) throw new Error('请选择集合后再查询');
-      const filter = filterJson.trim() ? (JSON.parse(filterJson) as Record<string, unknown>) : {};
+      // _id 查询还原 ObjectId（与写路径 toBsonId 一致），否则按 _id 查文档永远匹配不到
+      const filter = filterJson.trim()
+        ? toBsonId(JSON.parse(filterJson) as Record<string, unknown>)
+        : {};
       // 分页：每页 500，多取 1 条探测是否还有更多
       const offset = options?.offset ?? 0;
       const limit = 500;
@@ -504,6 +652,7 @@ async function createMongoConnection(config: DbConnectionConfig): Promise<Active
         .db(dbName)
         .collection(collection)
         .find(filter)
+        .maxTimeMS(30_000)
         .skip(offset)
         .limit(limit + 1)
         .toArray();
@@ -519,7 +668,10 @@ async function createMongoConnection(config: DbConnectionConfig): Promise<Active
           for (const k of keys) {
             row[k] = (d as Record<string, unknown>)[k];
           }
-          return sanitize(row) as Record<string, unknown>;
+          // ObjectId 显示为 24 位 hex 字符串（而非 {buffer:'0x…'}），嵌套字段同样还原
+          return sanitize(row, (v) =>
+            v instanceof driver.ObjectId ? v.toHexString() : v
+          ) as Record<string, unknown>;
         }),
         rowCount: page.length,
         hasMore
@@ -537,7 +689,14 @@ async function createMongoConnection(config: DbConnectionConfig): Promise<Active
     },
     // MongoDB 无显式建库：创建首个集合即隐式创建数据库（集合名 init 作占位，可后删）
     createDatabase: async (name) => {
-      await client.db(name).createCollection('init');
+      try {
+        await client.db(name).createCollection('init');
+      } catch (error) {
+        if (isNamespaceExists(error)) {
+          throw new Error(`数据库「${name}」已存在`, { cause: error });
+        }
+        throw error;
+      }
     },
     // MongoDB 文档/集合/库写操作：insert / update（整体替换）/ delete / 集合与库管理
     mongoWrite: async (op, dbName, collectionName, payload) => {
@@ -546,7 +705,14 @@ async function createMongoConnection(config: DbConnectionConfig): Promise<Active
         return { count: 0 };
       }
       if (op === 'createCollection') {
-        await client.db(dbName).createCollection(collectionName);
+        try {
+          await client.db(dbName).createCollection(collectionName);
+        } catch (error) {
+          if (isNamespaceExists(error)) {
+            throw new Error(`集合「${collectionName}」已存在`, { cause: error });
+          }
+          throw error;
+        }
         return { count: 0 };
       }
       if (op === 'dropCollection') {
@@ -560,18 +726,28 @@ async function createMongoConnection(config: DbConnectionConfig): Promise<Active
         return { count: res.insertedCount };
       }
       if (op === 'update') {
-        const { filter, doc } = payload as {
-          filter: Record<string, unknown>;
-          doc: Record<string, unknown>;
-        };
-        // 整体替换（replaceOne）：编辑时删除的字段真正移除，而不是 $set 合并残留
-        const res = await col.replaceOne(toBsonId(filter), doc);
+        // 渲染层约定 payload = { _id, doc }（与 ES 分支一致）；_id 还原 ObjectId 后作 filter
+        const { _id, doc } = payload as { _id: unknown; doc: Record<string, unknown> };
+        // 整体替换（replaceOne）：编辑时删除的字段真正移除，而不是 $set 合并残留；
+        // _id 不可变，剥掉 replacement 内 _id 避免 ImmutableFieldError
+        const replacement = { ...doc };
+        delete replacement['_id'];
+        const res = await col.replaceOne(toBsonId({ _id }), replacement);
         return { count: res.modifiedCount };
       }
       const res = await col.deleteOne(toBsonId(payload as Record<string, unknown>));
       return { count: res.deletedCount };
     }
   };
+}
+
+/** mssql Request 的最小链式类型（input 返回自身，支持连续绑定参数） */
+interface MssqlRequest {
+  input(name: string, value: unknown): MssqlRequest;
+  query(sqlStr: string): Promise<{
+    recordset?: Record<string, unknown>[];
+    rowsAffected?: number[];
+  }>;
 }
 
 /**
@@ -581,12 +757,7 @@ async function createMongoConnection(config: DbConnectionConfig): Promise<Active
 async function createMssqlConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
   const driver = loadDriver('mssql') as {
     connect: (cfg: Record<string, unknown>) => Promise<{
-      request: () => {
-        query: (sqlStr: string) => Promise<{
-          recordset?: Record<string, unknown>[];
-          rowsAffected?: number[];
-        }>;
-      };
+      request: () => MssqlRequest;
       on: (ev: string, fn: (e: Error) => void) => void;
       close: () => Promise<void>;
     }>;
@@ -598,7 +769,8 @@ async function createMssqlConnection(config: DbConnectionConfig): Promise<Active
     user: config.user || undefined,
     password,
     database: 'master',
-    options: { encrypt: false, trustServerCertificate: true },
+    // encrypt 随配置切换：云端强制加密（Azure SQL）须 encrypt:true，否则连接被拒；自签名证书一律放行
+    options: { encrypt: Boolean(config.ssl), trustServerCertificate: true },
     connectionTimeout: 10_000,
     requestTimeout: 30_000
   });
@@ -608,20 +780,29 @@ async function createMssqlConnection(config: DbConnectionConfig): Promise<Active
   });
   return {
     kind: 'mssql',
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    // 记录加密配置：编辑连接后幂等比较发现差异 → 断开重建使新配置生效
+    ssl: Boolean(config.ssl),
     close: () => pool.close(),
-    query: async (sqlStr) => {
-      const result = await pool.request().query(sqlStr);
+    ping: async () => {
+      await pool.request().query('SELECT 1');
+    },
+    query: async (sqlStr, params) => {
+      let req = pool.request();
+      if (params) {
+        params.forEach((p, i) => {
+          req = req.input(`p${i}`, p);
+        });
+      }
+      const result = await req.query(sqlStr);
       // mssql：SELECT 返回 recordset（行集），其他返回 rowsAffected
       if (Array.isArray(result.recordset) && result.recordset.length > 0) {
         const rows = result.recordset as Record<string, unknown>[];
         const keys = new Set<string>();
         rows.forEach((r) => Object.keys(r).forEach((k) => keys.add(k)));
-        const capped = limitRows(rows.map((r) => sanitize(r) as Record<string, unknown>));
-        return {
-          fields: [...keys],
-          rows: capped,
-          rowCount: capped.length
-        };
+        return normalizeRows(rows, [...keys]);
       }
       return {
         fields: [],
@@ -638,15 +819,25 @@ async function createMssqlConnection(config: DbConnectionConfig): Promise<Active
       return ((r.recordset ?? []) as { name: string }[]).map((x) => x.name);
     },
     listTables: async (database) => {
-      // 连接池固定 master；切到目标库（括号 / 反斜杠提前 escape 防注入）
-      const safe = database.replace(/\]/g, '');
-      await pool.request().query(`USE [${safe}]`);
-      const r = await pool
-        .request()
-        .query(
-          "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME"
-        );
-      return ((r.recordset ?? []) as { TABLE_NAME: string }[]).map((x) => x.TABLE_NAME);
+      // 不执行 USE 切换（连接池会串库）；返回 "schema|table" 格式（与 PG 一致），
+      // 前端 parseTableEntries 按 | 解析出真实 schema（默认 dbo），避免回退 public 导致表打不开
+      const dbRef = quoteIdent('mssql', database);
+      // 表 + 视图（视图用 DROP VIEW 删除，树中与表同级展示）
+      const r = await pool.request().query(
+        `SELECT s.name AS SCHEMA_NAME, t.name AS TABLE_NAME
+           FROM ${dbRef}.sys.tables t
+           JOIN ${dbRef}.sys.schemas s ON s.schema_id = t.schema_id
+           WHERE t.is_ms_shipped = 0
+         UNION ALL
+         SELECT s.name AS SCHEMA_NAME, v.name AS TABLE_NAME
+           FROM ${dbRef}.sys.views v
+           JOIN ${dbRef}.sys.schemas s ON s.schema_id = v.schema_id
+           WHERE v.is_ms_shipped = 0
+         ORDER BY SCHEMA_NAME, TABLE_NAME`
+      );
+      return ((r.recordset ?? []) as { SCHEMA_NAME: string; TABLE_NAME: string }[]).map(
+        (x) => `${x.SCHEMA_NAME}|${x.TABLE_NAME}`
+      );
     }
   };
 }
@@ -664,6 +855,8 @@ async function createEsConnection(config: DbConnectionConfig): Promise<ActiveCon
         from?: number;
       }) => Promise<{
         hits: { hits: Array<{ _index: string; _id: string; _source: Record<string, unknown> }> };
+        /** 聚合（aggs）桶结果：DSL 含 aggs 时透传 */
+        aggregations?: Record<string, unknown>;
       }>;
       cat: {
         indices: (opts: Record<string, unknown>) => Promise<Array<{ index?: string }>>;
@@ -705,10 +898,22 @@ async function createEsConnection(config: DbConnectionConfig): Promise<ActiveCon
     // 与 MySQL / PG / Redis / MongoDB 统一：连接超时 10s
     requestTimeout: 10_000
   });
-  await client.ping();
+  try {
+    await client.ping();
+  } catch (error) {
+    // 探测失败时释放新建的连接（含 keep-alive agent），避免反复测试连接累积句柄
+    await client.close().catch(() => undefined);
+    throw error;
+  }
   return {
     kind: 'es',
+    host: config.host,
+    port: config.port,
+    user: config.user,
     close: () => client.close(),
+    ping: async () => {
+      await client.ping();
+    },
     query: async (dslJson, params, options) => {
       const index = String(params?.[0] ?? '');
       if (!index) throw new Error('请选择索引后再查询');
@@ -733,6 +938,10 @@ async function createEsConnection(config: DbConnectionConfig): Promise<ActiveCon
           }
           return sanitize(row) as Record<string, unknown>;
         }),
+        // 聚合 DSL（aggs）的桶结果透传展示，避免被静默丢弃
+        aggregations: res.aggregations
+          ? (sanitize(res.aggregations) as Record<string, unknown>)
+          : undefined,
         rowCount: hits.length,
         hasMore
       };
@@ -746,7 +955,14 @@ async function createEsConnection(config: DbConnectionConfig): Promise<ActiveCon
     },
     // ES 的「库」即索引：新建索引即建库
     createDatabase: async (name) => {
-      await client.indices.create({ index: name });
+      try {
+        await client.indices.create({ index: name });
+      } catch (error) {
+        if (isEsAlreadyExists(error)) {
+          throw new Error(`索引「${name}」已存在`, { cause: error });
+        }
+        throw error;
+      }
     },
     // ES 文档/索引写操作：insert / update / delete / deleteIndex
     esWrite: async (op, index, payload) => {
@@ -763,12 +979,17 @@ async function createEsConnection(config: DbConnectionConfig): Promise<ActiveCon
         return { count: 1 };
       }
       if (op === 'update') {
-        const { id, doc } = payload as { id: string; doc: Record<string, unknown> };
-        await client.update({ index, id, doc });
+        // 渲染层约定 payload = { _id, doc }；_id 是 ES 文档 id（元数据字段）
+        const { _id, doc } = payload as { _id: string; doc: Record<string, unknown> };
+        // 全量替换（client.index）：编辑框展示的是整文档，删除字段后旧值不应残留
+        // （update+doc 是字段级合并，会保留已删除的字段）
+        const body = { ...doc };
+        delete body['_id'];
+        await client.index({ index, id: _id, document: body });
         return { count: 1 };
       }
-      const { id } = payload as { id: string };
-      await client.delete({ index, id });
+      const { _id } = payload as { _id: string };
+      await client.delete({ index, id: _id });
       return { count: 1 };
     }
   };
@@ -776,19 +997,19 @@ async function createEsConnection(config: DbConnectionConfig): Promise<ActiveCon
 
 /** 数据库 IPC 处理器：驱动下载 / 驱动列表 / 测试 / 连接 / 断开 / 查询 */
 export function registerDatabaseHandlers(): void {
-  ipcMain.handle(IpcChannels.DB_ENSURE_DRIVER, (_event, kind: DbKind) => ensureDriver(kind));
+  ipcMain.handle(IpcChannels.DB_ENSURE_DRIVER, async (_event, kind: DbKind) => {
+    // 白名单校验：未知 kind 直接拒绝，避免 ensureDriver(undefined) 抛 TypeError
+    if (!(kind in DB_DRIVERS)) return { ok: false, error: `不支持的驱动类型: ${String(kind)}` };
+    const res = await ensureDriver(DB_DRIVERS[kind]);
+    // 重新下载后使已缓存的旧驱动模块失效（升级后加载新版本）
+    if (res.ok) clearDriverCache();
+    return res;
+  });
 
   ipcMain.handle(IpcChannels.DB_LIST_DRIVERS, (): DbKind[] => {
-    const installed: DbKind[] = [];
-    try {
-      const files = readdirSync(driverDir());
-      (Object.keys(DRIVER_FILES) as DbKind[]).forEach((kind) => {
-        if (files.includes(DRIVER_FILES[kind])) installed.push(kind);
-      });
-    } catch {
-      // 目录不存在视为无已安装驱动
-    }
-    return installed;
+    return (Object.keys(DB_DRIVERS) as DbKind[]).filter((kind) =>
+      isDriverInstalled(DB_DRIVERS[kind])
+    );
   });
 
   ipcMain.handle(
@@ -803,7 +1024,17 @@ export function registerDatabaseHandlers(): void {
         }
         if (conn.kind === 'mysql') {
           const res = await conn.query('SHOW DATABASES');
-          return { ok: true, items: res.rows.map((r) => String(Object.values(r)[0])) };
+          // 过滤系统库（information_schema/mysql/performance_schema/sys），与 pg/mssql 一致；
+          // 大小写不敏感匹配（MySQL 系统库名恒为小写，防御自定义大小写变体）
+          return {
+            ok: true,
+            items: res.rows
+              .map((r) => String(Object.values(r)[0]))
+              .filter((name) => !MYSQL_SYSTEM_DBS.has(name.toLowerCase()))
+          };
+        }
+        if (conn.kind !== 'postgres') {
+          return { ok: false, items: [], error: `暂不支持列出该类型（${conn.kind}）的数据库` };
         }
         const res = await conn.query(
           'SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname'
@@ -835,12 +1066,32 @@ export function registerDatabaseHandlers(): void {
           const res = await conn.query(`SHOW TABLES FROM ${quoteIdent('mysql', database)}`);
           return { ok: true, items: res.rows.map((r) => String(Object.values(r)[0])) };
         }
+        if (conn.kind !== 'postgres') {
+          return { ok: false, items: [], error: `暂不支持列出该类型（${conn.kind}）的表` };
+        }
+        // PG 连接绑定单一数据库（无法跨库查询）：用 current_database() 校验请求库——
+        // 即使连接配置未填库名（走连接默认库），也能拦截「请求库 ≠ 连接库」的表误导
+        try {
+          const dbRes = await conn.query('SELECT current_database() AS db');
+          const actualDb = String(dbRes.rows[0]?.['db'] ?? '');
+          if (actualDb && database !== actualDb) {
+            return {
+              ok: false,
+              items: [],
+              error: `PostgreSQL 连接当前位于数据库「${actualDb}」，无法浏览「${database}」，请在连接配置中将其设为唯一选中库`
+            };
+          }
+        } catch {
+          // 校验查询失败（低权限环境）不阻断，由后续表查询自然报错
+        }
+        // 表 + 视图（pg_views），排除系统 schema；返回 "schema|table" 形式，前端按 schema 分组展示（兼容旧缓存数据）
+        const sysSchemas = PG_SYSTEM_SCHEMAS.map((s) => `'${s}'`).join(', ');
         const res = await conn.query(
-          `SELECT schemaname, tablename FROM pg_tables
-           WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
-           ORDER BY schemaname, tablename`
+          `SELECT schemaname, tablename FROM pg_tables WHERE schemaname NOT IN (${sysSchemas})
+           UNION ALL
+           SELECT schemaname, viewname AS tablename FROM pg_views WHERE schemaname NOT IN (${sysSchemas})
+           ORDER BY 1, 2`
         );
-        // 返回 "schema|table" 形式，前端按 schema 分组展示（兼容旧缓存数据）
         return {
           ok: true,
           items: res.rows.map((r) => `${String(r['schemaname'])}|${String(r['tablename'])}`)
@@ -851,6 +1102,55 @@ export function registerDatabaseHandlers(): void {
           items: [],
           error: messageOf(error)
         };
+      }
+    }
+  );
+
+  // schema 列表（PostgreSQL / SQL Server 专用）：独立通道，可列出「无表的空 schema」，
+  // 修复旧实现复用 listDbTables 只能看到有表 schema 的局限；MySQL 等无 schema 概念返回空
+  ipcMain.handle(
+    IpcChannels.DB_LIST_SCHEMAS,
+    async (_event, id: string, database: string): Promise<DbListResult> => {
+      const conn = connections.get(id);
+      if (!conn) return { ok: false, items: [], error: '连接未建立' };
+      if (conn.kind !== 'postgres' && conn.kind !== 'mssql') {
+        return { ok: true, items: [] };
+      }
+      try {
+        if (conn.kind === 'mssql') {
+          // SQL Server：连接池固定 master，用 [库].sys.schemas 三段式限定；排除内置管理 schema
+          const dbRef = quoteIdent('mssql', database);
+          const res = await conn.query(
+            `SELECT name FROM ${dbRef}.sys.schemas
+             WHERE name NOT IN ('INFORMATION_SCHEMA', 'sys', 'guest')
+             ORDER BY name`
+          );
+          return { ok: true, items: res.rows.map((r) => String(r['name'])) };
+        }
+        // 与 listTables 一致的绑定库校验（连接配置未填库名时也能拦下误导）
+        try {
+          const dbRes = await conn.query('SELECT current_database() AS db');
+          const actualDb = String(dbRes.rows[0]?.['db'] ?? '');
+          if (actualDb && database !== actualDb) {
+            return {
+              ok: false,
+              items: [],
+              error: `PostgreSQL 连接当前位于数据库「${actualDb}」，无法浏览「${database}」的 schema`
+            };
+          }
+        } catch {
+          // 校验失败不阻断
+        }
+        // PostgreSQL：information_schema.schemata 列出全部 schema（含无表的空 schema），排除系统 schema
+        const sysSchemas = PG_SYSTEM_SCHEMAS.map((s) => `'${s}'`).join(', ');
+        const res = await conn.query(
+          `SELECT schema_name AS name FROM information_schema.schemata
+           WHERE schema_name NOT IN (${sysSchemas})
+           ORDER BY schema_name`
+        );
+        return { ok: true, items: res.rows.map((r) => String(r['name'])) };
+      } catch (error) {
+        return { ok: false, items: [], error: messageOf(error) };
       }
     }
   );
@@ -873,9 +1173,53 @@ export function registerDatabaseHandlers(): void {
     IpcChannels.DB_CONNECT,
     async (event, config: DbConnectionConfig): Promise<DbConnectResult> => {
       if (!isTrustedSender(event)) return { ok: false, error: '拒绝访问：来源不可信' };
-      await disconnect(config.id);
+      // 幂等 + 并发去重：
+      // 1) 已连接且配置一致 → 直接成功（树展开与双击表并发 connectDb 不会先断后建互相踩）
+      // 2) 连接建立中 → 复用同一 in-flight promise，避免并发 createConnection 重复建连接泄漏
+      const existing = connections.get(config.id);
+      if (existing) {
+        const same =
+          existing.kind === config.kind &&
+          existing.host === config.host &&
+          existing.port === config.port &&
+          existing.user === config.user &&
+          // SSL 是连接级配置（建连时生效）：PG/MSSQL 变更后必须重建；其余类型无该配置恒相等
+          (existing.ssl ?? false) === Boolean(config.ssl) &&
+          // PG 连接绑定单一数据库：变更默认库后必须重建（MSSQL 连接池固定 master，无此约束）
+          (existing.kind !== 'postgres' || existing.database === config.databases[0]);
+        if (same) {
+          // 缓存命中不代表连接真的活着（服务端关闭/网络断开后条目仍在池中）：
+          // 活性探测失败 → 断开旧连接走新建流程，杜绝“假成功”
+          try {
+            await existing.ping?.();
+            return { ok: true };
+          } catch (error) {
+            console.error(
+              `[db] 连接活性探测失败（${config.name ?? config.host}），正在重建:`,
+              messageOf(error)
+            );
+            await disconnect(config.id);
+          }
+        } else {
+          await disconnect(config.id);
+        }
+      }
+      let inflight = connecting.get(config.id);
+      if (!inflight) {
+        inflight = (async () => {
+          try {
+            connections.set(config.id, await createConnection(config));
+          } catch (error) {
+            // 连接失败不留半死连接；错误由调用方捕获
+            connections.delete(config.id);
+            throw error;
+          }
+        })();
+        connecting.set(config.id, inflight);
+        void inflight.finally(() => connecting.delete(config.id));
+      }
       try {
-        connections.set(config.id, await createConnection(config));
+        await inflight;
         return { ok: true };
       } catch (error) {
         return { ok: false, error: friendlyDbError(error, config.kind) };
@@ -981,11 +1325,16 @@ export function registerDatabaseHandlers(): void {
   ipcMain.handle(IpcChannels.DB_ENCRYPT_SECRET, (event, plain: string) => {
     if (!isTrustedSender(event)) return plain;
     if (!plain || !safeStorage.isEncryptionAvailable()) return plain;
+    // 明文长度上限：防渲染层用超大字符串消耗主进程 CPU/内存
+    if (plain.length > 1_000_000) return plain;
     return ENC_PREFIX + safeStorage.encryptString(plain).toString('base64');
   });
-  ipcMain.handle(IpcChannels.DB_DECRYPT_SECRET, (event, value: string) => {
+  ipcMain.handle(IpcChannels.DB_DECRYPT_SECRET, (event, key: string, value: string) => {
     if (!isTrustedSender(event)) return value;
-    if (!value.startsWith(ENC_PREFIX)) return value;
+    // 仅允许解密渲染层自身加密存储的 api/代理密文（按 key 白名单），
+    // 杜绝被攻陷渲染层用本通道还原 db.connections 等连接密码明文
+    if (!DECRYPT_ALLOWED_KEYS.has(key) || !value.startsWith(ENC_PREFIX)) return value;
+    if (value.length > 1_400_000) return value; // 对应 1MB 明文 base64 上限
     try {
       return safeStorage.decryptString(Buffer.from(value.slice(ENC_PREFIX.length), 'base64'));
     } catch {
@@ -1039,49 +1388,12 @@ export function registerDatabaseHandlers(): void {
               __auto_inc: String(r['Extra'] ?? '').includes('auto_increment')
             };
           });
-        } else if (conn.kind === 'mssql') {
-          // SQL Server：sys.columns + sys.types 取类型（含长度/精度），
-          // sys.extended_properties 取列注释（MS_Description），主键用 sys.indexes
-          const safeSchema = (schema || 'dbo').replace(/[[\]]/g, '');
-          const safeTable = table.replace(/[[\]]/g, '');
-          const res = await conn.query(
-            `SELECT c.name AS name,
-                    t.name +
-                      CASE
-                        WHEN t.name IN ('char','varchar','binary','varbinary')
-                          THEN '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(c.max_length AS VARCHAR(10)) END + ')'
-                        WHEN t.name IN ('nchar','nvarchar')
-                          THEN '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(c.max_length / 2 AS VARCHAR(10)) END + ')'
-                        WHEN t.name IN ('decimal','numeric')
-                          THEN '(' + CAST(c.precision AS VARCHAR(10)) + ',' + CAST(c.scale AS VARCHAR(10)) + ')'
-                        WHEN t.name IN ('datetime2','datetimeoffset','time')
-                          THEN '(' + CAST(c.scale AS VARCHAR(10)) + ')'
-                        ELSE ''
-                      END AS type,
-                    CAST(ep.value AS NVARCHAR(MAX)) AS comment,
-                    CASE WHEN pk.column_id IS NOT NULL THEN 1 ELSE 0 END AS is_primary,
-                    pk.key_ordinal AS primary_order,
-                    c.is_identity AS is_identity
-             FROM sys.schemas s
-             JOIN sys.tables tb ON tb.schema_id = s.schema_id
-             JOIN sys.columns c ON c.object_id = tb.object_id
-             JOIN sys.types t ON c.user_type_id = t.user_type_id
-             LEFT JOIN sys.extended_properties ep
-               ON ep.major_id = tb.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description'
-             LEFT JOIN (
-               SELECT ic.object_id, ic.column_id, MIN(ic.key_ordinal) AS key_ordinal
-               FROM sys.indexes i
-               JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
-               WHERE i.is_primary_key = 1
-               GROUP BY ic.object_id, ic.column_id
-             ) pk ON pk.object_id = tb.object_id AND pk.column_id = c.column_id
-             WHERE s.name = '${safeSchema}' AND tb.name = '${safeTable}'
-             ORDER BY c.column_id`
-          );
-          rows = res.rows;
-        } else {
+        } else if (conn.kind === 'postgres') {
           const res = await conn.query(
             `SELECT c.column_name AS name, c.data_type AS type,
+                    c.character_maximum_length AS max_len,
+                    c.numeric_precision AS precision, c.numeric_scale AS scale,
+                    c.udt_name AS udt_name,
                     COALESCE(col_description(
                       (quote_ident(c.table_schema) || '.' || quote_ident(c.table_name))::regclass,
                       c.ordinal_position), '') AS comment,
@@ -1103,17 +1415,67 @@ export function registerDatabaseHandlers(): void {
              ORDER BY c.ordinal_position`,
             [schema || 'public', table]
           );
+          // 类型列补长度/精度（varchar(20)、numeric(10,2)、text[]）
+          rows = res.rows.map((r) => ({ ...r, type: pgColumnType(r) }));
+        } else if (conn.kind === 'mssql') {
+          // SQL Server：sys.columns + sys.types 取类型（含长度/精度），
+          // sys.extended_properties 取列注释（MS_Description），主键用 sys.indexes。
+          // 连接池固定 master：全部 sys 视图用 [database]. 三段式限定，否则查的是 master 元数据
+          const schemaName = schema || 'dbo';
+          const dbRef = quoteIdent('mssql', database);
+          const res = await conn.query(
+            `SELECT c.name AS name,
+                    t.name +
+                      CASE
+                        WHEN t.name IN ('char','varchar','binary','varbinary')
+                          THEN '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(c.max_length AS VARCHAR(10)) END + ')'
+                        WHEN t.name IN ('nchar','nvarchar')
+                          THEN '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(c.max_length / 2 AS VARCHAR(10)) END + ')'
+                        WHEN t.name IN ('decimal','numeric')
+                          THEN '(' + CAST(c.precision AS VARCHAR(10)) + ',' + CAST(c.scale AS VARCHAR(10)) + ')'
+                        WHEN t.name IN ('datetime2','datetimeoffset','time')
+                          THEN '(' + CAST(c.scale AS VARCHAR(10)) + ')'
+                        ELSE ''
+                      END AS type,
+                    CAST(ep.value AS NVARCHAR(MAX)) AS comment,
+                    CASE WHEN pk.column_id IS NOT NULL THEN 1 ELSE 0 END AS is_primary,
+                    pk.key_ordinal AS primary_order,
+                    c.is_identity AS is_identity
+             FROM ${dbRef}.sys.schemas s
+             JOIN ${dbRef}.sys.tables tb ON tb.schema_id = s.schema_id
+             JOIN ${dbRef}.sys.columns c ON c.object_id = tb.object_id
+             JOIN ${dbRef}.sys.types t ON c.user_type_id = t.user_type_id
+             LEFT JOIN ${dbRef}.sys.extended_properties ep
+               ON ep.major_id = tb.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description'
+             LEFT JOIN (
+               SELECT ic.object_id, ic.column_id, MIN(ic.key_ordinal) AS key_ordinal
+               FROM ${dbRef}.sys.indexes i
+               JOIN ${dbRef}.sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+               WHERE i.is_primary_key = 1
+               GROUP BY ic.object_id, ic.column_id
+             ) pk ON pk.object_id = tb.object_id AND pk.column_id = c.column_id
+             WHERE s.name = @p0 AND tb.name = @p1
+             ORDER BY c.column_id`,
+            [schemaName, table]
+          );
           rows = res.rows;
+        } else {
+          // 已排除的关系型类型之外（理论不可达：前面已拦截非 mysql/pg/mssql）
+          return { ok: false, fields: [], error: `暂不支持该类型（${conn.kind}）的字段元数据` };
         }
         const fields: DbFieldInfo[] = rows.map((r) => {
+          // PG/mssql SQL 别名为 is_primary（PG 返回 boolean / mssql 返回 1-0），MySQL 用 Key=PRI 标记
           const isPrimary =
-            r['isPrimary'] != null ? Boolean(r['isPrimary']) : String(r['Key'] ?? '') === 'PRI';
+            r['is_primary'] != null ? Boolean(r['is_primary']) : String(r['Key'] ?? '') === 'PRI';
           const rawOrder = r['primary_order'] ?? r['__pk_order'];
           const primaryOrder = rawOrder != null && rawOrder !== '' ? Number(rawOrder) : undefined;
-          // 自增列判定：PG identity（YES）/ 序列默认值；SQL Server is_identity；MySQL Extra 含 auto_increment
+          // 自增列判定：PG identity（YES）/ 序列默认值；SQL Server is_identity（bit 可能为 true/1/'1'）；MySQL Extra 含 auto_increment
+          const rawIdentity = r['is_identity'];
           const isAutoIncrement = Boolean(
-            r['is_identity'] === true ||
-            r['is_identity'] === 'YES' ||
+            rawIdentity === true ||
+            rawIdentity === 1 ||
+            rawIdentity === 'YES' ||
+            rawIdentity === '1' ||
             String(r['__auto_inc'] ?? '') === 'true' ||
             (typeof r['column_default'] === 'string' && r['column_default'].includes('nextval'))
           );
@@ -1162,16 +1524,16 @@ export function registerDatabaseHandlers(): void {
           );
           comment = String(res.rows[0]?.['comment'] ?? '');
         } else if (conn.kind === 'mssql') {
-          // SQL Server：表级扩展属性 MS_Description 即表注释
-          const safeSchema = (schema || 'dbo').replace(/[[\]]/g, '');
-          const safeTable = table.replace(/[[\]]/g, '');
+          // SQL Server：表级扩展属性 MS_Description 即表注释（跨库限定，连接池固定 master）
+          const dbRef = quoteIdent('mssql', database);
           const res = await conn.query(
             `SELECT CAST(ep.value AS NVARCHAR(MAX)) AS comment
-             FROM sys.schemas s
-             JOIN sys.tables tb ON tb.schema_id = s.schema_id
-             LEFT JOIN sys.extended_properties ep
+             FROM ${dbRef}.sys.schemas s
+             JOIN ${dbRef}.sys.tables tb ON tb.schema_id = s.schema_id
+             LEFT JOIN ${dbRef}.sys.extended_properties ep
                ON ep.major_id = tb.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description'
-             WHERE s.name = '${safeSchema}' AND tb.name = '${safeTable}'`
+             WHERE s.name = @p0 AND tb.name = @p1`,
+            [schema || 'dbo', table]
           );
           comment = String(res.rows[0]?.['comment'] ?? '');
         } else {
@@ -1220,47 +1582,42 @@ export function registerDatabaseHandlers(): void {
         }
         if (conn.kind === 'mssql') {
           // SQL Server：无 SHOW CREATE TABLE，用 information_schema.columns 拼简版 DDL
-          const safeSchema = (schema || 'dbo').replace(/[[\]]/g, '');
-          const safeTable = table.replace(/[[\]]/g, '');
           const res = await conn.query(
             `SELECT c.column_name AS name, c.data_type AS type,
                     c.character_maximum_length AS max_len,
                     c.numeric_precision AS precision, c.numeric_scale AS scale,
+                    c.datetime_precision AS dt_prec,
                     c.is_nullable AS nullable, c.column_default AS [default]
-             FROM information_schema.columns c
-             WHERE c.table_schema = '${safeSchema}' AND c.table_name = '${safeTable}'
-             ORDER BY c.ordinal_position`
+             FROM ${quoteIdent('mssql', database)}.information_schema.columns c
+             WHERE c.table_schema = @p0 AND c.table_name = @p1
+             ORDER BY c.ordinal_position`,
+            [schema || 'dbo', table]
           );
           const columns = res.rows.map((r) => ({
             name: String(r['name'] ?? ''),
-            type: String(r['type'] ?? ''),
-            maxLen: r['max_len'] == null ? null : Number(r['max_len']),
-            precision: r['precision'] == null ? null : Number(r['precision']),
-            scale: r['scale'] == null ? null : Number(r['scale']),
+            // 类型补长度/精度（varchar(20)、numeric(10,2)、datetime2(3)），与 listFields 语义对齐
+            type: mssqlDdlType(r),
             nullable: String(r['nullable'] ?? 'YES'),
             default: r['default'] == null ? null : String(r['default'])
           }));
           const lines = columns.map((c) => {
-            let type = c.type;
-            if (c.maxLen != null) {
-              type += c.maxLen === -1 ? '(max)' : `(${c.maxLen})`;
-            } else if (c.precision != null) {
-              type += `(${c.precision},${c.scale ?? 0})`;
-            }
-            let line = `  ${quoteIdent('mssql', c.name)} ${type}`;
+            let line = `  ${quoteIdent('mssql', c.name)} ${c.type}`;
             if (c.default) line += ` DEFAULT ${c.default}`;
             if (c.nullable === 'NO') line += ' NOT NULL';
             return line;
           });
           return {
             ok: true,
-            sql: `CREATE TABLE ${quoteIdent('mssql', safeSchema)}.${quoteIdent('mssql', safeTable)} (\n${lines.join(',\n')}\n);`
+            sql: `CREATE TABLE ${quoteIdent('mssql', schema || 'dbo')}.${quoteIdent('mssql', table)} (\n${lines.join(',\n')}\n);`
           };
         }
         // PostgreSQL：无 SHOW CREATE TABLE，用 information_schema 拼简版 DDL
         const res = await conn.query(
-          `SELECT column_name AS name, data_type AS type, is_nullable AS nullable,
-                  column_default AS default
+          `SELECT column_name AS name, data_type AS type,
+                  character_maximum_length AS max_len,
+                  numeric_precision AS precision, numeric_scale AS scale,
+                  udt_name AS udt_name,
+                  is_nullable AS nullable, column_default AS default
            FROM information_schema.columns
            WHERE table_schema = $1 AND table_name = $2
            ORDER BY ordinal_position`,
@@ -1268,12 +1625,13 @@ export function registerDatabaseHandlers(): void {
         );
         const columns = res.rows.map((r) => ({
           name: String(r['name'] ?? ''),
-          type: String(r['type'] ?? ''),
+          type: pgColumnType(r),
           nullable: String(r['nullable'] ?? 'YES'),
           default: r['default'] == null ? null : String(r['default'])
         }));
+        // 列名走 quoteIdent（含双引号的列名也能正确生成），与 mssql 分支一致
         const lines = columns.map((c) => {
-          let line = `  "${c.name}" ${c.type}`;
+          let line = `  ${quoteIdent('postgres', c.name)} ${c.type}`;
           if (c.default) line += ` DEFAULT ${c.default}`;
           if (c.nullable === 'NO') line += ' NOT NULL';
           return line;
@@ -1329,4 +1687,10 @@ export function registerDatabaseHandlers(): void {
       }
     }
   );
+
+  // 应用退出时统一关闭全部数据库连接（连接池/长连接常驻主进程，不随窗口销毁释放）
+  app.on('before-quit', () => {
+    const ids = [...connections.keys()];
+    void Promise.allSettled(ids.map((id) => disconnect(id)));
+  });
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DbFieldInfo, DbQueryResult } from '@shared/types';
 import { KeyIcon } from '@/components/icons';
+import { persistLocal } from '@/utils/persist';
 
 interface Props {
   result: DbQueryResult;
@@ -24,8 +25,8 @@ interface Props {
   insertRow?: InsertRowState | null;
   /** 待提交删除行索引（红色标记，点「提交」后生效） */
   pendingDeleteIndexes?: Set<number>;
-  /** 待提交单元格更新（key = "行:字段" → 新值，黄色标记，点「提交」后生效） */
-  pendingUpdateCells?: Record<string, string>;
+  /** 待提交单元格更新（key = "行:字段" → 记录内容，黄色标记，点「提交」后生效；仅用存在性判断） */
+  pendingUpdateCells?: Record<string, { value: string }>;
 }
 
 /** 行内新增行编辑状态（DataGrip 风格：表格末尾直接输入新行，提交由工具栏统一触发） */
@@ -41,8 +42,6 @@ export interface InsertRowState {
 }
 
 interface TooltipState {
-  x: number;
-  y: number;
   text: string;
 }
 
@@ -69,6 +68,9 @@ interface RowMenuState {
 }
 
 const TIP_DELAY = 600;
+
+/** 渲染行数上限：超出只显示前 N 行 + 截断提示，避免万行结果卡死 UI */
+const MAX_RENDER_ROWS = 500;
 
 /** 查询结果展示：查询语句渲染表格，增删改显示受影响行数 */
 export function ResultTable({
@@ -101,6 +103,8 @@ export function ResultTable({
   });
   const timerRef = useRef<number | null>(null);
   const resizingRef = useRef<{ field: string; startX: number; startW: number } | null>(null);
+  // 字段提示浮层 DOM（位置由 mousemove 直写，避免每帧 setState 重渲染大表）
+  const tipRef = useRef<HTMLDivElement | null>(null);
 
   // 右键菜单关闭：点击任意处 / Esc（单元格菜单与行菜单共用）
   useEffect(() => {
@@ -134,12 +138,23 @@ export function ResultTable({
   const showTip = (e: React.MouseEvent, text: string) => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
-      setTip({ x: e.clientX, y: e.clientY, text });
+      setTip({ text });
+      // 浮层定位由 moveTip 的 ref 直写；首次显示 rAF 确保 DOM 已挂载
+      requestAnimationFrame(() => {
+        if (tipRef.current) {
+          tipRef.current.style.left = `${e.clientX + 14}px`;
+          tipRef.current.style.top = `${e.clientY + 16}px`;
+        }
+      });
     }, TIP_DELAY);
   };
 
+  // 鼠标移动只更新浮层 DOM 位置（不触发 React 重渲染，避免大表悬停卡顿）
   const moveTip = (e: React.MouseEvent) => {
-    setTip((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : prev));
+    if (tipRef.current) {
+      tipRef.current.style.left = `${e.clientX + 14}px`;
+      tipRef.current.style.top = `${e.clientY + 16}px`;
+    }
   };
 
   const hideTip = () => {
@@ -160,16 +175,21 @@ export function ResultTable({
       const base = r.startW || 140;
       const w = Math.max(60, base + (ev.clientX - r.startX));
       setColWidths((prev) => {
+        // updater 保持纯函数（React StrictMode 下会双执行），持久化移到外面
         const next = { ...prev, [r.field]: w };
-        if (widthKey) {
-          try {
-            localStorage.setItem(`yolen.db.colwidths.${widthKey}`, JSON.stringify(next));
-          } catch {
-            // 持久化失败不阻断
-          }
-        }
         return next;
       });
+      if (widthKey) {
+        try {
+          // 闭包内的 colWidths 为 mousedown 时刻快照；单字段拖拽场景下拼接结果正确
+          persistLocal(
+            `yolen.db.colwidths.${widthKey}`,
+            JSON.stringify({ ...colWidths, [r.field]: w })
+          );
+        } catch {
+          // 持久化失败不阻断
+        }
+      }
     };
     const onUp = () => {
       resizingRef.current = null;
@@ -181,15 +201,23 @@ export function ResultTable({
   };
 
   const copyCell = async () => {
-    if (ctxCell && result.rows[ctxCell.row]) {
-      await navigator.clipboard.writeText(formatText(result.rows[ctxCell.row][ctxCell.field]));
+    try {
+      if (ctxCell && result.rows[ctxCell.row]) {
+        await navigator.clipboard.writeText(formatText(result.rows[ctxCell.row][ctxCell.field]));
+      }
+    } catch {
+      // 剪贴板不可用时忽略
     }
     setCtxCell(null);
   };
 
   const copyRow = async () => {
-    if (ctxCell && result.rows[ctxCell.row]) {
-      await navigator.clipboard.writeText(JSON.stringify(result.rows[ctxCell.row], null, 2));
+    try {
+      if (ctxCell && result.rows[ctxCell.row]) {
+        await navigator.clipboard.writeText(JSON.stringify(result.rows[ctxCell.row], null, 2));
+      }
+    } catch {
+      // 剪贴板不可用时忽略
     }
     setCtxCell(null);
   };
@@ -224,6 +252,9 @@ export function ResultTable({
                   key={f}
                   className={onSort ? 'result-th-sortable' : undefined}
                   style={colWidths[f] ? { width: colWidths[f] } : undefined}
+                  tabIndex={onSort ? 0 : undefined}
+                  role={onSort ? 'button' : undefined}
+                  aria-sort={active ? (sort.dir === 'ASC' ? 'ascending' : 'descending') : 'none'}
                   onMouseEnter={(e) => {
                     const text = fieldTip(info, primaryCount);
                     if (text) showTip(e, text);
@@ -231,6 +262,12 @@ export function ResultTable({
                   onMouseMove={moveTip}
                   onMouseLeave={hideTip}
                   onClick={() => onSort?.(f)}
+                  onKeyDown={(e) => {
+                    if (onSort && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      onSort(f);
+                    }
+                  }}
                 >
                   {info?.isPrimary && (
                     <span className="result-pk">
@@ -304,7 +341,7 @@ export function ResultTable({
               })}
             </tr>
           )}
-          {result.rows.map((row, i) => {
+          {result.rows.slice(0, MAX_RENDER_ROWS).map((row, i) => {
             const selected = selectedRows?.has(i) ?? false;
             const pendingDelete = pendingDeleteIndexes?.has(i) ?? false;
             return (
@@ -363,7 +400,14 @@ export function ResultTable({
                       }
                       onDoubleClick={() => {
                         if (!onCellEdit) return;
-                        setEditing({ row: i, field: f, value: formatText(row[f]) });
+                        // NULL 单元格编辑框初始为空：与 cellText 撤销判断（改回即取消）对齐，
+                        // 避免不改直接提交把 'NULL' 文本当字符串值写入数据库
+                        setEditing({
+                          row: i,
+                          field: f,
+                          value:
+                            row[f] === null || row[f] === undefined ? '' : formatText(row[f])
+                        });
                       }}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -378,15 +422,26 @@ export function ResultTable({
               </tr>
             );
           })}
+          {result.rows.length > MAX_RENDER_ROWS && (
+            <tr>
+              <td
+                className="result-truncated"
+                colSpan={result.fields.length + 1}
+                title="请缩小查询范围（加筛选/排序后重新执行）以查看全部数据"
+              >
+                已截断：仅显示前 {MAX_RENDER_ROWS} 行（共 {result.rows.length} 行），请缩小查询范围
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
       <div className="db-affected">
         共 {result.rowCount} 行（{result.durationMs} ms）
       </div>
 
-      {/* 自定义字段提示：品牌风格浮层 */}
+      {/* 自定义字段提示：品牌风格浮层（位置由 ref 直写，不触发重渲染） */}
       {tip && (
-        <div className="field-tooltip" style={{ left: tip.x + 14, top: tip.y + 16 }}>
+        <div ref={tipRef} className="field-tooltip" style={{ left: 0, top: 0 }}>
           {tip.text}
         </div>
       )}

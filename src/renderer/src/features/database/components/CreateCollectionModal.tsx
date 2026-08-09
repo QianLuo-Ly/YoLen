@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { Modal } from '@/components/ui/Modal';
+import { FormModal } from '@/components/ui/FormModal';
+import { FormField } from '@/components/ui/FormField';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
+import { dbNodeId } from '../dbTree';
 
 interface Props {
   connId: string;
@@ -37,7 +39,7 @@ export function CreateCollectionModal({ connId, database, onClose }: Props) {
       }
       // 重载库节点，树中展示新集合
       window.dispatchEvent(
-        new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: `db|${connId}|${database}` })
+        new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: dbNodeId(connId, database) })
       );
       onClose();
     } catch (e) {
@@ -48,36 +50,28 @@ export function CreateCollectionModal({ connId, database, onClose }: Props) {
   };
 
   return (
-    <Modal open title={`新建集合 · ${database}`} width={440} onClose={onClose}>
-      <div className="modal-form">
-        <label className="setting-field">
-          <span className="setting-field-label">集合名</span>
-          <input
-            className="text-input"
-            value={name}
-            placeholder="如 users"
-            spellCheck={false}
-            autoFocus
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleCreate();
-            }}
-          />
-        </label>
-        {error && <div className="modal-error">{error}</div>}
-      </div>
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={onClose}>
-          取消
-        </button>
-        <button
-          className="btn-send"
-          disabled={creating || !name.trim()}
-          onClick={() => void handleCreate()}
-        >
-          {creating ? '创建中…' : '创建'}
-        </button>
-      </div>
-    </Modal>
+    <FormModal
+      title={`新建集合 · ${database}`}
+      width={440}
+      onClose={onClose}
+      onSubmit={() => void handleCreate()}
+      submitLabel="创建"
+      busy={creating}
+      busyLabel="创建中…"
+      submitDisabled={!name.trim()}
+      error={error}
+      compact
+    >
+      <FormField label="集合名">
+        <input
+          className="text-input"
+          value={name}
+          placeholder="如 users"
+          spellCheck={false}
+          autoFocus
+          onChange={(e) => setName(e.target.value)}
+        />
+      </FormField>
+    </FormModal>
   );
 }

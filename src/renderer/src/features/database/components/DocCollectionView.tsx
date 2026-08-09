@@ -4,10 +4,22 @@ import { json } from '@codemirror/lang-json';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { ResultTable } from './ResultTable';
 import { Modal } from '@/components/ui/Modal';
-import { CodeIcon, PencilIcon, PlusIcon, RefreshIcon, TrashIcon } from '@/components/icons';
+import { EmptyState } from '@/components/ui/EmptyState';
+import {
+  CodeIcon,
+  PencilIcon,
+  PlusIcon,
+  RefreshIcon,
+  SendIcon,
+  TrashIcon
+} from '@/components/icons';
+import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSep } from '@/components/ui/Toolbar';
+import { ModalActions } from '@/components/ui/ModalActions';
+import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import { useTheme } from '@/providers/ThemeProvider';
 import { useQueryView } from '../hooks/useQueryView';
 import { getCurrentConnectionId, subscribeDbState } from '../store';
+import type { EsWritePayload, MongoWritePayload } from '@shared/types';
 
 interface Props {
   connectionId: string;
@@ -44,11 +56,12 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
   // 查询上下文：MongoDB 用 "db|collection"，ES 用 index
   const queryContext = kind === 'mongodb' ? `${database}|${resource}` : resource;
   // 写 API：MongoDB 用 mongoWrite，ES 用 esWrite
+  // payload 类型化（MongoWritePayload/EsWritePayload）：insert/update/delete 结构与主进程解构约定一致，防止参数错位
   const write = useCallback(
-    (op: 'insert' | 'update' | 'delete', payload: unknown) =>
+    (op: 'insert' | 'update' | 'delete', payload: MongoWritePayload | EsWritePayload) =>
       kind === 'mongodb'
-        ? window.yolen.mongoWrite(connectionId, op, database, resource, payload)
-        : window.yolen.esWrite(connectionId, op, resource, payload),
+        ? window.yolen.mongoWrite(connectionId, op, database, resource, payload as MongoWritePayload)
+        : window.yolen.esWrite(connectionId, op, resource, payload as EsWritePayload),
     [kind, connectionId, database, resource]
   );
 
@@ -103,12 +116,12 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
   /** 执行删除选中文档（按 _id 逐个删除） */
   const doDeleteSelected = () => {
     if (!result || selectedRows.size === 0) return;
-    const count = selectedRows.size;
     setConfirmDeleteOpen(false);
     setWriting(true);
     setWriteError(null);
     void (async () => {
       try {
+        let deleted = 0;
         for (const rowIndex of selectedRows) {
           const row = result.rows[rowIndex];
           const id = row?.['_id'];
@@ -121,9 +134,12 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
             setWriteError(res.error ?? `删除第 ${rowIndex + 1} 条失败`);
             break;
           }
+          // 按主进程实际删除数累计（deleteOne 匹配失败 deletedCount=0 时不虚报）
+          deleted += res.count ?? 1;
         }
         setSelectedRows(new Set());
-        setNotice(`已删除 ${count} 条文档`);
+        // 按实际删除数提示（跳过缺 _id 或中途失败时不为未删除的行报数）
+        setNotice(`已删除 ${deleted} 条文档`);
         reload();
       } catch (e) {
         setWriteError(String(e));
@@ -152,7 +168,8 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
     void (async () => {
       try {
         if (docModal.mode === 'insert') {
-          const res = await write('insert', parsed);
+          // JSON.parse 结果已在上方校验为对象，这里断言为文档体
+          const res = await write('insert', parsed as Record<string, unknown>);
           if (!res.ok) {
             setWriteError(res.error ?? '插入失败');
             return;
@@ -165,7 +182,7 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
             setWriteError('找不到原文档 _id，请刷新后重试');
             return;
           }
-          const res = await write('update', { _id: id, doc: parsed });
+          const res = await write('update', { _id: id, doc: parsed as Record<string, unknown> });
           if (!res.ok) {
             setWriteError(res.error ?? '更新失败');
             return;
@@ -198,32 +215,25 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
 
   return (
     <div className="table-view">
-      <div className="table-toolbar">
-        <div className="toolbar-group">
-          <button className="toolbar-btn" title="刷新文档" disabled={loading} onClick={reload}>
-            <RefreshIcon size={15} />
-          </button>
-          <button className="toolbar-btn" title="新增文档" onClick={openInsert}>
-            <PlusIcon size={15} />
-          </button>
-          <button
-            className="toolbar-btn"
+      <Toolbar>
+        <ToolbarGroup>
+          <ToolbarButton icon={RefreshIcon} title="刷新文档" disabled={loading} onClick={reload} />
+          <ToolbarButton icon={PlusIcon} title="新增文档" onClick={openInsert} />
+          <ToolbarButton
+            icon={PencilIcon}
             title="编辑选中文档（JSON）"
             disabled={selectedRows.size !== 1}
             onClick={openEdit}
-          >
-            <PencilIcon size={14} />
-          </button>
-          <button
-            className="toolbar-btn danger"
+          />
+          <ToolbarButton
+            icon={TrashIcon}
+            variant="danger"
             title={selectedRows.size > 0 ? `删除选中文档 (${selectedRows.size})` : '删除选中文档'}
             disabled={selectedRows.size === 0 || writing}
             onClick={handleDeleteSelected}
-          >
-            <TrashIcon size={15} />
-          </button>
-        </div>
-        <span className="toolbar-sep" />
+          />
+        </ToolbarGroup>
+        <ToolbarSep />
         {/* 查询输入：与工具栏同一行拉满 */}
         <div className="toolbar-sql">
           <input
@@ -240,17 +250,21 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
               if (e.key === 'Enter') setDsl(dslDraft.trim());
             }}
           />
-          <button className="btn-send" disabled={loading} onClick={() => setDsl(dslDraft.trim())}>
-            查询
-          </button>
+          <ToolbarButton
+            icon={SendIcon}
+            variant="accent"
+            title="查询"
+            disabled={loading}
+            onClick={() => setDsl(dslDraft.trim())}
+          />
         </div>
-      </div>
+      </Toolbar>
       {error && <div className="db-error">{error}</div>}
       {writeError && <div className="db-error">{writeError}</div>}
       {notice && <div className="db-error ok">{notice}</div>}
 
-      {result && result.rows.length === 0 && (
-        <div className="data-empty">暂无文档，点击工具栏「新增文档」创建第一条</div>
+      {result && result.rows.length === 0 && !result.aggregations && (
+        <EmptyState variant="hint" title="暂无文档，点击工具栏「新增文档」创建第一条" />
       )}
 
       {result ? (
@@ -262,6 +276,14 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
         />
       ) : (
         !loading && !error && <div className="table-skeleton" aria-label="加载中" />
+      )}
+
+      {/* ES 聚合（aggs）桶结果：DSL 含 aggs 时透传展示，避免被静默丢弃 */}
+      {result?.aggregations && (
+        <details className="es-aggregations">
+          <summary>聚合结果（{Object.keys(result.aggregations).length} 个桶）</summary>
+          <pre>{JSON.stringify(result.aggregations, null, 2)}</pre>
+        </details>
       )}
 
       {hasMore && result && (
@@ -287,10 +309,13 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
               </p>
             )}
             <div className="mongo-doc-toolbar">
-              <button className="toolbar-btn" title="格式化 JSON（展开缩进）" onClick={formatDoc}>
-                <CodeIcon size={14} />
-                <span className="toolbar-btn-label">格式化</span>
-              </button>
+              <ToolbarButton
+                icon={CodeIcon}
+                title="格式化 JSON（展开缩进）"
+                label="格式化"
+                iconSize={14}
+                onClick={formatDoc}
+              />
             </div>
             <div className="mongo-doc-wrap">
               <CodeMirror
@@ -310,34 +335,31 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
             </div>
             {writeError && <div className="modal-error">{writeError}</div>}
           </div>
-          <div className="modal-actions">
-            <button className="btn-cancel" onClick={() => setDocModal(null)}>
-              取消
-            </button>
-            <button className="btn-send" disabled={writing} onClick={handleSubmitDoc}>
-              {writing ? '提交中…' : docModal.mode === 'insert' ? '插入' : '保存'}
-            </button>
-          </div>
+          <ModalActions
+            onCancel={() => setDocModal(null)}
+            onConfirm={handleSubmitDoc}
+            confirmLabel={docModal.mode === 'insert' ? '插入' : '保存'}
+            busy={writing}
+            busyLabel="提交中…"
+          />
         </Modal>
       )}
 
       {/* 删除确认 */}
       {confirmDeleteOpen && (
-        <Modal open title="确认删除" width={420} onClose={() => setConfirmDeleteOpen(false)}>
-          <p className="modal-confirm-text">
-            确定删除选中的 <b>{selectedRows.size}</b> 条文档吗？
-            <br />
-            该操作将从{kindLabel} <code>{resource}</code> 中删除且不可撤销。
-          </p>
-          <div className="modal-actions">
-            <button className="btn-cancel" onClick={() => setConfirmDeleteOpen(false)}>
-              取消
-            </button>
-            <button className="btn-danger-text" disabled={writing} onClick={doDeleteSelected}>
-              {writing ? '删除中…' : '确认删除'}
-            </button>
-          </div>
-        </Modal>
+        <ConfirmActionModal
+          title="确认删除"
+          message={
+            <>
+              确定删除选中的 <b>{selectedRows.size}</b> 条文档吗？
+              <br />
+              该操作将从{kindLabel} <code>{resource}</code> 中删除且不可撤销。
+            </>
+          }
+          confirmLabel="确认删除"
+          onConfirm={doDeleteSelected}
+          onClose={() => setConfirmDeleteOpen(false)}
+        />
       )}
     </div>
   );

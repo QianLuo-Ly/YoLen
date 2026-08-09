@@ -9,6 +9,8 @@ import { ResultTable } from './ResultTable';
 import { splitSqlStatements } from './sql';
 import { getTreeCache, loadConnection, loadConnections } from '../store';
 import { useTheme } from '@/providers/ThemeProvider';
+import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSep } from '@/components/ui/Toolbar';
+import { CloseIcon, SendIcon } from '@/components/icons';
 
 interface Props {
   /** 打开控制台时选中的连接 id（可在工具栏切换） */
@@ -44,7 +46,7 @@ export function SqlConsoleView({ connectionId }: Props) {
     for (const db of cache?.databases ?? []) {
       for (const t of cache?.tables?.[db] ?? []) {
         // PostgreSQL 缓存表名为 "schema|table"，补全只取纯表名
-        schema[t.includes('|') ? t.split('|').pop() ?? t : t] = {};
+        schema[t.includes('|') ? (t.split('|').pop() ?? t) : t] = {};
       }
     }
     return schema;
@@ -59,8 +61,17 @@ export function SqlConsoleView({ connectionId }: Props) {
     const next: ConsoleResult[] = [];
     for (const stmt of statements) {
       try {
-        const res = await window.yolen.queryDb(connId, stmt);
-        next.push({ sql: stmt, result: res, error: res.ok ? undefined : (res.error ?? '执行失败') });
+        // Redis：默认执行在连接配置选中的 db（缺省 db0），避免控制台永远操作 db0 造成困惑；其余类型忽略 context
+        const res = await window.yolen.queryDb(
+          connId,
+          stmt,
+          kind === 'redis' ? (conn?.databases?.[0] ?? '0') : undefined
+        );
+        next.push({
+          sql: stmt,
+          result: res,
+          error: res.ok ? undefined : (res.error ?? '执行失败')
+        });
       } catch (e) {
         next.push({ sql: stmt, result: null, error: String(e) });
       }
@@ -73,40 +84,48 @@ export function SqlConsoleView({ connectionId }: Props) {
 
   return (
     <div className="sql-console">
-      {/* 工具栏：连接切换 + 执行 / 清空 */}
-      <div className="sql-console-toolbar">
-        <span className="setting-field-label">连接</span>
-        <select
-          className="text-input sql-console-conn"
-          value={connId}
-          onChange={(e) => {
-            setConnId(e.target.value);
-            setResults([]);
-            setError(null);
-          }}
-        >
-          {loadConnections().map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+      {/* 工具栏：连接切换 + 执行 / 清空（Toolbar 组件统一图标按钮风格） */}
+      <Toolbar>
+        <ToolbarGroup>
+          <span className="setting-field-label">连接</span>
+          <select
+            className="text-input sql-console-conn"
+            value={connId}
+            onChange={(e) => {
+              setConnId(e.target.value);
+              setResults([]);
+              setError(null);
+            }}
+          >
+            {loadConnections().map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </ToolbarGroup>
         <span className="sql-console-hint">Ctrl+Enter 执行 · 回车换行 · 多条语句用分号分隔</span>
-        <button className="btn-send" disabled={loading || !sqlDraft.trim()} onClick={() => void run()}>
-          {loading ? '执行中…' : '执行'}
-        </button>
-        <button
-          className="btn-cancel"
-          disabled={!sqlDraft && results.length === 0}
-          onClick={() => {
-            setSqlDraft('');
-            setResults([]);
-            setError(null);
-          }}
-        >
-          清空
-        </button>
-      </div>
+        <ToolbarSep />
+        <ToolbarGroup>
+          <ToolbarButton
+            icon={SendIcon}
+            variant="accent"
+            title={loading ? '执行中…' : '执行（Ctrl+Enter）'}
+            disabled={loading || !sqlDraft.trim()}
+            onClick={() => void run()}
+          />
+          <ToolbarButton
+            icon={CloseIcon}
+            title="清空"
+            disabled={!sqlDraft && results.length === 0}
+            onClick={() => {
+              setSqlDraft('');
+              setResults([]);
+              setError(null);
+            }}
+          />
+        </ToolbarGroup>
+      </Toolbar>
 
       {/* 大编辑区 */}
       <div className="sql-console-editor">
@@ -143,7 +162,9 @@ export function SqlConsoleView({ connectionId }: Props) {
             bracketMatching: true,
             autocompletion: true
           }}
-          placeholder={'在此编写 SQL，如：\nSELECT u.id, u.name, o.amount\nFROM users u\nJOIN orders o ON o.user_id = u.id\nWHERE o.amount > 100'}
+          placeholder={
+            '在此编写 SQL，如：\nSELECT u.id, u.name, o.amount\nFROM users u\nJOIN orders o ON o.user_id = u.id\nWHERE o.amount > 100'
+          }
           onChange={(value) => setSqlDraft(value)}
         />
       </div>
@@ -172,12 +193,18 @@ export function SqlConsoleView({ connectionId }: Props) {
                 <>
                   <div className="sql-result-item-meta">
                     <span className="sql-result-stmt">
-                      语句 {idx + 1}：{item.sql.length > 80 ? `${item.sql.slice(0, 80)}…` : item.sql}
+                      语句 {idx + 1}：
+                      {item.sql.length > 80 ? `${item.sql.slice(0, 80)}…` : item.sql}
                     </span>
                     <span>
                       {item.result.rowCount} 行（{item.result.durationMs} ms）
                     </span>
                   </div>
+                  {item.result.hasMore && (
+                    <div className="db-error info">
+                      结果超过 1000 行，已截断显示前 {item.result.rowCount} 行（可在 SQL 中加 LIMIT 精确控制）
+                    </div>
+                  )}
                   <ResultTable result={item.result} widthKey={`console|${connId}|${idx}`} />
                 </>
               ) : null}

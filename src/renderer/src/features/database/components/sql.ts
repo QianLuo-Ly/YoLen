@@ -41,14 +41,84 @@ export function tableRef(kind: DbKind, database: string, table: string, schema?:
   return `${quoteIdent(kind, schema || 'public')}.${quoteIdent(kind, table)}`;
 }
 
-/** 单元格值序列化为 SQL 字面量（NULL / 数字 / 布尔 / 字符串，字符串按类型转义） */
+/** 单元格值序列化为 SQL 字面量（NULL / 数字 / 布尔 / 字符串，字符串按类型转义；mssql 加 N 前缀防 Unicode 改写） */
 export function sqlLiteral(kind: DbKind, value: unknown): string {
   if (value === null || value === undefined) return 'NULL';
   if (typeof value === 'number' || typeof value === 'boolean') {
     // NaN/Infinity 无法表示，归 NULL 避免产生非法 SQL
     return typeof value === 'number' && !Number.isFinite(value) ? 'NULL' : String(value);
   }
-  return `'${escapeSql(kind, String(value))}'`;
+  // 对象/数组（如 MySQL JSON 列）：JSON.stringify 保留结构，避免落库变成 '[object Object]'
+  const lit = (v: string) => `'${escapeSql(kind, v)}'`;
+  const body = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const quoted = lit(body);
+  // SQL Server：N'...' 使 nvarchar/nchar 列按 Unicode 字面量写入，避免非 Unicode 代码页会话改写数据
+  return kind === 'mssql' ? `N${quoted}` : quoted;
+}
+
+/**
+ * 类型化 SQL 字面量（PostgreSQL 专用扩展）：bytea 列（读取为 0x 十六进制文本）与数组列
+ * （JSON 文本/对象）按 PG 语义序列化，其余回退通用 sqlLiteral。
+ * 修复两个静默数据错误：bytea 写回 '0x…' 文本导致报错/错值；数组列写回 '["a","b"]'
+ * 文本被 PG 当作单元素数组。
+ */
+export function sqlLiteralFor(kind: DbKind, value: unknown, type?: string): string {
+  if (kind !== 'postgres' || !type) return sqlLiteral(kind, value);
+  const t = type.toLowerCase();
+  if (t === 'bytea') {
+    // 读取时 Buffer 被序列化为 0x<hex>；写回 PG bytea 十六进制文本格式 \x<hex>（空 bytea 为 '\x'）
+    if (typeof value === 'string' && /^0x[0-9a-f]*$/i.test(value)) {
+      return `'\\x${value.slice(2)}'`;
+    }
+    return sqlLiteral(kind, value);
+  }
+  if (t.endsWith('[]') || t.includes('array')) {
+    if (Array.isArray(value)) return `'${escapeSql(kind, pgArrayLiteral(value))}'`;
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) return `'${escapeSql(kind, pgArrayLiteral(parsed))}'`;
+        } catch {
+          // 不是合法 JSON（如用户手输文本）：按普通文本处理
+        }
+      }
+    }
+  }
+  return sqlLiteral(kind, value);
+}
+
+/** JSON 数组 → PG 数组字面量（元素含逗号/花括号/引号/反斜杠/空白时按 PG 规则引号包裹并转义） */
+function pgArrayLiteral(arr: unknown[]): string {
+  const elems = arr.map((v) => {
+    if (v === null || v === undefined) return 'NULL';
+    const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+    if (s === '' || /[{}\s,"\\]/.test(s)) {
+      return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    }
+    return s;
+  });
+  return `{${elems.join(',')}}`;
+}
+
+/**
+ * 按行构造 WHERE 定位子句：NULL 用 IS NULL，其余等值（列集合由调用方决定：主键列或整行）。
+ * buildDeleteSql 与 TableDataView 的更新/复制共用，避免三处重复实现。
+ */
+export function buildWhereClause(
+  kind: DbKind,
+  cols: string[],
+  row: Record<string, unknown>
+): string {
+  return cols
+    .map((f) => {
+      const v = row[f];
+      return v === null || v === undefined
+        ? `${quoteIdent(kind, f)} IS NULL`
+        : `${quoteIdent(kind, f)} = ${sqlLiteral(kind, v)}`;
+    })
+    .join(' AND ');
 }
 
 /**
@@ -62,19 +132,11 @@ export function buildDeleteSql(
   table: string,
   fields: string[],
   row: Record<string, unknown>,
-  primaryCols?: string[]
+  primaryCols?: string[],
+  schema?: string
 ): string {
   const cols = primaryCols && primaryCols.length > 0 ? primaryCols : fields;
-  const where = cols
-    .map((f) => {
-      const v = row[f];
-      if (v === null || v === undefined) {
-        return `${quoteIdent(kind, f)} IS NULL`;
-      }
-      return `${quoteIdent(kind, f)} = ${sqlLiteral(kind, v)}`;
-    })
-    .join(' AND ');
-  return `DELETE FROM ${tableRef(kind, database, table)} WHERE ${where}`;
+  return `DELETE FROM ${tableRef(kind, database, table, schema)} WHERE ${buildWhereClause(kind, cols, row)}`;
 }
 
 /**
@@ -101,7 +163,11 @@ export function extractTableRefs(statement: string): TableRefHit[] {
         if (ch === "'") {
           state = 'sq';
           cleaned += ' ';
-        } else if (ch === '-' && next === '-' && (statement[i + 2] === undefined || /\s/.test(statement[i + 2]))) {
+        } else if (
+          ch === '-' &&
+          next === '-' &&
+          (statement[i + 2] === undefined || /\s/.test(statement[i + 2]))
+        ) {
           state = 'line';
           cleaned += '  ';
           i++;

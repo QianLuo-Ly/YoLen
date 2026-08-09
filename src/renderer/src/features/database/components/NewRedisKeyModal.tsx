@@ -1,7 +1,10 @@
 import { useState } from 'react';
-import { Modal } from '@/components/ui/Modal';
+import { FormModal } from '@/components/ui/FormModal';
+import { FormField, FormFieldRow } from '@/components/ui/FormField';
 import { Select } from '@/components/ui/Select';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
+import { dbNodeId } from '../dbTree';
+import { redisArg } from '../redis';
 
 interface Props {
   connId: string;
@@ -29,37 +32,38 @@ const KEY_TYPES = [
 
 /** 解析初始值输入 → 命令参数数组（按类型） */
 function buildArgs(type: string, keyName: string, text: string): string[] {
-  const q = (s: string) => JSON.stringify(s);
   const lines = text
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
   switch (type) {
     case 'string':
-      return ['SET', q(keyName), q(lines[0] ?? '')];
+      return ['SET', redisArg(keyName), redisArg(lines[0] ?? '')];
     case 'hash':
       return [
         'HSET',
-        q(keyName),
-        ...lines.flatMap((l) =>
-          l
-            .split('=', 2)
-            .map((s) => s.trim())
-            .filter(Boolean)
-        )
+        redisArg(keyName),
+        ...lines.flatMap((l) => {
+          // field=value 形式：值内含 = 时保留后半段（split 只切第一处）
+          const idx = l.indexOf('=');
+          if (idx < 0) return [l.trim()].filter(Boolean);
+          const field = l.slice(0, idx).trim();
+          const value = l.slice(idx + 1).trim();
+          return [field, value].filter(Boolean);
+        })
       ];
     case 'list':
-      return ['RPUSH', q(keyName), ...lines.map(q)];
+      return ['RPUSH', redisArg(keyName), ...lines.map(redisArg)];
     case 'set':
-      return ['SADD', q(keyName), ...lines.map(q)];
+      return ['SADD', redisArg(keyName), ...lines.map(redisArg)];
     case 'zset': {
-      const args: string[] = ['ZADD', q(keyName)];
+      const args: string[] = ['ZADD', redisArg(keyName)];
       for (const line of lines) {
         const idx = line.indexOf(' ');
         const score = idx >= 0 ? line.slice(0, idx).trim() : line;
         const member = idx >= 0 ? line.slice(idx + 1).trim() : '';
         if (!member) continue;
-        args.push(score, q(member));
+        args.push(score, redisArg(member));
       }
       return args;
     }
@@ -72,6 +76,7 @@ function buildArgs(type: string, keyName: string, text: string): string[] {
 export function NewRedisKeyModal({ connId, database, onClose }: Props) {
   const [keyName, setName] = useState('');
   const [type, setType] = useState('string');
+  const [ttl, setTtl] = useState(''); // 秒；留空 = 永不过期
   const [valueText, setValueText] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,14 +95,28 @@ export function NewRedisKeyModal({ connId, database, onClose }: Props) {
     setCreating(true);
     setError(null);
     try {
-      const res = await window.yolen.queryDb(connId, args.join(' '));
+      // context = db 编号：不传则恒在 db0 创建，与弹窗标题/树节点不一致
+      const res = await window.yolen.queryDb(connId, args.join(' '), database);
       if (!res.ok) {
         setError(res.error ?? '创建失败');
         return;
       }
+      // 过期时间（秒）：填了正整数才设置；留空 = 永不过期
+      const ttlNum = Number(ttl);
+      if (ttl.trim() !== '' && Number.isFinite(ttlNum) && ttlNum > 0) {
+        const expireRes = await window.yolen.queryDb(
+          connId,
+          `EXPIRE ${redisArg(trimmed)} ${Math.floor(ttlNum)}`,
+          database
+        );
+        if (!expireRes.ok) {
+          setError(expireRes.error ?? '设置过期时间失败');
+          return;
+        }
+      }
       // 刷新 db 节点，树中展示新 Key
       window.dispatchEvent(
-        new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: `db|${connId}|${database}` })
+        new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: dbNodeId(connId, database) })
       );
       onClose();
     } catch (e) {
@@ -108,49 +127,51 @@ export function NewRedisKeyModal({ connId, database, onClose }: Props) {
   };
 
   return (
-    <Modal open title={`新建 Key · db${database}`} width={480} onClose={onClose}>
-      <div className="modal-form">
-        <div className="setting-fields">
-          <label className="setting-field">
-            <span className="setting-field-label">Key 名称</span>
-            <input
-              className="text-input"
-              value={keyName}
-              placeholder="如 user:1001"
-              spellCheck={false}
-              autoFocus
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <label className="setting-field">
-            <span className="setting-field-label">类型</span>
-            <Select value={type} ariaLabel="Key 类型" options={KEY_TYPES} onChange={setType} />
-          </label>
-        </div>
-        <label className="setting-field">
-          <span className="setting-field-label">初始值</span>
-          <textarea
-            className="text-input redis-value-area"
-            value={valueText}
-            placeholder={VALUE_HINTS[type]}
+    <FormModal
+      title={`新建 Key · db${database}`}
+      width={480}
+      onClose={onClose}
+      onSubmit={() => void handleCreate()}
+      submitLabel="创建"
+      busy={creating}
+      busyLabel="创建中…"
+      submitDisabled={!keyName.trim()}
+      error={error}
+    >
+      <FormFieldRow>
+        <FormField label="Key 名称">
+          <input
+            className="text-input"
+            value={keyName}
+            placeholder="如 user:1001"
             spellCheck={false}
-            onChange={(e) => setValueText(e.target.value)}
+            autoFocus
+            onChange={(e) => setName(e.target.value)}
           />
-        </label>
-        {error && <div className="modal-error">{error}</div>}
-      </div>
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={onClose}>
-          取消
-        </button>
-        <button
-          className="btn-send"
-          disabled={creating || !keyName.trim()}
-          onClick={() => void handleCreate()}
-        >
-          {creating ? '创建中…' : '创建'}
-        </button>
-      </div>
-    </Modal>
+        </FormField>
+        <FormField label="过期时间（秒）">
+          <input
+            className="text-input"
+            type="number"
+            min={1}
+            value={ttl}
+            placeholder="留空永不过期"
+            onChange={(e) => setTtl(e.target.value)}
+          />
+        </FormField>
+      </FormFieldRow>
+      <FormField label="类型">
+        <Select value={type} ariaLabel="Key 类型" options={KEY_TYPES} onChange={setType} />
+      </FormField>
+      <FormField label="初始值">
+        <textarea
+          className="text-input redis-value-area"
+          value={valueText}
+          placeholder={VALUE_HINTS[type]}
+          spellCheck={false}
+          onChange={(e) => setValueText(e.target.value)}
+        />
+      </FormField>
+    </FormModal>
   );
 }

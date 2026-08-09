@@ -25,8 +25,11 @@ export function ReconnectButton({ conn }: { conn: DbConnectionConfig }) {
               showToast(`已连接 ${conn.name}`);
               window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: conn.id }));
             } else {
-              showToast(`连接失败：${conn.name}`, 'error');
+              showToast(`连接失败：${res.error ?? conn.name}`, 'error');
             }
+          } catch (e) {
+            // 捕获 IPC 层异常，避免 unhandled rejection
+            showToast(`连接失败：${String(e)}`, 'error');
           } finally {
             setConnecting(false);
           }

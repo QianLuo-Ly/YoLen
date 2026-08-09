@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Modal } from '@/components/ui/Modal';
-import { SystemIcon } from '@/components/icons';
+import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
+import { MultiSelectListModal } from '@/components/ui/MultiSelectListModal';
 import {
   getCurrentConnectionId,
   loadConnection,
@@ -34,12 +34,15 @@ interface Props {
  * 选库弹窗（多选）：从侧栏连接条目的「选择数据库」按钮打开，
  * 或连接成功后自动弹出。未连接时自动连接；勾选多个数据库后
  * 一起加载，侧栏展示所选库（各自展开显示表）。
+ * 交互复用共享 MultiSelectListModal，本文件只提供数据加载与保存逻辑。
  */
 export function PickDatabaseModal({ connId, onClose }: Props) {
   const [dbs, setDbs] = useState<string[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
+  // PostgreSQL 连接仅绑定单库（主进程按 databases[0] 建连，无法跨库），单选避免「多库展示错表」误导
+  const single = loadConnection(connId)?.kind === 'postgres';
 
   useEffect(() => {
     let cancelled = false;
@@ -85,74 +88,30 @@ export function PickDatabaseModal({ connId, onClose }: Props) {
     };
   }, [connId]);
 
-  const toggle = (db: string) => {
-    setSelected((prev) => (prev.includes(db) ? prev.filter((d) => d !== db) : [...prev, db]));
-  };
-
   const handleApply = () => {
     const conn = loadConnection(connId);
     if (!conn) return;
-    saveConnection({ ...conn, databases: selected });
+    // 单选模式兜底：即使回显了旧配置的多个库，保存也只保留第一个（主进程只连该库）
+    saveConnection({ ...conn, databases: single ? selected.slice(0, 1) : selected });
     // 通知侧栏：重载并自动展开该连接节点（展示所选库）
-    window.dispatchEvent(new CustomEvent('yolen:sidebar-reload', { detail: connId }));
+    window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: connId }));
     onClose();
   };
 
-  // 分组：用户库在前，系统自带库排底部（各自保持服务器返回顺序）
-  const userDbs = dbs.filter((db) => !SYSTEM_DBS.has(db));
-  const systemDbs = dbs.filter((db) => SYSTEM_DBS.has(db));
-
-  const allChecked = dbs.length > 0 && selected.length === dbs.length;
-
   return (
-    <Modal open title="选择数据库（可多选）" width={440} onClose={onClose}>
-      <div className="pick-db">
-        {busy && <div className="response-placeholder">连接中，正在获取数据库列表…</div>}
-        {error && !busy && <div className="modal-error">{error}</div>}
-        {!busy && !error && (
-          <>
-            <ul className="pick-db-list">
-              {userDbs.map((db) => (
-                <li key={db}>
-                  <button
-                    className={`pick-db-item${selected.includes(db) ? ' checked' : ''}`}
-                    onClick={() => toggle(db)}
-                  >
-                    <span className="pick-db-checkbox">{selected.includes(db) ? '✓' : ''}</span>
-                    <span className="pick-db-name">{db}</span>
-                  </button>
-                </li>
-              ))}
-              {systemDbs.length > 0 && <li className="pick-db-section">系统自带数据库</li>}
-              {systemDbs.map((db) => (
-                <li key={db}>
-                  <button
-                    className={`pick-db-item${selected.includes(db) ? ' checked' : ''}`}
-                    onClick={() => toggle(db)}
-                  >
-                    <span className="pick-db-checkbox">{selected.includes(db) ? '✓' : ''}</span>
-                    <span className="pick-db-name">{db}</span>
-                    <SystemIcon size={13} className="pick-db-system" />
-                  </button>
-                </li>
-              ))}
-              {dbs.length === 0 && <div className="response-placeholder">服务器上没有数据库</div>}
-            </ul>
-            <div className="pick-db-footer">
-              <span className="pick-db-count">已选 {selected.length} 个</span>
-              <button
-                className="pick-db-select-all"
-                onClick={() => setSelected(allChecked ? [] : [...dbs])}
-              >
-                {allChecked ? '清空' : '全选'}
-              </button>
-              <button className="btn-send" onClick={handleApply} disabled={selected.length === 0}>
-                加载所选
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    </Modal>
+    <MultiSelectListModal
+      title={single ? '选择数据库（PostgreSQL 仅支持单库）' : '选择数据库（可多选）'}
+      items={dbs}
+      systemItems={SYSTEM_DBS}
+      selected={selected}
+      onSelectedChange={setSelected}
+      loading={busy}
+      error={error}
+      onApply={handleApply}
+      emptyText="服务器上没有数据库"
+      countHint={single ? '连接仅绑定所选库' : undefined}
+      maxSelected={single ? 1 : undefined}
+      onClose={onClose}
+    />
   );
 }

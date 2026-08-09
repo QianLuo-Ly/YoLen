@@ -99,6 +99,15 @@ export function dbKindMeta(kind: DbKind): DbKindMeta {
   return DB_KINDS.find((k) => k.kind === kind) ?? DB_KINDS[0];
 }
 
+/** PostgreSQL 系统 schema（主进程过滤 / 渲染层置底展示共用，单一来源） */
+export const PG_SYSTEM_SCHEMAS = [
+  'pg_catalog',
+  'information_schema',
+  'pg_toast',
+  'pg_temp_1',
+  'pg_toast_temp_1'
+] as const;
+
 /** 数据库连接配置（可保存到本地） */
 export interface DbConnectionConfig {
   id: string;
@@ -112,6 +121,8 @@ export interface DbConnectionConfig {
   databases: string[];
   /** 各库已选定的 schema（key = 数据库名；PG/mssql 用，未配置 = 全部显示） */
   schemas?: Record<string, string[]>;
+  /** 是否启用 SSL（仅 PostgreSQL：自签名证书也放行，兼容云端强制 SSL 的实例） */
+  ssl?: boolean;
 }
 
 /** 连接测试 / 建立连接的结果 */
@@ -131,6 +142,27 @@ export interface DbCreateResult {
 /** MongoDB 文档/集合/库写操作类型 */
 export type MongoWriteOp =
   'insert' | 'update' | 'delete' | 'createCollection' | 'dropCollection' | 'dropDatabase';
+
+/**
+ * MongoDB 文档写操作载荷（渲染层约定结构，约束主/渲染两端一致，防止参数错位）。
+ * insert = 整文档；update = { _id, doc }；delete = { _id }；集合/库管理 = null。
+ */
+export type MongoWritePayload =
+  | Record<string, unknown>
+  | { _id: unknown; doc: Record<string, unknown> }
+  | { _id: unknown }
+  | null;
+
+/**
+ * Elasticsearch 文档写操作载荷（同上约定）。
+ * insert = 整文档；update = { _id, doc }；delete = { _id }；deleteIndex = null。
+ * 注意 ES 的 _id 恒为 string（元数据字段）。
+ */
+export type EsWritePayload =
+  | Record<string, unknown>
+  | { _id: string; doc: Record<string, unknown> }
+  | { _id: string }
+  | null;
 
 /** MongoDB 文档写操作结果 */
 export interface MongoWriteResult {
@@ -203,6 +235,8 @@ export interface DbQueryResult {
   error?: string;
   /** 是否还有更多数据（MongoDB/ES 分页时由主进程判断） */
   hasMore?: boolean;
+  /** ES 聚合（aggs）桶结果：DSL 含 aggs 时透传展示，避免静默丢弃 */
+  aggregations?: Record<string, unknown>;
 }
 
 /** 数据库查询选项（分页：offset 用于 MongoDB/ES 的加载更多） */

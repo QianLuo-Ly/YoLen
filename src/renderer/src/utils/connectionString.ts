@@ -8,6 +8,8 @@ export interface ParsedConnectionString {
   database: string;
   user: string;
   password: string;
+  /** 是否启用 SSL（PG 的 sslmode/ssl 查询参数；未指定为 undefined） */
+  ssl?: boolean;
 }
 
 /** 支持的连接串协议 → 数据库类型 */
@@ -19,12 +21,55 @@ const SCHEME_RE: Array<[RegExp, DbKind]> = [
   [/^https?:\/\//i, 'es']
 ];
 
+/**
+ * 解析 SQL Server JDBC 连接串（分号参数格式，非 ?query）：
+ * jdbc:sqlserver://host:1433;databaseName=db;user=sa;password=xxx;encrypt=true;trustServerCertificate=true
+ * database 在 databaseName 参数、凭据在 user/password 参数、SSL 在 encrypt 参数。
+ */
+function parseSqlServer(input: string): ParsedConnectionString {
+  const rest = input.replace(/^jdbc:sqlserver:\/\//i, '');
+  const segs = rest.split(';');
+  const hostport = segs[0] ?? '';
+  const params = new URLSearchParams();
+  for (const seg of segs.slice(1)) {
+    const eq = seg.indexOf('=');
+    if (eq < 0) continue;
+    params.set(seg.slice(0, eq).trim(), seg.slice(eq + 1).trim());
+  }
+  let host = hostport;
+  let port = 0;
+  const colon = hostport.lastIndexOf(':');
+  if (colon > 0 && /^\d+$/.test(hostport.slice(colon + 1))) {
+    port = Number(hostport.slice(colon + 1));
+    host = hostport.slice(0, colon);
+  }
+  const rawSsl = params.get('encrypt');
+  return {
+    kind: 'mssql',
+    host: host || 'localhost',
+    port: port || dbKindMeta('mssql').defaultPort,
+    database: params.get('databaseName') ?? params.get('database') ?? '',
+    user: params.get('user') ?? '',
+    password: params.get('password') ?? '',
+    // encrypt=true → 启用 SSL（与 mssql 连接 options.encrypt 对应）
+    ssl: rawSsl != null && rawSsl !== '' ? rawSsl.toLowerCase() === 'true' : undefined
+  };
+}
+
 function safeDecode(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
     return value;
   }
+}
+
+/**
+ * 连接地址格式化：user@host:port（无 user 时 host:port）。
+ * 侧栏描述 / 会话标题等展示统一。
+ */
+export function formatConnAddress(host: string, port: number, user?: string): string {
+  return user ? `${user}@${host}:${port}` : `${host}:${port}`;
 }
 
 /**
@@ -38,6 +83,10 @@ function safeDecode(value: string): string {
  */
 export function parseConnectionString(input: string): ParsedConnectionString | null {
   const s = input.trim();
+  // SQL Server JDBC 走分号参数格式（独立分支）
+  if (/^jdbc:sqlserver:\/\//i.test(s)) {
+    return parseSqlServer(s);
+  }
   for (const [re, kind] of SCHEME_RE) {
     if (!re.test(s)) continue;
     let rest = s.replace(re, '');
@@ -99,13 +148,24 @@ export function parseConnectionString(input: string): ParsedConnectionString | n
     if (!user) user = params.get('user') ?? params.get('username') ?? '';
     if (!password) password = params.get('password') ?? '';
     if (!port) port = dbKindMeta(kind).defaultPort;
+    // SSL 参数：PG 的 sslmode（require/verify-ca/verify-full → 开，disable → 关）或 ssl=true/false；
+    // 其余类型（mysql 的 useSSL 等）暂不映射，避免「填了不生效」的误导
+    let ssl: boolean | undefined;
+    if (kind === 'postgres') {
+      const rawSsl = params.get('sslmode') ?? params.get('ssl');
+      if (rawSsl != null && rawSsl !== '') {
+        const v = rawSsl.toLowerCase();
+        ssl = v !== 'disable' && v !== 'false' && v !== '0';
+      }
+    }
     return {
       kind,
       host: host || 'localhost',
       port,
       database,
       user,
-      password
+      password,
+      ssl
     };
   }
   return null;

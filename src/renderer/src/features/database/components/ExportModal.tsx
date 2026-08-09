@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DbKind, DbQueryResult } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
-import { cellText, quoteIdent, tableRef } from './sql';
+import { cellText, quoteIdent, sqlLiteral, tableRef } from './sql';
 
 interface Props {
   result: DbQueryResult;
@@ -30,6 +30,16 @@ function csvEscape(value: string): string {
 export function ExportModal({ result, database, schema = '', table, kind, onClose }: Props) {
   const [format, setFormat] = useState<ExportFormat>('csv');
   const [copied, setCopied] = useState(false);
+  // 复制提示定时器（卸载时清理，防弹窗关闭后仍 setState）
+  const copiedTimerRef = useRef<number | null>(null);
+
+  // 卸载时清理定时器
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    },
+    []
+  );
 
   const content = useMemo(() => {
     const { fields, rows } = result;
@@ -41,18 +51,11 @@ export function ExportModal({ result, database, schema = '', table, kind, onClos
     if (format === 'json') {
       return JSON.stringify(rows, null, 2);
     }
-    // sql insert
+    // sql insert（字符串字面量统一走 sqlLiteral：MySQL 转义反斜杠，PG 不转）
     return rows
       .map((r) => {
         const cols = fields.map((f) => quoteIdent(kind, f)).join(', ');
-        const vals = fields
-          .map((f) => {
-            const v = r[f];
-            if (v === null || v === undefined) return 'NULL';
-            if (typeof v === 'number' || typeof v === 'boolean') return String(v);
-            return `'${String(v).replace(/'/g, "''")}'`;
-          })
-          .join(', ');
+        const vals = fields.map((f) => sqlLiteral(kind, r[f])).join(', ');
         return `INSERT INTO ${tableRef(kind, database, table, schema)} (${cols}) VALUES (${vals});`;
       })
       .join('\n');
@@ -65,7 +68,8 @@ export function ExportModal({ result, database, schema = '', table, kind, onClos
     try {
       await navigator.clipboard.writeText(content);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
     } catch {
       // 忽略
     }
