@@ -8,27 +8,39 @@
 ```
 src/
 ├── shared/          # 主/渲染进程共享（纯数据，禁止依赖 React / Electron）
-│   └── types/       #   共享类型：ModuleKey / ModuleItem / ThemeMode 等
+│   └── types/       #   共享类型：ModuleKey / DbKind / MqKind / IpcChannels / ThemeMode 等
 ├── main/            # Electron 主进程（Node 环境）
-│   ├── index.ts     #   生命周期入口（尽量薄，只做启动编排）
+│   ├── index.ts     #   生命周期入口（尽量薄，只做启动编排 + 异常兜底）
 │   ├── window.ts    #   窗口工厂
-│   └── ipc/         #   IPC 注册中心（业务 handler 统一挂载）
+│   ├── drivers/     #   运行时驱动管理（registry.ts 驱动→官方包映射 / install.ts 按需直装 / loader.ts 加载）
+│   └── ipc/         #   IPC 注册中心
+│       ├── index.ts #     注册中心（先装 trust.ts 可信来源守卫）
+│       └── handlers/ #    业务 handler 一模块一文件：db / mq / api / sse / websocket / ssh / k8s / store
 ├── preload/         # contextBridge 桥接
-│   └── api.ts       #   API 定义（受 shared 类型约束）
+│   ├── api.ts       #   API 定义（受 shared 类型约束，window.yolen 分组）
+│   └── index.ts     #   桥接入口
 └── renderer/src/    # React 渲染进程（浏览器环境）
     ├── main.tsx     #   挂载入口
     ├── App.tsx      #   应用壳（布局 + 顶层状态）
-    ├── app/         #   布局组件（ActivityBar / Sidebar / StatusBar / ModuleContent）
+    ├── app/         #   布局组件（TopNav / Sidebar / ModuleContent）
     ├── components/
     │   ├── icons/   #   SVG 图标库（全项目复用，禁止在业务代码里内联 svg）
-    │   └── ui/      #   通用 UI（Card / Badge / EmptyState…，跨模块复用）
+    │   └── ui/      #   通用 UI（Card / EmptyState / Modal / Select / Switch…，跨模块复用）
     ├── providers/   #   全局上下文（ThemeProvider…）
-    ├── features/    #   业务模块（feature-based，每个模块一个目录）
-    │   ├── <module>/index.tsx      # 模块注册（ModuleMeta）
-    │   ├── <module>/components/    # 该模块专属组件
-    │   ├── <module>/hooks/         # 该模块专属 hooks
-    │   ├── types.ts                # 渲染层扩展类型（ModuleMeta）
-    │   └── index.ts                # MODULES 注册表
+    ├── hooks/       #   全局通用 hooks
+    ├── utils/       #   通用工具（不含业务）
+    ├── features/    #   业务模块（feature-based，一模块一目录）
+    │   ├── terminal/    #   终端：SSH 远程终端 + SFTP + 日志联动（本地 shell 规划中，parseLog.ts）
+    │   ├── database/    #   数据库：6 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES 视图
+    │   ├── api-client/  #   API 客户端：HTTP / WS / SSE / Socket.IO / GraphQL / 压测 / 代码生成
+    │   ├── mq/          #   消息队列：RabbitMQ / Kafka / ActiveMQ
+    │   ├── k8s/         #   Kubernetes：kubeconfig + Pod/Deployment/Service/日志
+    │   ├── settings/    #   设置：外观 / 代理 / 字体 / 关于 / 更新日志
+    │   ├── <module>/index.tsx   # 模块注册（ModuleMeta）
+    │   ├── <module>/components/ # 该模块专属组件
+    │   ├── <module>/hooks/      # 该模块专属 hooks
+    │   ├── types.ts             # 渲染层扩展类型（ModuleMeta）
+    │   └── index.ts             # MODULES 注册表
     └── styles/global.css
 ```
 
@@ -47,12 +59,15 @@ src/
 
 1. **建目录**：`src/renderer/src/features/<module>/`，导出 `ModuleMeta`（含 `renderItem` 自定义内容）
 2. **登记**：在 `src/renderer/src/features/index.ts` 的 `MODULES` 注册表登记
-3. **数据**：需要主进程能力时，在 `src/main/ipc/` 注册 handler，类型放 `src/shared/types/`，
-   `src/preload/api.ts` 暴露，渲染层通过 `window.yolen` 调用
-4. **验证门禁**（必须全绿才能算完成）：
+3. **数据**：需要主进程能力时，在 `src/main/ipc/handlers/<module>.ts` 注册 handler，
+   类型放 `src/shared/types/`，`src/preload/api.ts` 暴露，渲染层通过 `window.yolen` 调用
+4. **驱动**：模块依赖 npm 驱动包时（DB/MQ/K8s），在 `src/main/drivers/registry.ts` 登记
+   「驱动→官方包+版本范围」映射，运行时 `ensureDriver()` 按需直装到 `userData/drivers/`，
+   **禁止把驱动打进安装包**（electron-builder.yml 已 `!drivers/**`）
+5. **验证门禁**（必须全绿才能算完成）：
    ```
    npm run typecheck   # TypeScript 类型检查，零错误
-   npm run lint        # ESLint，零警告零错误
+   npm run lint        # ESLint 无 error（warnings 尽力清零）
    npm run build       # 构建通过
    ```
 
@@ -61,8 +76,11 @@ src/
 - **复用优先**：先查 `components/ui`、`components/icons`、`providers` 有没有现成的；
   通用组件必须下沉到共享层，禁止在业务代码里重复实现
 - **共享类型单一来源**：跨进程类型必须定义在 `shared/types`，禁止两端各写一份
-- **不重复造轮子**：能用成熟库（xterm.js / node-pty / electron 内置）就用，不手写轮子
+- **不重复造轮子**：能用成熟库（xterm.js / ssh2 / 官方驱动包 / electron 内置）就用，不手写轮子
+- **驱动运行时直装**：驱动一律运行时按需从官方 npm 安装（`main/drivers/install.ts`，含 sha512 校验），
+  不预打包、不引入体积；驱动版本用 `registry.ts` 的 semver 范围锁定，只升不降
 - **模块化内聚**：模块间不得互相 import 内部实现；跨模块能力通过注册表 / shared 类型 / IPC 交互
+  （已有范例：terminal 的 parseLog 联动 api-client 复现请求，走共享类型 + 模块事件）
 - **类型安全**：严格模式（strict）已开启，禁止 `any` 绕过；IPC 通道要有类型定义
 - **格式统一**：提交前跑 `npm run format`（Prettier）
 - **安全底线**：保持 `contextIsolation: true` + `sandbox: true` + CSP；不因实现便利降低安全

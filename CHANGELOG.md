@@ -1,5 +1,49 @@
 # YoLen 更新日志
 
+## [1.3.0] - 2026-08-08（K8s + 驱动统一）🚀
+
+> 六大模块全部可用；所有运行时驱动统一走官方 npm 直装
+
+### ☸️ Kubernetes 模块
+- kubeconfig 读取本机默认配置，上下文切换 + 集群信息展示
+- Namespace 选择 + Pod / Deployment / Service 资源浏览（状态/就绪/副本/端口）
+- Pod 日志查看（弹窗）、删除 Pod（滚动重启，含应用内确认框）
+- 驱动按需下载（官方 npm 直装，不随安装包分发）
+
+### 🔄 驱动架构统一
+- DB / MQ / K8s 驱动统一走 `src/main/drivers/`：官方 npm registry 直装 + sha512 完整性校验
+- 支持 `YOLEN_NPM_REGISTRY` 指向内网镜像
+
+## [1.2.0] - 2026-08-07（消息队列）📨
+
+> 新增 MQ 模块：RabbitMQ / Kafka / ActiveMQ
+
+### 📨 消息队列模块
+- RabbitMQ：交换机 / 队列 / 绑定管理、发布 / 消费预览（预览不消费，可确认/拒绝）、队列 purge、单条消息删除
+- Kafka：主题列表、生产 / 消费预览
+- ActiveMQ：队列 / 主题、生产 / 消费
+- 管理操作（建交换机/队列/绑定、删除、purge）仅 RabbitMQ 支持
+- 驱动运行时按需直装（官方 npm，sha512 校验）
+
+## [1.1.0] - 2026-08-05（终端 + 数据库扩展 + API 增强）🚀
+
+> 终端上线，数据库扩至 6 类型，API 客户端补齐长连接 / GraphQL / 压测 / 代码生成
+
+### 🖥️ 终端模块
+- SSH 远程终端（xterm.js + ssh2 交互会话，支持保存连接配置）
+- SFTP 文件管理（浏览 / 上传 / 下载）
+- 🎯 跨模块联动闭环：终端日志解析 → 提取 traceID/请求参数 → 一键带参复现 API 请求
+
+### 🗄️ 数据库扩展
+- 扩展至 6 类型：新增 SQL Server / Redis / MongoDB / Elasticsearch
+- Redis 键值视图、Mongo / Elasticsearch 集合文档浏览
+- 建库、DDL 查看、字段悬停提示
+
+### 🌐 API 客户端增强
+- 新增 SSE / Socket.IO / GraphQL
+- 压测、代码生成、历史记录、集合管理
+- curl 导入 / 复制为 curl
+
 ## [1.0.0] - 2026-08-04（第一天）🚀
 
 > 首个可用版本：一站式开发者工具箱（终端 / 数据库 / API 客户端）
