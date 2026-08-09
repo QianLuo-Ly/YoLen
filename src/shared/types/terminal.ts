@@ -41,12 +41,24 @@ export interface SftpResult<T = unknown> {
   error?: string;
 }
 
+/** SFTP 传输进度（type='sftp-progress' 时 data 为该结构的 JSON 串） */
+export interface SftpProgress {
+  /** upload=上传；download=下载 */
+  kind: 'upload' | 'download';
+  /** 正在传输的文件名 */
+  fileName: string;
+  /** 已传输字节数 */
+  transferred: number;
+  /** 文件总字节数（可能为 0 = 未知） */
+  total: number;
+}
+
 /** SSH 会话事件（主进程 → 渲染进程） */
 export interface SshEvent {
   /** 事件所属连接 id */
   connId: string;
-  /** data=终端输出；status=连接/会话状态；error=错误信息；exit=会话退出 */
-  type: 'data' | 'status' | 'error' | 'exit';
+  /** data=终端输出；status=连接/会话状态；error=错误信息；exit=会话退出；sftp-progress=SFTP 传输进度 */
+  type: 'data' | 'status' | 'error' | 'exit' | 'sftp-progress';
   data?: string;
   time: number;
 }

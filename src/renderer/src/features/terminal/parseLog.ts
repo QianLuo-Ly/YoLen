@@ -16,8 +16,6 @@ export function parseLogRequest(line: string): { method: string; url: string } |
 
 /** 从终端日志行提取 traceID（trace_id / trace-id / traceId 或 32 位 hex）；无匹配返回 null */
 export function extractTraceId(line: string): string | null {
-  const m =
-    line.match(/trace[-_]?id["'\s:=]+([\w-]{8,})/i) ??
-    line.match(/\b([0-9a-f]{32})\b/i);
+  const m = line.match(/trace[-_]?id["'\s:=]+([\w-]{8,})/i) ?? line.match(/\b([0-9a-f]{32})\b/i);
   return m ? m[1] : null;
 }

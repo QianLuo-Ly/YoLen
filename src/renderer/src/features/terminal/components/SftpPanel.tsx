@@ -1,28 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { SftpItem } from '@shared/types';
-import { FolderIcon, PlusIcon, RefreshIcon, TrashIcon, UploadIcon } from '@/components/icons';
+import type { SftpItem, SftpProgress } from '@shared/types';
+import {
+  ArrowUpIcon,
+  DownloadIcon,
+  FolderIcon,
+  PlusIcon,
+  RefreshIcon,
+  TrashIcon,
+  UploadIcon
+} from '@/components/icons';
+import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { FormModal } from '@/components/ui/FormModal';
+import { FormField } from '@/components/ui/FormField';
+import { Toolbar, ToolbarButton, ToolbarSep } from '@/components/ui/Toolbar';
+import { formatSize, formatDateTime } from '@/utils/format';
+import { showToast } from '@/utils/toast';
 
 interface Props {
   connId: string;
-}
-
-/** 文件大小格式化 */
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let value = bytes / 1024;
-  let i = 0;
-  while (value >= 1024 && i < units.length - 1) {
-    value /= 1024;
-    i += 1;
-  }
-  return `${value.toFixed(1)} ${units[i]}`;
-}
-
-/** 修改时间格式化 */
-function formatTime(ms: number): string {
-  if (!ms) return '—';
-  return new Date(ms).toLocaleString('zh-CN', { hour12: false });
 }
 
 import { joinRemotePath } from '@shared/utils';
@@ -44,7 +40,13 @@ export function SftpPanel({ connId }: Props) {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // SFTP 传输进度（上传/下载中由主进程按块推送）
+  const [progress, setProgress] = useState<SftpProgress | null>(null);
+  // 删除确认目标（sandbox 渲染层无 window.confirm）
+  const [deleteTarget, setDeleteTarget] = useState<SftpItem | null>(null);
+  // 新建目录弹窗（sandbox 渲染层无 window.prompt）
+  const [mkdirOpen, setMkdirOpen] = useState(false);
+  const [mkdirName, setMkdirName] = useState('new-folder');
 
   /** 纯列目录请求（供 effect 与按钮共用，不 setState） */
   const fetchList = useCallback(
@@ -90,22 +92,36 @@ export function SftpPanel({ connId }: Props) {
     };
   }, [fetchList, applyList]);
 
-  /** 执行传输/管理操作，完成后刷新当前目录 */
+  /** 执行传输/管理操作，完成后刷新当前目录；成功提示走全局 toast（与其他功能一致，自动消失） */
   const run = async (action: () => Promise<void>, successMsg: string) => {
     if (busy) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
+    setProgress(null);
     try {
       await action();
-      setNotice(successMsg);
+      showToast(successMsg);
       loadDir(path);
     } catch (e) {
       setError(String(e));
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
+
+  // SFTP 传输进度订阅：主进程按块推送（fastPut/fastGet 的 step 回调）
+  useEffect(() => {
+    const unsubscribe = window.yolen.onSshEvent((event) => {
+      if (event.connId !== connId || event.type !== 'sftp-progress' || !event.data) return;
+      try {
+        setProgress(JSON.parse(event.data) as SftpProgress);
+      } catch {
+        // 忽略畸形进度帧
+      }
+    });
+    return unsubscribe;
+  }, [connId]);
 
   const handleUpload = () =>
     run(async () => {
@@ -120,20 +136,32 @@ export function SftpPanel({ connId }: Props) {
     }, `已下载 ${item.name}`);
 
   const handleDelete = (item: SftpItem) => {
-    const kindLabel = item.isDirectory ? '目录' : '文件';
-    const confirmText = `确定删除远程${kindLabel}「${item.name}」吗？${item.isDirectory ? '\n（仅允许删除空目录）' : ''}`;
-    if (!window.confirm(confirmText)) return;
-    void run(async () => {
+    // 先弹确认框（sandbox 渲染层无 window.confirm），确认后执行删除
+    setDeleteTarget(item);
+  };
+
+  /** 确认删除后真正执行 */
+  const doDelete = async () => {
+    if (!deleteTarget) return;
+    const item = deleteTarget;
+    setDeleteTarget(null);
+    await run(async () => {
       const res = await window.yolen.sftpDelete(connId, item);
       if (!res.ok) throw new Error(res.error ?? '删除失败');
     }, `已删除 ${item.name}`);
   };
 
-  const handleMkdir = () => {
-    const name = window.prompt('新建目录名称', 'new-folder');
-    const trimmed = name?.trim();
+  const openMkdir = () => {
+    setMkdirName('new-folder');
+    setMkdirOpen(true);
+  };
+
+  /** 确认新建目录后真正执行 */
+  const doMkdir = async () => {
+    const trimmed = mkdirName.trim();
     if (!trimmed) return;
-    void run(async () => {
+    setMkdirOpen(false);
+    await run(async () => {
       const res = await window.yolen.sftpMkdir(connId, joinRemotePath(path, trimmed));
       if (!res.ok) throw new Error(res.error ?? '新建目录失败');
     }, `已创建 ${trimmed}`);
@@ -146,41 +174,56 @@ export function SftpPanel({ connId }: Props) {
 
   return (
     <div className="sftp-panel">
-      <div className="table-toolbar">
-        <button
-          className="toolbar-btn"
+      <Toolbar>
+        <ToolbarButton
+          icon={ArrowUpIcon}
           title="上一级目录"
           disabled={path === '/' || busy}
           onClick={() => loadDir(parentOf(path))}
-        >
-          <span className="sftp-up">↑</span>
-        </button>
-        <button
-          className="toolbar-btn"
+        />
+        <ToolbarButton
+          icon={RefreshIcon}
           title="刷新目录"
           disabled={loading || busy}
           onClick={() => loadDir(path)}
-        >
-          <RefreshIcon size={15} />
-        </button>
-        <span className="toolbar-sep" />
-        <button className="toolbar-btn" title="上传文件" disabled={busy} onClick={handleUpload}>
-          <UploadIcon size={15} />
-        </button>
-        <button className="toolbar-btn" title="新建目录" disabled={busy} onClick={handleMkdir}>
-          <PlusIcon size={15} />
-        </button>
-        <span className="toolbar-sep" />
+        />
+        <ToolbarSep />
+        <ToolbarButton icon={UploadIcon} title="上传文件" disabled={busy} onClick={handleUpload} />
+        <ToolbarButton icon={PlusIcon} title="新建目录" disabled={busy} onClick={openMkdir} />
+        <ToolbarSep />
         <span className="sftp-path" title={path}>
           {path}
         </span>
-      </div>
+      </Toolbar>
 
       {error && <div className="db-error">{error}</div>}
-      {notice && <div className="db-error ok">{notice}</div>}
+
+      {/* 传输进度条：busy 期间主进程按块推送进度事件 */}
+      {progress && (
+        <div className="sftp-progress">
+          <div className="sftp-progress-label">
+            {progress.kind === 'upload' ? '上传' : '下载'} {progress.fileName}
+            {progress.total > 0
+              ? ` ${Math.min(100, Math.round((progress.transferred / progress.total) * 100))}%`
+              : ' …'}
+          </div>
+          <div className="sftp-progress-track">
+            <div
+              className="sftp-progress-bar"
+              style={{
+                width: `${
+                  progress.total > 0
+                    ? Math.min(100, Math.round((progress.transferred / progress.total) * 100))
+                    : 8
+                }%`
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <div className="sftp-list">
-        {!loading && items.length === 0 && !error && <div className="sftp-empty">目录为空</div>}
+        {!loading && items.length === 0 && !error && <EmptyState variant="hint" title="目录为空" />}
         {items.map((item) => (
           <div
             key={item.path}
@@ -199,31 +242,65 @@ export function SftpPanel({ connId }: Props) {
               {item.name}
             </button>
             <span className="sftp-row-size">{item.isDirectory ? '—' : formatSize(item.size)}</span>
-            <span className="sftp-row-time">{formatTime(item.mtime)}</span>
+            <span className="sftp-row-time">{formatDateTime(item.mtime)}</span>
             <span className="sftp-row-actions">
               {!item.isDirectory && (
-                <button
-                  className="toolbar-btn"
+                <ToolbarButton
+                  icon={DownloadIcon}
                   title="下载"
+                  iconSize={14}
                   disabled={busy}
                   onClick={() => void handleDownload(item)}
-                >
-                  <span className="sftp-dl">↓</span>
-                </button>
+                />
               )}
-              <button
-                className="toolbar-btn danger"
+              <ToolbarButton
+                icon={TrashIcon}
+                variant="danger"
                 title="删除"
+                iconSize={14}
                 disabled={busy}
                 onClick={() => void handleDelete(item)}
-              >
-                <TrashIcon size={14} />
-              </button>
+              />
             </span>
           </div>
         ))}
         {loading && <div className="sftp-loading">加载中…</div>}
       </div>
+
+      {/* 删除确认弹窗（sandbox 渲染层无 window.confirm） */}
+      {deleteTarget && (
+        <ConfirmActionModal
+          title="删除远程文件"
+          message={`确定删除远程${deleteTarget.isDirectory ? '目录' : '文件'}「${deleteTarget.name}」吗？${deleteTarget.isDirectory ? '（仅允许删除空目录）' : ''}`}
+          confirmLabel="确认删除"
+          onConfirm={doDelete}
+          onClose={() => setDeleteTarget(null)}
+        />
+      )}
+
+      {/* 新建目录弹窗（sandbox 渲染层无 window.prompt） */}
+      {mkdirOpen && (
+        <FormModal
+          title="新建目录"
+          width={420}
+          onClose={() => setMkdirOpen(false)}
+          onSubmit={() => void doMkdir()}
+          submitLabel="创建"
+          confirmVariant="save"
+          submitDisabled={!mkdirName.trim()}
+          compact
+        >
+          <FormField label="目录名称">
+            <input
+              className="text-input"
+              value={mkdirName}
+              autoFocus
+              spellCheck={false}
+              onChange={(e) => setMkdirName(e.target.value)}
+            />
+          </FormField>
+        </FormModal>
+      )}
     </div>
   );
 }

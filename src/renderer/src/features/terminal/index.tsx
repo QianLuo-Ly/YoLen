@@ -1,5 +1,6 @@
 import type { ModuleMeta } from '../types';
 import { TerminalIcon } from '@/components/icons';
+import { formatConnAddress } from '@/utils/connectionString';
 import { NewSshConnectionModal } from './components/NewSshConnectionModal';
 import { SshSessionView } from './components/SshSessionView';
 import {
@@ -29,8 +30,8 @@ export const terminalModule: ModuleMeta = {
       id: c.id,
       name: c.name,
       status: c.id === currentId ? ('online' as const) : ('offline' as const),
-      subtitle: `${c.user}@${c.host}:${c.port}`,
-      description: `${c.user}@${c.host}:${c.port}`
+      subtitle: formatConnAddress(c.host, c.port, c.user),
+      description: formatConnAddress(c.host, c.port, c.user)
     }));
   },
   subscribeItems: (listener) => {
@@ -43,6 +44,8 @@ export const terminalModule: ModuleMeta = {
     };
   },
   NewDialog: NewSshConnectionModal,
+  // 侧栏连接条目图标：终端 logo（SSH 无品牌图形，用模块图标替代状态点）
+  renderItemIcon: () => <TerminalIcon size={16} />,
   // 点击连接条目 → 会话视图（自动连接 + 终端/SFTP 面板）
   renderItem: (item) => <SshSessionView key={item.id} connId={item.id} />,
   // 右键菜单：编辑 / 断开 / 删除连接

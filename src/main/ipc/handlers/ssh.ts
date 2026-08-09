@@ -1,10 +1,11 @@
-import { dialog, ipcMain, type WebContents } from 'electron';
+import { app, dialog, ipcMain, safeStorage, webContents, type WebContents } from 'electron';
 import { basename } from 'path';
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2';
 import { joinRemotePath, messageOf } from '@shared/utils';
 import { isTrustedSender } from '../trust';
 import {
   IpcChannels,
+  type SftpProgress,
   type SshConnectResult,
   type SshConnectionConfig,
   type SshEvent,
@@ -12,11 +13,28 @@ import {
   type SftpResult
 } from '@shared/types';
 
+/** 加密后的密码前缀标记 */
+const ENC_PREFIX = 'enc:';
+
+/** 解析凭据：加密存储的值（enc: 前缀）在主进程内解密，绝不把密文/明文经渲染层流转 */
+function resolveSecret(value: string): string {
+  if (value.startsWith(ENC_PREFIX)) {
+    try {
+      return safeStorage.decryptString(Buffer.from(value.slice(ENC_PREFIX.length), 'base64'));
+    } catch {
+      throw new Error('凭据解密失败（系统密钥已变更？），请重新保存连接密码');
+    }
+  }
+  return value;
+}
+
 /** 活动 SSH 连接（client + 惰性 shell/sftp，按连接 id 管理） */
 interface ActiveSsh {
   client: Client;
   shell?: ClientChannel;
   sftp?: SFTPWrapper;
+  /** 发起该连接的窗口（窗口销毁时清理连接） */
+  target?: WebContents;
 }
 
 const connections = new Map<string, ActiveSsh>();
@@ -27,7 +45,7 @@ function emit(target: WebContents, connId: string, type: SshEvent['type'], data?
   target.send(IpcChannels.SSH_EVENT, { connId, type, data, time: Date.now() } satisfies SshEvent);
 }
 
-/** 建立 SSH 连接（promise 化：ready 成功 / error 失败） */
+/** 建立 SSH 连接（promise 化：ready 成功 / error|timeout|close 失败） */
 function connectClient(config: SshConnectionConfig): Promise<Client> {
   return new Promise((resolve, reject) => {
     const client = new Client();
@@ -38,14 +56,29 @@ function connectClient(config: SshConnectionConfig): Promise<Client> {
       readyTimeout: 15_000,
       keepaliveInterval: 10_000
     };
+    // 凭据在主进程内解密（渲染层仅传 enc: 密文，防 XSS 窃取明文口令/私钥）
     if (config.authType === 'privateKey' && config.privateKey.trim()) {
-      connConfig.privateKey = config.privateKey;
-      if (config.password) connConfig.passphrase = config.password;
+      connConfig.privateKey = resolveSecret(config.privateKey);
+      if (config.password) connConfig.passphrase = resolveSecret(config.password);
     } else {
-      connConfig.password = config.password;
+      connConfig.password = resolveSecret(config.password);
     }
     client.once('ready', () => resolve(client));
-    client.once('error', (err) => reject(err instanceof Error ? err : new Error(String(err))));
+    client.once('error', (err) => {
+      const message = err instanceof Error ? err.message : String(err);
+      // ssh2 握手超时（readyTimeout 到期）的错误消息为英文，翻译为友好中文提示
+      if (/timed out while waiting for handshake/i.test(message)) {
+        reject(new Error('SSH 握手超时：15 秒内未完成连接握手，请检查主机地址、端口与网络连通性'));
+        return;
+      }
+      reject(err instanceof Error ? err : new Error(String(err)));
+    });
+    // readyTimeout 超时只触发 timeout 事件（不触发 error），补监听防 promise 永久 pending
+    client.once('timeout', () => {
+      client.end();
+      reject(new Error('SSH 连接超时'));
+    });
+    client.once('close', () => reject(new Error('SSH 连接已关闭')));
     client.connect(connConfig);
   });
 }
@@ -112,6 +145,19 @@ function sftpList(active: ActiveSsh, path: string): Promise<SftpItem[]> {
  * 上传/下载走主进程原生对话框选择本地路径（sandbox 渲染层无文件系统访问）。
  */
 export function registerSshHandlers(): void {
+  // 窗口销毁时清理该窗口发起的 SSH 连接（client/shell/sftp 常驻主进程，防反复开关窗口累积泄漏）
+  const hookDestroyed = (contents: WebContents) => {
+    contents.once('destroyed', () => {
+      for (const [id, active] of connections) {
+        if (active.target === contents) {
+          destroyConnection(id);
+        }
+      }
+    });
+  };
+  for (const wc of webContents.getAllWebContents()) hookDestroyed(wc);
+  app.on('web-contents-created', (_event, wc) => hookDestroyed(wc));
+
   // ── 连接生命周期 ──
   ipcMain.handle(
     IpcChannels.SSH_TEST,
@@ -135,15 +181,19 @@ export function registerSshHandlers(): void {
       try {
         const client = await connectClient(config);
         client.on('close', () => {
-          if (connections.get(config.id)?.client === client) {
+          const entry = connections.get(config.id);
+          if (entry?.client === client) {
             connections.delete(config.id);
+            // 通知渲染层连接已断开（含网络中断等未开 shell 的场景），
+            // 让会话视图同步「已断开」并提供手动重连入口
+            if (entry.target) emit(entry.target, config.id, 'exit', '连接已断开');
           }
         });
         // ready 之后的运行时错误（如网络断开）由 close 收尾清理
         client.on('error', () => {
           /* 忽略，close 事件负责清理 */
         });
-        connections.set(config.id, { client });
+        connections.set(config.id, { client, target: event.sender });
         return { ok: true };
       } catch (error) {
         return { ok: false, error: messageOf(error) };
@@ -239,8 +289,28 @@ export function registerSshHandlers(): void {
         let uploaded = 0;
         for (const localPath of filePaths) {
           const remotePath = joinRemotePath(remoteDir || '/', basename(localPath));
+          // 进度事件：fastPut 的 step 回调按传输块上报（transferred/chunk/total）
+          const onProgress: SftpProgress = {
+            kind: 'upload',
+            fileName: basename(localPath),
+            transferred: 0,
+            total: 0
+          };
           await new Promise<void>((resolve, reject) => {
-            sftp.fastPut(localPath, remotePath, (err) => (err ? reject(err) : resolve()));
+            sftp.fastPut(
+              localPath,
+              remotePath,
+              {
+                step: (totalTransferred, _chunk, fsize) => {
+                  onProgress.transferred = totalTransferred;
+                  onProgress.total = fsize;
+                  if (active.target && !active.target.isDestroyed()) {
+                    emit(active.target, connId, 'sftp-progress', JSON.stringify(onProgress));
+                  }
+                }
+              },
+              (err) => (err ? reject(err) : resolve())
+            );
           });
           uploaded += 1;
         }
@@ -267,8 +337,29 @@ export function registerSshHandlers(): void {
         });
         if (canceled || !filePath) return { ok: true, data: null };
         const sftp = await getSftp(active);
+        const fileName = basename(remotePath);
+        // 下载进度事件（复用 sftp-progress，kind=download）
+        const onProgress: SftpProgress = {
+          kind: 'download',
+          fileName,
+          transferred: 0,
+          total: 0
+        };
         await new Promise<void>((resolve, reject) => {
-          sftp.fastGet(remotePath, filePath, (err) => (err ? reject(err) : resolve()));
+          sftp.fastGet(
+            remotePath,
+            filePath,
+            {
+              step: (totalTransferred, _chunk, fsize) => {
+                onProgress.transferred = totalTransferred;
+                onProgress.total = fsize;
+                if (active.target && !active.target.isDestroyed()) {
+                  emit(active.target, connId, 'sftp-progress', JSON.stringify(onProgress));
+                }
+              }
+            },
+            (err) => (err ? reject(err) : resolve())
+          );
         });
         return { ok: true, data: { savedTo: filePath } };
       } catch (error) {
@@ -325,4 +416,11 @@ export function registerSshHandlers(): void {
       }
     }
   );
+
+  // 应用退出时统一关闭全部 SSH 连接（client/shell/sftp 常驻主进程）
+  app.on('before-quit', () => {
+    for (const id of [...connections.keys()]) {
+      destroyConnection(id);
+    }
+  });
 }

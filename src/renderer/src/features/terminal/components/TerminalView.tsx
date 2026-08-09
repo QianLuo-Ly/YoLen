@@ -60,9 +60,11 @@ export function TerminalView({ connId }: Props) {
       fontSize: 13,
       fontFamily: "'Cascadia Code', 'Consolas', 'Menlo', monospace",
       scrollback: 5000,
-      // 终端固定深色（输出颜色在浅色下不可读）
+      // 终端固定深色（输出颜色在浅色下不可读）；背景 rgba(30,30,30,0.6) 半透明，
+      // 透出内容区背景图（约 6%）。注意：xterm.css 的 .xterm-viewport 默认 background:#000
+      // 会盖住半透明背景，需在 global.css 覆盖为 transparent（见 .ssh-terminal .xterm-viewport）
       theme: {
-        background: '#1e1e1e',
+        background: 'rgba(30, 30, 30, 0.6)',
         foreground: '#cccccc',
         cursor: '#38bdf8',
         selectionBackground: 'rgba(56, 189, 248, 0.25)'
@@ -94,14 +96,18 @@ export function TerminalView({ connId }: Props) {
 
     // 键盘输入 → 主进程 shell stdin
     const disposeData = term.onData((data) => {
-      void window.yolen.sshShellInput(connId, data);
+      void window.yolen.sshShellInput(connId, data).catch(() => {
+        // 会话可能已断开，忽略
+      });
     });
 
     // 尺寸变化 → fit + 通知主进程调整 shell 行列
     const resizeObserver = new ResizeObserver(() => {
       try {
         fit.fit();
-        void window.yolen.sshShellResize(connId, term.rows, term.cols);
+        void window.yolen.sshShellResize(connId, term.rows, term.cols).catch(() => {
+          // 会话可能已断开，忽略
+        });
       } catch {
         // 容器不可见（display:none）时忽略
       }
@@ -110,7 +116,9 @@ export function TerminalView({ connId }: Props) {
 
     // 初始尺寸同步（首次 fit 后通知主进程）
     try {
-      void window.yolen.sshShellResize(connId, term.rows, term.cols);
+      void window.yolen.sshShellResize(connId, term.rows, term.cols).catch(() => {
+        // 会话可能已断开，忽略
+      });
     } catch {
       // 忽略
     }

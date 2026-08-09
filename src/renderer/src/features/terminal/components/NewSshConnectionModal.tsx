@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SshConnectionConfig } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
+import { FormField } from '@/components/ui/FormField';
+import { ModalActions } from '@/components/ui/ModalActions';
 import { Select } from '@/components/ui/Select';
 import { createBlankSshConfig, saveSshConnection, setCurrentSshId } from '../store';
 
@@ -14,32 +16,22 @@ interface Props {
 export function NewSshConnectionModal({ onClose, initial }: Props) {
   const isEdit = Boolean(initial);
   const [config, setConfig] = useState<SshConnectionConfig>(() =>
-    initial ? { ...initial } : createBlankSshConfig()
+    initial
+      ? { ...initial, password: '', privateKey: '' } // 安全：密文不进渲染层 state，留空=保持不变
+      : createBlankSshConfig()
   );
   const [testing, setTesting] = useState(false);
   const [creating, setCreating] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
-  // 编辑模式：已保存私钥的解密明文（不回显到表单，测试/保存时复用；留空=保持不变）
-  const savedKeyRef = useRef<string>('');
+  // 编辑模式：密码/私钥的已存密文（主进程连接时解密）；表单留空 = 保持不变，明文不回显
+  const savedPasswordRef = useRef(initial?.password ?? '');
+  const savedKeyRef = useRef(initial?.privateKey ?? '');
 
-  // 编辑模式：密码解密回显明文供修改；私钥不回显（完整凭据，留空保持不变）
+  // 安全：不把已存密码/私钥解密回显到表单；留空表示保持不变（密文由主进程连接时解密）
   useEffect(() => {
     if (!initial) return;
-    let cancelled = false;
-    void (async () => {
-      const password = initial.password?.startsWith('enc:')
-        ? await window.yolen.decryptSecret(initial.password)
-        : (initial.password ?? '');
-      const privateKey = initial.privateKey?.startsWith('enc:')
-        ? await window.yolen.decryptSecret(initial.privateKey)
-        : (initial.privateKey ?? '');
-      if (cancelled) return;
-      savedKeyRef.current = privateKey;
-      setConfig((prev) => ({ ...prev, password }));
-    })();
-    return () => {
-      cancelled = true;
-    };
+    savedPasswordRef.current = initial.password ?? '';
+    savedKeyRef.current = initial.privateKey ?? '';
   }, [initial]);
 
   const update = (patch: Partial<SshConnectionConfig>) => {
@@ -53,6 +45,7 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
     try {
       const result = await window.yolen.testSsh({
         ...config,
+        password: config.password || savedPasswordRef.current,
         privateKey: config.privateKey.trim() || savedKeyRef.current
       });
       setTestResult({
@@ -70,11 +63,14 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
     if (creating) return;
     setCreating(true);
     try {
-      // 密码 / 私钥加密后存储（safeStorage，主进程解密）；私钥留空 = 保持原值不变
-      const plainKey = config.privateKey.trim() || savedKeyRef.current;
+      // 密码/私钥加密后存储（safeStorage，主进程解密）；留空 = 保持原密文不变（明文不进渲染层）
+      const typedKey = config.privateKey.trim();
+      const plainKey = typedKey || savedKeyRef.current;
       const [password, privateKey] = await Promise.all([
-        config.password ? window.yolen.encryptSecret(config.password) : Promise.resolve(''),
-        plainKey ? window.yolen.encryptSecret(plainKey) : Promise.resolve(initial?.privateKey ?? '')
+        config.password
+          ? window.yolen.encryptSecret(config.password)
+          : Promise.resolve(savedPasswordRef.current),
+        typedKey ? window.yolen.encryptSecret(typedKey) : Promise.resolve(savedKeyRef.current)
       ]);
       const saved = {
         ...config,
@@ -83,10 +79,10 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
         privateKey
       };
       saveSshConnection(saved);
-      // 创建/保存成功后自动连接（用明文配置走本次连接；失败留在弹窗提示）
+      // 创建/保存成功后自动连接（用明文/密文配置走本次连接，主进程统一解密；失败留在弹窗提示）
       const res = await window.yolen.connectSsh({
         ...saved,
-        password: config.password,
+        password: config.password || savedPasswordRef.current,
         privateKey: plainKey
       });
       if (!res.ok) {
@@ -113,8 +109,7 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
     >
       <div className="modal-form">
         <div className="setting-fields">
-          <label className="setting-field">
-            <span className="setting-field-label">名称</span>
+          <FormField label="名称">
             <input
               className="text-input"
               value={config.name}
@@ -122,9 +117,8 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
               spellCheck={false}
               onChange={(e) => update({ name: e.target.value })}
             />
-          </label>
-          <label className="setting-field">
-            <span className="setting-field-label">认证方式</span>
+          </FormField>
+          <FormField label="认证方式">
             <Select
               value={config.authType}
               ariaLabel="认证方式"
@@ -134,12 +128,11 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
               ]}
               onChange={(v) => update({ authType: v as SshConnectionConfig['authType'] })}
             />
-          </label>
+          </FormField>
         </div>
 
         <div className="setting-fields">
-          <label className="setting-field">
-            <span className="setting-field-label">主机</span>
+          <FormField label="主机">
             <input
               className="text-input"
               value={config.host}
@@ -147,9 +140,8 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
               spellCheck={false}
               onChange={(e) => update({ host: e.target.value })}
             />
-          </label>
-          <label className="setting-field">
-            <span className="setting-field-label">端口</span>
+          </FormField>
+          <FormField label="端口">
             <input
               type="number"
               className="text-input"
@@ -158,12 +150,11 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
               max={65535}
               onChange={(e) => update({ port: Number(e.target.value) || 0 })}
             />
-          </label>
+          </FormField>
         </div>
 
         <div className="setting-fields">
-          <label className="setting-field">
-            <span className="setting-field-label">用户名</span>
+          <FormField label="用户名">
             <input
               className="text-input"
               value={config.user}
@@ -171,22 +162,23 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
               spellCheck={false}
               onChange={(e) => update({ user: e.target.value })}
             />
-          </label>
-          <label className="setting-field">
-            <span className="setting-field-label">{isKeyAuth ? '私钥口令（可选）' : '密码'}</span>
+          </FormField>
+          <FormField
+            label={isKeyAuth ? '私钥口令（可选）' : isEdit ? '密码（留空保持不变）' : '密码'}
+          >
             <input
               type="password"
               className="text-input"
               value={config.password}
-              placeholder={isKeyAuth ? '私钥加密口令' : '••••••••'}
+              placeholder={isEdit ? '留空保持不变' : isKeyAuth ? '私钥加密口令' : '••••••••'}
+              autoComplete="new-password"
               onChange={(e) => update({ password: e.target.value })}
             />
-          </label>
+          </FormField>
         </div>
 
         {isKeyAuth && (
-          <label className="setting-field">
-            <span className="setting-field-label">私钥内容</span>
+          <FormField label="私钥内容">
             <textarea
               className="text-input ssh-key-area"
               value={config.privateKey}
@@ -196,7 +188,7 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
               spellCheck={false}
               onChange={(e) => update({ privateKey: e.target.value })}
             />
-          </label>
+          </FormField>
         )}
 
         {testResult && (
@@ -204,17 +196,18 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
         )}
       </div>
 
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={() => onClose()}>
-          取消
-        </button>
-        <button className="btn-save" disabled={testing} onClick={() => void handleTest()}>
-          {testing ? '测试中…' : '测试连接'}
-        </button>
-        <button className="btn-send" disabled={creating} onClick={() => void handleCreate()}>
-          {creating ? '连接中…' : isEdit ? '保存' : '创建'}
-        </button>
-      </div>
+      <ModalActions
+        onCancel={() => onClose()}
+        onConfirm={() => void handleCreate()}
+        confirmLabel={isEdit ? '保存' : '创建'}
+        busy={creating}
+        busyLabel="连接中…"
+        extra={
+          <button className="btn-save" disabled={testing} onClick={() => void handleTest()}>
+            {testing ? '测试中…' : '测试连接'}
+          </button>
+        }
+      />
     </Modal>
   );
 }
