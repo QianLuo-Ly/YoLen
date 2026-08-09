@@ -1,4 +1,5 @@
 import type { DbKind } from './types/db';
+import type { KeyValuePair } from './types';
 
 /**
  * 按数据库类型引用标识符（表名 / 列名 / 库名）：
@@ -11,6 +12,23 @@ export function quoteIdent(kind: DbKind, name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
+/**
+ * 拼接已启用查询参数到 URL（主进程发送请求与渲染层代码生成共用同一规则，
+ * 避免「同一规则两端各写一份」漂移）。URL 非法时原样返回 baseUrl。
+ */
+export function buildQueryString(baseUrl: string, params: KeyValuePair[]): string {
+  try {
+    const url = new URL(baseUrl);
+    for (const p of params) {
+      if (!p.enabled || !p.key) continue;
+      url.searchParams.append(p.key, p.value);
+    }
+    return url.toString();
+  } catch {
+    return baseUrl;
+  }
+}
+
 /** 拼接远程路径（处理根目录，SSH 模块主/渲染共用） */
 export function joinRemotePath(dir: string, name: string): string {
   return dir === '/' ? `/${name}` : `${dir}/${name}`;
@@ -20,3 +38,9 @@ export function joinRemotePath(dir: string, name: string): string {
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/**
+ * safeStorage 加密密文前缀（加密值统一以 enc: 开头标记）。
+ * 主进程 db.ts/mq.ts 与渲染层 utils/secureStore.ts 共用，避免两端各写一份漂移。
+ */
+export const ENC_PREFIX = 'enc:';
