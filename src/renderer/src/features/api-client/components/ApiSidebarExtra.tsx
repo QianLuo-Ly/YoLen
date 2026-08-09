@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { EnvVar } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
+import { ModalActions } from '@/components/ui/ModalActions';
 import { Select } from '@/components/ui/Select';
 import { ClockIcon, EnvIcon, FolderIcon, PlusIcon, TrashIcon } from '@/components/icons';
 import { HistoryModal } from './HistoryModal';
@@ -159,23 +160,19 @@ function EnvModal({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </div>
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={onClose}>
-          取消
-        </button>
-        <button
-          className="btn-save"
-          onClick={() => setRows((prev) => [...prev, { key: '', value: '' }])}
-        >
-          添加变量
-        </button>
-        <button
-          className="btn-send"
-          onClick={handleSave}
-        >
-          保存
-        </button>
-      </div>
+      <ModalActions
+        onCancel={onClose}
+        onConfirm={handleSave}
+        confirmLabel="保存"
+        extra={
+          <button
+            className="btn-save"
+            onClick={() => setRows((prev) => [...prev, { key: '', value: '' }])}
+          >
+            添加变量
+          </button>
+        }
+      />
     </Modal>
   );
 }

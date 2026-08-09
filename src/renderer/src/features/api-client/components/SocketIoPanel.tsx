@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { io } from 'socket.io-client';
 import type { SocketIoMessage, SocketIoStatus } from '@shared/types';
@@ -25,6 +25,8 @@ export function SocketIoPanel({ url, onChange }: Props) {
   const [sendEvent, setSendEvent] = useState('message');
   const [sendData, setSendData] = useState('');
   const socketRef = useRef<Socket | null>(null);
+  // 自增消息序号：供稳定 key 使用（消息列表为追加型，index key 在并发/替换时可能错位）
+  const msgSeqRef = useRef(0);
 
   // 断开时清理
   useEffect(
@@ -34,8 +36,11 @@ export function SocketIoPanel({ url, onChange }: Props) {
     []
   );
 
-  const push = (m: Omit<SocketIoMessage, 'time'>) =>
-    setMessages((prev) => [...prev, { ...m, time: Date.now() }]);
+  const push = useCallback(
+    (m: Omit<SocketIoMessage, 'time'>) =>
+      setMessages((prev) => [...prev, { ...m, time: Date.now(), seq: ++msgSeqRef.current }]),
+    []
+  );
 
   const handleConnect = () => {
     if (!url.trim()) {
@@ -62,21 +67,28 @@ export function SocketIoPanel({ url, onChange }: Props) {
       setError(`连接失败：${err.message}`);
       push({ direction: 'receive', event: 'connect_error', data: err.message });
     });
+  };
 
-    // 订阅事件：默认 + 用户添加
-    const all = [...new Set([...DEFAULT_EVENTS, ...subscribeEvents])];
-    for (const ev of all) {
-      // 生命周期事件已单独处理，避免重复
-      if (['connect', 'disconnect', 'connect_error', 'error'].includes(ev)) continue;
-      socket.on(ev, (data: unknown) => {
+  // 订阅事件增删：连接后新增/移除事件实时生效（不用重连；生命周期事件由 handleConnect 单独处理）
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!socket || status !== 'open') return;
+    const custom = subscribeEvents.filter((ev) => !DEFAULT_EVENTS.includes(ev));
+    // 为每个自定义事件绑定独立监听（事件名在闭包内捕获）
+    const offs = custom.map((ev) => {
+      const fn = (data: unknown) =>
         push({
           direction: 'receive',
           event: ev,
           data: typeof data === 'string' ? data : JSON.stringify(data, null, 2)
         });
-      });
-    }
-  };
+      socket.on(ev, fn);
+      return () => socket.off(ev, fn);
+    });
+    return () => {
+      for (const off of offs) off();
+    };
+  }, [subscribeEvents, status, push]);
 
   const handleDisconnect = () => {
     socketRef.current?.disconnect();
@@ -209,10 +221,10 @@ export function SocketIoPanel({ url, onChange }: Props) {
         {messages.length === 0 && (
           <div className="response-placeholder">连接后收发 Socket.IO 事件</div>
         )}
-        {messages.map((m, i) => (
+        {messages.map((m) => (
           <div
             className={`sse-message${m.direction === 'send' ? ' sse-message--send' : ''}`}
-            key={i}
+            key={m.seq ?? `${m.time}-${m.event}`}
           >
             <span className="sse-message-event">{m.event}</span>
             <pre className="sse-message-data">{m.data}</pre>

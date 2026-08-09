@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { ApiItemKind, HttpMethod } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
-import { Select, type SelectOption } from '@/components/ui/Select';
+import { FormField } from '@/components/ui/FormField';
+import { ModalActions } from '@/components/ui/ModalActions';
+import { Select } from '@/components/ui/Select';
 import {
   CurlIcon,
   GraphqlIcon,
@@ -12,7 +14,7 @@ import {
 } from '@/components/icons';
 import { createBlankRequest, loadCollections, saveRequest } from '../store';
 import { parseCurl } from '../curl';
-import { METHOD_COLOR } from '../methodColor';
+import { METHOD_COLOR, METHOD_OPTIONS } from '../methodColor';
 
 interface Props {
   onClose: (id?: string) => void;
@@ -63,10 +65,6 @@ const KIND_CARDS: {
     icon: <CurlIcon size={16} />
   }
 ];
-
-const METHOD_OPTIONS: SelectOption[] = (
-  ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'] as HttpMethod[]
-).map((m) => ({ value: m, label: m }));
 
 /** 新建请求对话框：顶部 tab 选类型（HTTP / WebSocket / curl），下方即对应表单 */
 export function NewRequestModal({ onClose }: Props) {
@@ -143,17 +141,15 @@ export function NewRequestModal({ onClose }: Props) {
         {kind === 'http' && (
           <>
             <div className="setting-field-row">
-              <label className="setting-field">
-                <span className="setting-field-label">名称</span>
+              <FormField label="名称">
                 <input
                   className="text-input"
                   value={name}
                   placeholder="请求名称"
                   onChange={(e) => setName(e.target.value)}
                 />
-              </label>
-              <label className="setting-field">
-                <span className="setting-field-label">所属分组</span>
+              </FormField>
+              <FormField label="所属分组">
                 <Select
                   value={collectionId}
                   onChange={setCollectionId}
@@ -163,9 +159,8 @@ export function NewRequestModal({ onClose }: Props) {
                   ]}
                   ariaLabel="所属分组"
                 />
-              </label>
-              <label className="setting-field">
-                <span className="setting-field-label">方法</span>
+              </FormField>
+              <FormField label="方法">
                 <div className="request-method" data-method={method}>
                   <Select
                     value={method}
@@ -175,10 +170,9 @@ export function NewRequestModal({ onClose }: Props) {
                     ariaLabel="请求方法"
                   />
                 </div>
-              </label>
+              </FormField>
             </div>
-            <label className="setting-field">
-              <span className="setting-field-label">URL</span>
+            <FormField label="URL">
               <input
                 className="text-input"
                 value={url}
@@ -186,14 +180,13 @@ export function NewRequestModal({ onClose }: Props) {
                 spellCheck={false}
                 onChange={(e) => setUrl(e.target.value)}
               />
-            </label>
+            </FormField>
           </>
         )}
 
         {kind === 'websocket' && (
           <>
-            <label className="setting-field">
-              <span className="setting-field-label">WebSocket 地址</span>
+            <FormField label="WebSocket 地址">
               <input
                 className="text-input"
                 value={url}
@@ -201,23 +194,21 @@ export function NewRequestModal({ onClose }: Props) {
                 spellCheck={false}
                 onChange={(e) => setUrl(e.target.value)}
               />
-            </label>
-            <label className="setting-field">
-              <span className="setting-field-label">名称</span>
+            </FormField>
+            <FormField label="名称">
               <input
                 className="text-input"
                 value={name}
                 placeholder="请求名称"
                 onChange={(e) => setName(e.target.value)}
               />
-            </label>
+            </FormField>
           </>
         )}
 
         {kind === 'sse' && (
           <>
-            <label className="setting-field">
-              <span className="setting-field-label">SSE 地址</span>
+            <FormField label="SSE 地址">
               <input
                 className="text-input"
                 value={url}
@@ -225,23 +216,21 @@ export function NewRequestModal({ onClose }: Props) {
                 spellCheck={false}
                 onChange={(e) => setUrl(e.target.value)}
               />
-            </label>
-            <label className="setting-field">
-              <span className="setting-field-label">名称</span>
+            </FormField>
+            <FormField label="名称">
               <input
                 className="text-input"
                 value={name}
                 placeholder="请求名称"
                 onChange={(e) => setName(e.target.value)}
               />
-            </label>
+            </FormField>
           </>
         )}
 
         {kind === 'graphql' && (
           <>
-            <label className="setting-field">
-              <span className="setting-field-label">GraphQL 端点</span>
+            <FormField label="GraphQL 端点">
               <input
                 className="text-input"
                 value={url}
@@ -249,23 +238,21 @@ export function NewRequestModal({ onClose }: Props) {
                 spellCheck={false}
                 onChange={(e) => setUrl(e.target.value)}
               />
-            </label>
-            <label className="setting-field">
-              <span className="setting-field-label">名称</span>
+            </FormField>
+            <FormField label="名称">
               <input
                 className="text-input"
                 value={name}
                 placeholder="请求名称"
                 onChange={(e) => setName(e.target.value)}
               />
-            </label>
+            </FormField>
           </>
         )}
 
         {kind === 'socketio' && (
           <>
-            <label className="setting-field">
-              <span className="setting-field-label">Socket.IO 地址</span>
+            <FormField label="Socket.IO 地址">
               <input
                 className="text-input"
                 value={url}
@@ -273,32 +260,29 @@ export function NewRequestModal({ onClose }: Props) {
                 spellCheck={false}
                 onChange={(e) => setUrl(e.target.value)}
               />
-            </label>
-            <label className="setting-field">
-              <span className="setting-field-label">名称</span>
+            </FormField>
+            <FormField label="名称">
               <input
                 className="text-input"
                 value={name}
                 placeholder="请求名称"
                 onChange={(e) => setName(e.target.value)}
               />
-            </label>
+            </FormField>
           </>
         )}
 
         {kind === 'curl' && (
           <>
-            <label className="setting-field">
-              <span className="setting-field-label">名称</span>
+            <FormField label="名称">
               <input
                 className="text-input"
                 value={name}
                 placeholder="请求名称"
                 onChange={(e) => setName(e.target.value)}
               />
-            </label>
-            <label className="setting-field">
-              <span className="setting-field-label">所属分组</span>
+            </FormField>
+            <FormField label="所属分组">
               <Select
                 value={curlCollectionId}
                 onChange={setCurlCollectionId}
@@ -308,9 +292,8 @@ export function NewRequestModal({ onClose }: Props) {
                 ]}
                 ariaLabel="所属分组"
               />
-            </label>
-            <label className="setting-field">
-              <span className="setting-field-label">curl 命令</span>
+            </FormField>
+            <FormField label="curl 命令">
               <textarea
                 className="curl-textarea"
                 value={curlText}
@@ -320,21 +303,14 @@ export function NewRequestModal({ onClose }: Props) {
                 spellCheck={false}
                 onChange={(e) => setCurlText(e.target.value)}
               />
-            </label>
+            </FormField>
           </>
         )}
 
         {error && <div className="modal-error">{error}</div>}
       </div>
 
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={() => onClose()}>
-          取消
-        </button>
-        <button className="btn-send" onClick={handleCreate}>
-          创建
-        </button>
-      </div>
+      <ModalActions onCancel={() => onClose()} onConfirm={handleCreate} confirmLabel="创建" />
     </Modal>
   );
 }

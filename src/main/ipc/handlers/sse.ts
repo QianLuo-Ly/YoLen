@@ -1,5 +1,6 @@
 import { app, ipcMain, webContents, type WebContents } from 'electron';
 import { IpcChannels, type KeyValuePair, type SseEvent } from '@shared/types';
+import { assertSafeRequestUrl } from '../trust';
 
 /** 活跃的 SSE 连接（connectionId → 控制句柄） */
 const connections = new Map<string, { controller: AbortController; target: WebContents }>();
@@ -136,11 +137,23 @@ export function registerSseHandlers(): void {
       // 关闭同 id 的旧连接（重连场景）
       closeConnection(connectionId);
 
+      let safeUrl: string;
+      try {
+        // SSRF 纵深防御：仅允许 http/https 目标
+        safeUrl = assertSafeRequestUrl(url, 'http');
+      } catch (error) {
+        emit(connectionId, {
+          status: 'error',
+          error: error instanceof Error ? error.message : String(error)
+        });
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+
       const controller = new AbortController();
       connections.set(connectionId, { controller, target: event.sender });
       emit(connectionId, { status: 'connecting' });
       // 流式转发异步执行，invoke 立即返回（渲染层通过事件接收结果）
-      void runStream(connectionId, url, headers, controller);
+      void runStream(connectionId, safeUrl, headers, controller);
       return { ok: true };
     }
   );

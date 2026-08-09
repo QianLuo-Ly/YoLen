@@ -1,18 +1,5 @@
 import type { ApiRequestItem, KeyValuePair } from '@shared/types';
-
-/** 已启用参数拼成查询串（与主进程 buildUrl 同规则） */
-export function buildQueryString(baseUrl: string, params: KeyValuePair[]): string {
-  try {
-    const url = new URL(baseUrl);
-    for (const p of params) {
-      if (!p.enabled || !p.key) continue;
-      url.searchParams.append(p.key, p.value);
-    }
-    return url.toString();
-  } catch {
-    return baseUrl;
-  }
-}
+import { buildQueryString } from '@shared/utils';
 
 /** 已启用的请求头 */
 export function activeHeaders(headers: KeyValuePair[]): [string, string][] {
@@ -25,18 +12,33 @@ function bodyText(req: Pick<ApiRequestItem, 'body'>): string | undefined {
   return req.body.content;
 }
 
-/** 生成 curl 命令（shell 单引号包裹，内部单引号转义） */
+/** shell 单引号包裹并转义：' → '\''（curl 参数用） */
+function shellQuote(s: string): string {
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+/** JS 单引号字符串转义：\ → \\、' → \'、换行 → \n（fetch 代码用） */
+function jsQuote(s: string): string {
+  return `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n')}'`;
+}
+
+/** Python 双引号字符串转义：\ → \\、" → \"、换行 → \n（requests 代码用） */
+function pyQuote(s: string): string {
+  return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`;
+}
+
+/** 生成 curl 命令（shell 单引号包裹，URL/header/body 内部单引号统一转义） */
 export function genCurl(
   req: Pick<ApiRequestItem, 'method' | 'url' | 'params' | 'headers' | 'body'>
 ): string {
   const url = buildQueryString(req.url, req.params);
-  const lines = [`curl -X ${req.method} '${url}'`];
+  const lines = [`curl -X ${req.method} ${shellQuote(url)}`];
   for (const [k, v] of activeHeaders(req.headers)) {
-    lines.push(`  -H '${k}: ${v}'`);
+    lines.push(`  -H ${shellQuote(`${k}: ${v}`)}`);
   }
   const body = bodyText(req);
   if (body !== undefined) {
-    lines.push(`  -d '${body.replace(/'/g, "'\\''")}'`);
+    lines.push(`  -d ${shellQuote(body)}`);
   }
   return lines.join(' \\\n');
 }
@@ -49,14 +51,14 @@ export function genFetch(
   const headers = activeHeaders(req.headers);
   const body = bodyText(req);
   const lines: string[] = [];
-  lines.push(`fetch('${url}', {`);
-  lines.push(`  method: '${req.method}',`);
+  lines.push(`fetch(${jsQuote(url)}, {`);
+  lines.push(`  method: ${jsQuote(req.method)},`);
   if (headers.length > 0) {
     lines.push('  headers: {');
-    for (const [k, v] of headers) lines.push(`    '${k}': '${v}',`);
+    for (const [k, v] of headers) lines.push(`    ${jsQuote(k)}: ${jsQuote(v)},`);
     lines.push('  },');
   }
-  if (body !== undefined) lines.push(`  body: '${body.replace(/'/g, "\\'")}',`);
+  if (body !== undefined) lines.push(`  body: ${jsQuote(body)},`);
   lines.push('})');
   return lines.join('\n');
 }
@@ -71,15 +73,15 @@ export function genPython(
   const lines: string[] = [];
   lines.push('import requests');
   lines.push('');
-  lines.push(`url = "${url}"`);
+  lines.push(`url = ${pyQuote(url)}`);
   if (headers.length > 0) {
     lines.push('headers = {');
-    for (const [k, v] of headers) lines.push(`    "${k}": "${v}",`);
+    for (const [k, v] of headers) lines.push(`    ${pyQuote(k)}: ${pyQuote(v)},`);
     lines.push('}');
   }
-  const args = [`"${req.method}"`, 'url'];
+  const args = [pyQuote(req.method), 'url'];
   if (headers.length > 0) args.push('headers=headers');
-  if (body !== undefined) args.push(`data="${body.replace(/"/g, '\\"')}"`);
+  if (body !== undefined) args.push(`data=${pyQuote(body)}`);
   lines.push(`resp = requests.request(${args.join(', ')})`);
   lines.push('print(resp.status_code, resp.text)');
   return lines.join('\n');

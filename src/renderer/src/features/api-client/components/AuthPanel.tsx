@@ -1,5 +1,7 @@
 import type { ApiAuth, ApiAuthType } from '@shared/types';
 import { Select, type SelectOption } from '@/components/ui/Select';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { FormField } from '@/components/ui/FormField';
 
 interface Props {
   auth: ApiAuth;
@@ -27,19 +29,17 @@ export function AuthPanel({ auth, onChange }: Props) {
 
   return (
     <div className="auth-panel">
-      <label className="setting-field">
-        <span className="setting-field-label">认证方式</span>
+      <FormField label="认证方式">
         <Select value={auth.type} onChange={setType} options={AUTH_OPTIONS} ariaLabel="认证方式" />
-      </label>
+      </FormField>
 
       {auth.type === 'none' && (
-        <p className="kv-empty">无需认证。选择上方认证方式后，发送时自动注入对应凭证。</p>
+        <EmptyState variant="hint" title="无需认证。选择上方认证方式后，发送时自动注入对应凭证。" />
       )}
 
       {auth.type === 'basic' && (
         <div className="setting-field-row">
-          <label className="setting-field">
-            <span className="setting-field-label">用户名</span>
+          <FormField label="用户名">
             <input
               className="text-input"
               value={auth.basic?.username ?? ''}
@@ -52,9 +52,8 @@ export function AuthPanel({ auth, onChange }: Props) {
                 })
               }
             />
-          </label>
-          <label className="setting-field">
-            <span className="setting-field-label">密码</span>
+          </FormField>
+          <FormField label="密码">
             <input
               className="text-input"
               type="password"
@@ -68,13 +67,12 @@ export function AuthPanel({ auth, onChange }: Props) {
                 })
               }
             />
-          </label>
+          </FormField>
         </div>
       )}
 
       {auth.type === 'bearer' && (
-        <label className="setting-field">
-          <span className="setting-field-label">Token</span>
+        <FormField label="Token">
           <input
             className="text-input"
             value={auth.bearer?.token ?? ''}
@@ -84,14 +82,13 @@ export function AuthPanel({ auth, onChange }: Props) {
               onChange({ ...auth, bearer: { ...auth.bearer, token: e.target.value } })
             }
           />
-        </label>
+        </FormField>
       )}
 
       {auth.type === 'apikey' && (
         <>
           <div className="setting-field-row">
-            <label className="setting-field">
-              <span className="setting-field-label">Key 名称</span>
+            <FormField label="Key 名称">
               <input
                 className="text-input"
                 value={auth.apikey?.key ?? ''}
@@ -108,9 +105,8 @@ export function AuthPanel({ auth, onChange }: Props) {
                   })
                 }
               />
-            </label>
-            <label className="setting-field">
-              <span className="setting-field-label">Key 值</span>
+            </FormField>
+            <FormField label="Key 值">
               <input
                 className="text-input"
                 value={auth.apikey?.value ?? ''}
@@ -127,10 +123,9 @@ export function AuthPanel({ auth, onChange }: Props) {
                   })
                 }
               />
-            </label>
+            </FormField>
           </div>
-          <label className="setting-field">
-            <span className="setting-field-label">注入位置</span>
+          <FormField label="注入位置">
             <Select
               value={auth.apikey?.addTo ?? 'header'}
               onChange={(v) =>
@@ -141,11 +136,12 @@ export function AuthPanel({ auth, onChange }: Props) {
                     value: auth.apikey?.value ?? '',
                     addTo: v as 'header' | 'query'
                   }
-                })}
+                })
+              }
               options={ADD_TO_OPTIONS}
               ariaLabel="API Key 注入位置"
             />
-          </label>
+          </FormField>
         </>
       )}
     </div>

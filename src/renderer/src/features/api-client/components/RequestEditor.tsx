@@ -10,7 +10,8 @@ import type {
   HttpMethod,
   KeyValuePair
 } from '@shared/types';
-import { Select, type SelectOption } from '@/components/ui/Select';
+import { Select } from '@/components/ui/Select';
+import { ToolButton } from '@/components/ui/Toolbar';
 import { KeyValueTable } from './KeyValueTable';
 import { BodyEditor } from './BodyEditor';
 import { AuthPanel } from './AuthPanel';
@@ -19,7 +20,7 @@ import { LoadTestModal } from './LoadTestModal';
 import { ResponseView } from './ResponseView';
 import { CodeGenModal } from './CodeGenModal';
 import { CodeIcon, CopyIcon, DownloadIcon, GaugeIcon, TrashIcon } from '@/components/icons';
-import { METHOD_COLOR } from '../methodColor';
+import { METHOD_COLOR, METHOD_OPTIONS } from '../methodColor';
 import { deleteRequest, loadEnvVars, resolveEnvText, saveRequest, addHistory } from '../store';
 import { runAssertions } from '../tests';
 import { showToast } from '@/utils/toast';
@@ -30,10 +31,6 @@ interface Props {
 }
 
 type EditorTab = 'params' | 'headers' | 'body' | 'auth' | 'tests';
-
-const METHOD_OPTIONS: SelectOption[] = (
-  ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'] as HttpMethod[]
-).map((m) => ({ value: m, label: m }));
 
 const TABS: { key: EditorTab; label: string }[] = [
   { key: 'params', label: 'Params' },
@@ -162,6 +159,19 @@ export function RequestEditor({ request }: Props) {
       setResult(res);
       // 发送完成后执行断言校验
       setAssertionResults(runAssertions(tests, res));
+    } catch (e) {
+      // IPC 层拒绝/网络异常：错误落回结果区，避免 unhandled rejection 与旧结果残留
+      setResult({
+        ok: false,
+        status: 0,
+        statusText: '',
+        headers: {},
+        bodyText: '',
+        sizeBytes: 0,
+        error: String(e),
+        durationMs: 0
+      });
+      setAssertionResults([]);
     } finally {
       setLoading(false);
       // 发送完成（无论成败）记录历史快照，供一键恢复重试
@@ -170,9 +180,9 @@ export function RequestEditor({ request }: Props) {
   };
 
   const handleSave = () => {
+    // 展开原请求保留 favorite 等未编辑字段（收藏状态不能被一次保存重置）
     saveRequest({
-      id: request.id,
-      kind: request.kind,
+      ...request,
       name: name.trim() || '未命名请求',
       method,
       url,
@@ -180,8 +190,7 @@ export function RequestEditor({ request }: Props) {
       headers,
       body,
       auth,
-      tests,
-      collectionId: request.collectionId // 保留所属分组
+      tests
     });
   };
 
@@ -227,24 +236,24 @@ export function RequestEditor({ request }: Props) {
 
       {/* 工具行：URL 与 Headers 之间的一排扩展按钮 */}
       <div className="request-tools">
-        <button
-          className="btn-tool"
+        <ToolButton
+          icon={GaugeIcon}
           title="压测：并发请求性能测试"
           onClick={() => setLoadTestOpen(true)}
         >
-          <GaugeIcon size={13} /> 压测
-        </button>
-        <button className="btn-tool" title="复制为 curl 命令" onClick={copyAsCurl}>
-          <CopyIcon size={13} /> 复制为 curl
-        </button>
-        <button className="btn-tool" title="生成代码片段" onClick={() => setCodeOpen(true)}>
-          <CodeIcon size={13} /> 生成代码
-        </button>
-        <button className="btn-tool" title="导出请求到 JSON 文件" onClick={handleExport}>
-          <DownloadIcon size={13} /> 导出
-        </button>
-        <button
-          className="btn-tool"
+          压测
+        </ToolButton>
+        <ToolButton icon={CopyIcon} title="复制为 curl 命令" onClick={copyAsCurl}>
+          复制为 curl
+        </ToolButton>
+        <ToolButton icon={CodeIcon} title="生成代码片段" onClick={() => setCodeOpen(true)}>
+          生成代码
+        </ToolButton>
+        <ToolButton icon={DownloadIcon} title="导出请求到 JSON 文件" onClick={handleExport}>
+          导出
+        </ToolButton>
+        <ToolButton
+          icon={TrashIcon}
           title="清空响应结果"
           onClick={() => {
             setResult(null);
@@ -252,8 +261,8 @@ export function RequestEditor({ request }: Props) {
             showToast('响应已清空');
           }}
         >
-          <TrashIcon size={13} /> 清空响应
-        </button>
+          清空响应
+        </ToolButton>
       </div>
 
       <div className="request-tabs">

@@ -33,11 +33,7 @@ export interface ApiAuth {
 
 /** 断言类型 */
 export type ApiAssertionType =
-  | 'status'
-  | 'jsonPathExists'
-  | 'jsonPathEquals'
-  | 'bodyContains'
-  | 'bodyMatches';
+  'status' | 'jsonPathExists' | 'jsonPathEquals' | 'bodyContains' | 'bodyMatches';
 
 /** 一条断言配置 */
 export interface ApiAssertion {
@@ -107,6 +103,8 @@ export interface SseMessage {
   event: string;
   data: string;
   time: number;
+  /** 渲染层自增序号（仅作稳定列表 key 用） */
+  seq?: number;
 }
 
 /** 主进程推送的 SSE 事件（connectionId 用于多面板区分） */
@@ -128,6 +126,8 @@ export interface SocketIoMessage {
   event: string;
   data: string;
   time: number;
+  /** 渲染层自增序号（仅作稳定列表 key 用） */
+  seq?: number;
 }
 
 /** WebSocket 连接状态 */

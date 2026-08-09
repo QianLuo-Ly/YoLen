@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ApiRequestItem } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
+import { ModalActions } from '@/components/ui/ModalActions';
 import { CopyIcon } from '@/components/icons';
 import { showToast } from '@/utils/toast';
 import { genFetch, genPython } from '../genCode';
@@ -46,14 +47,16 @@ export function CodeGenModal({ request, onClose }: Props) {
         ))}
       </div>
       <pre className="codegen-code">{code}</pre>
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={onClose}>
-          关闭
-        </button>
-        <button className="btn-send" onClick={copy}>
-          <CopyIcon size={13} /> 复制
-        </button>
-      </div>
+      <ModalActions
+        onCancel={onClose}
+        cancelLabel="关闭"
+        onConfirm={copy}
+        confirmLabel={
+          <>
+            <CopyIcon size={13} /> 复制
+          </>
+        }
+      />
     </Modal>
   );
 }

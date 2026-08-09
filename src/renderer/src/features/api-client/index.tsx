@@ -1,4 +1,4 @@
-import type { ModuleItem } from '@shared/types';
+import type { ModuleItem, ApiRequestItem } from '@shared/types';
 import type { ModuleMeta } from '../types';
 import { ApiIcon, StarIcon } from '@/components/icons';
 import { NewRequestModal } from './components/NewRequestModal';
@@ -6,30 +6,37 @@ import { ApiSidebarExtra } from './components/ApiSidebarExtra';
 import { ApiTabsView } from './components/ApiTabsView';
 import { CollectionModal } from './components/CollectionModal';
 import { MoveToCollectionModal } from './components/MoveToCollectionModal';
+import { OPEN_API_REQUEST_EVENT } from '../types';
+import { kindBadge } from './methodColor';
 import {
+  createBlankRequest,
   loadCollections,
   loadRequest,
   loadRequests,
+  saveRequest,
   subscribeRequests,
   toggleFavorite,
   UNGROUPED_ID
 } from './store';
 
-/** 请求类型 → 侧栏徽标文字（与标签一致） */
-function kindBadge(r: { kind: string; method?: string }): string {
-  return r.kind === 'websocket'
-    ? 'WS'
-    : r.kind === 'sse'
-      ? 'SSE'
-      : r.kind === 'graphql'
-        ? 'GQL'
-        : r.kind === 'socketio'
-          ? 'SIO'
-          : (r.method ?? 'GET');
+/**
+ * 跨模块公共入口：创建并打开一个 API 请求（供 database 等模块联动调用）。
+ * 各模块只允许通过本入口与 api-client 交互，不直接 import 内部 store。
+ */
+export function createAndOpenApiRequest(init: Partial<ApiRequestItem>): void {
+  const req = createBlankRequest('http', init);
+  saveRequest(req);
+  window.dispatchEvent(new CustomEvent(OPEN_API_REQUEST_EVENT, { detail: req.id }));
 }
 
 /** 请求 → 侧栏叶子条目 */
-function toItem(r: { id: string; name: string; kind: string; method?: string; url: string }): ModuleItem {
+function toItem(r: {
+  id: string;
+  name: string;
+  kind: string;
+  method?: string;
+  url: string;
+}): ModuleItem {
   return {
     id: r.id,
     name: r.name,
@@ -54,7 +61,8 @@ export const apiClientModule: ModuleMeta = {
   /** 分组节点默认展开，收藏区 / 未分组区也默认展开 */
   defaultExpandedIds: () => ['__favorites__', ...loadCollections().map((c) => c.id), UNGROUPED_ID],
   getDynamicItems: () => {
-    const requests = loadRequests().sort(
+    // 拷贝后排序，避免原地 sort 污染 store 内存缓存（排序会被持久化写回）
+    const requests = [...loadRequests()].sort(
       (a, b) => Number(b.favorite ?? false) - Number(a.favorite ?? false)
     );
     const groups: ModuleItem[] = [];

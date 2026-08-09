@@ -1,5 +1,9 @@
 import type { HttpMethod } from '@shared/types';
-import { OPEN_API_REQUEST_EVENT, REPRODUCE_API_EVENT, type ReproduceApiPayload } from '@/features/types';
+import {
+  OPEN_API_REQUEST_EVENT,
+  REPRODUCE_API_EVENT,
+  type ReproduceApiPayload
+} from '@/features/types';
 import { createBlankRequest, saveRequest } from './store';
 
 /**

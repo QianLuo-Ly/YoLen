@@ -1,5 +1,6 @@
 import { app, ipcMain, webContents, type WebContents } from 'electron';
 import { IpcChannels, type WebSocketEvent } from '@shared/types';
+import { assertSafeRequestUrl } from '../trust';
 
 /** 活跃的 WebSocket 连接（connectionId → 连接实例 + 目标窗口） */
 const sockets = new Map<string, { socket: WebSocket; target: WebContents }>();
@@ -61,7 +62,8 @@ export function registerWebSocketHandlers(): void {
 
     let socket: WebSocket;
     try {
-      socket = new WebSocket(url);
+      // SSRF 纵深防御：仅允许 ws/wss 目标
+      socket = new WebSocket(assertSafeRequestUrl(url, 'ws'));
     } catch (error) {
       emit(target, connectionId, 'error', error instanceof Error ? error.message : String(error));
       return;

@@ -1,6 +1,7 @@
 import type { ApiItemKind, ApiRequestItem, EnvVar } from '@shared/types';
 import { persistLocal } from '@/utils/persist';
 import { secureGet, secureRemove, secureSet } from '@/utils/secureStore';
+import { upsertItem } from '@/utils/list';
 
 /** 请求列表持久化键 */
 const STORAGE_KEY = 'yolen.api.requests';
@@ -17,23 +18,40 @@ const MAX_HISTORY = 50;
 /** 集合持久化键 */
 const COLLECTION_STORAGE_KEY = 'yolen.api.collections';
 
-/** 兼容旧数据：无 kind 字段的条目视为 http */
-function normalize(item: ApiRequestItem): ApiRequestItem {
-  return item.kind ? item : { ...item, kind: 'http' };
+// 内存缓存：避免侧栏每次渲染重复 JSON.parse 同一列表（写入时同步维护）
+let requestCache: ApiRequestItem[] | null = null;
+let envCache: ApiEnvironment[] | null = null;
+let collectionCache: ApiCollection[] | null = null;
+
+/** 兼容旧数据并校验形状：无 kind 字段的条目视为 http；结构损坏的条目丢弃（防渲染异常） */
+function normalize(item: unknown): ApiRequestItem | null {
+  if (!item || typeof item !== 'object') return null;
+  const it = item as Partial<ApiRequestItem>;
+  if (typeof it.id !== 'string' || typeof it.name !== 'string' || typeof it.url !== 'string') {
+    return null;
+  }
+  return it.kind ? (it as ApiRequestItem) : { ...(it as ApiRequestItem), kind: 'http' };
 }
 
 function readAll(): ApiRequestItem[] {
+  if (requestCache) return requestCache;
   try {
     const raw = secureGet(STORAGE_KEY);
-    if (raw) return (JSON.parse(raw) as ApiRequestItem[]).map(normalize);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown[];
+      requestCache = parsed.map(normalize).filter((x): x is ApiRequestItem => x !== null);
+      return requestCache;
+    }
   } catch {
     // 解析失败回退空列表
   }
-  return [];
+  requestCache = [];
+  return requestCache;
 }
 
 function persist(requests: ApiRequestItem[]): void {
   // 敏感数据（含 Authorization 头 / 认证配置）加密存储
+  requestCache = requests;
   secureSet(STORAGE_KEY, JSON.stringify(requests));
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
 }
@@ -50,14 +68,7 @@ export function loadRequest(id: string): ApiRequestItem | undefined {
 
 /** 新增或更新请求（upsert），完成后通知订阅者 */
 export function saveRequest(request: ApiRequestItem): void {
-  const requests = readAll();
-  const index = requests.findIndex((r) => r.id === request.id);
-  if (index >= 0) {
-    requests[index] = request;
-  } else {
-    requests.push(request);
-  }
-  persist(requests);
+  persist(upsertItem(readAll(), request));
 }
 
 /** 删除请求，完成后通知订阅者 */
@@ -91,26 +102,26 @@ const ENVS_STORAGE_KEY = 'yolen.api.environments';
 const ACTIVE_ENV_KEY = 'yolen.api.active-env';
 
 function readEnvironments(): ApiEnvironment[] {
+  if (envCache) return envCache;
   try {
     const raw = secureGet(ENVS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ApiEnvironment[];
-      return parsed.filter(
-        (e) =>
-          e &&
-          typeof e.id === 'string' &&
-          typeof e.name === 'string' &&
-          Array.isArray(e.vars)
+      envCache = parsed.filter(
+        (e) => e && typeof e.id === 'string' && typeof e.name === 'string' && Array.isArray(e.vars)
       );
+      return envCache;
     }
   } catch {
     // 解析失败回退空列表
   }
-  return [];
+  envCache = [];
+  return envCache;
 }
 
 function persistEnvironments(envs: ApiEnvironment[]): void {
   // 环境变量可能含密钥 / Token，加密存储
+  envCache = envs;
   secureSet(ENVS_STORAGE_KEY, JSON.stringify(envs));
   window.dispatchEvent(new CustomEvent(ENV_CHANGE_EVENT));
 }
@@ -131,7 +142,7 @@ function migrateLegacyEnv(): void {
   }
   if (legacy.length > 0) {
     persistEnvironments([{ id: DEFAULT_ENV_ID, name: '默认', vars: legacy }]);
-    localStorage.setItem(ACTIVE_ENV_KEY, DEFAULT_ENV_ID);
+    persistLocal(ACTIVE_ENV_KEY, DEFAULT_ENV_ID);
     secureRemove(ENV_STORAGE_KEY);
   }
 }
@@ -158,7 +169,7 @@ export function getActiveEnvironment(): ApiEnvironment | undefined {
 
 /** 切换激活环境，完成后通知订阅者 */
 export function setActiveEnvironment(id: string): void {
-  localStorage.setItem(ACTIVE_ENV_KEY, id);
+  persistLocal(ACTIVE_ENV_KEY, id);
   window.dispatchEvent(new CustomEvent(ENV_CHANGE_EVENT));
 }
 
@@ -172,14 +183,7 @@ export function createEnvironment(name: string): ApiEnvironment {
 
 /** 新增或更新环境（upsert），完成后通知订阅者 */
 export function saveEnvironment(env: ApiEnvironment): void {
-  const envs = readEnvironments();
-  const index = envs.findIndex((e) => e.id === env.id);
-  if (index >= 0) {
-    envs[index] = env;
-  } else {
-    envs.push(env);
-  }
-  persistEnvironments(envs);
+  persistEnvironments(upsertItem(readEnvironments(), env));
 }
 
 /** 删除环境；若删除的是激活环境，则激活剩余第一个 */
@@ -187,7 +191,7 @@ export function deleteEnvironment(id: string): void {
   const envs = readEnvironments().filter((e) => e.id !== id);
   persistEnvironments(envs);
   if (getActiveEnvironmentId() === id) {
-    localStorage.setItem(ACTIVE_ENV_KEY, envs[0]?.id ?? '');
+    persistLocal(ACTIVE_ENV_KEY, envs[0]?.id ?? '');
   }
 }
 
@@ -295,7 +299,11 @@ export function addHistory(request: ApiRequestItem): void {
   const key = JSON.stringify([request.method, request.url, request.body.content]);
   const last = history[0];
   if (last && last.time > Date.now() - 5000) {
-    const lastKey = JSON.stringify([last.request.method, last.request.url, last.request.body.content]);
+    const lastKey = JSON.stringify([
+      last.request.method,
+      last.request.url,
+      last.request.body.content
+    ]);
     if (lastKey === key) return;
   }
   history.unshift({ id: `hist_${crypto.randomUUID()}`, time: Date.now(), request });
@@ -324,19 +332,25 @@ export interface ApiCollection {
 export const UNGROUPED_ID = '__ungrouped__';
 
 function readCollections(): ApiCollection[] {
+  if (collectionCache) return collectionCache;
   try {
     const raw = localStorage.getItem(COLLECTION_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ApiCollection[];
-      return parsed.filter((c) => c && typeof c.id === 'string' && typeof c.name === 'string');
+      collectionCache = parsed.filter(
+        (c) => c && typeof c.id === 'string' && typeof c.name === 'string'
+      );
+      return collectionCache;
     }
   } catch {
     // 解析失败回退空列表
   }
-  return [];
+  collectionCache = [];
+  return collectionCache;
 }
 
 function persistCollections(collections: ApiCollection[]): void {
+  collectionCache = collections;
   persistLocal(COLLECTION_STORAGE_KEY, JSON.stringify(collections));
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
 }
@@ -348,14 +362,7 @@ export function loadCollections(): ApiCollection[] {
 
 /** 新增或更新集合（upsert），完成后通知侧栏刷新 */
 export function saveCollection(collection: ApiCollection): void {
-  const collections = readCollections();
-  const index = collections.findIndex((c) => c.id === collection.id);
-  if (index >= 0) {
-    collections[index] = collection;
-  } else {
-    collections.push(collection);
-  }
-  persistCollections(collections);
+  persistCollections(upsertItem(readCollections(), collection));
 }
 
 /** 删除集合；其下请求移回未分组（collectionId 置空） */

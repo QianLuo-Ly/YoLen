@@ -1,5 +1,6 @@
 import type { ApiAssertion, ApiAssertionType } from '@shared/types';
 import { Select, type SelectOption } from '@/components/ui/Select';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { TrashIcon } from '@/components/icons';
 
 interface Props {
@@ -40,7 +41,7 @@ export function TestsEditor({ tests, onChange }: Props) {
   return (
     <div className="tests-editor">
       {tests.length === 0 && (
-        <div className="kv-empty">暂无断言。添加后发送请求会自动校验并在响应区显示结果。</div>
+        <EmptyState variant="hint" title="暂无断言。添加后发送请求会自动校验并在响应区显示结果。" />
       )}
       {tests.map((t, i) => (
         <div className="test-row" key={t.id}>

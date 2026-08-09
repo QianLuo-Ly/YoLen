@@ -55,8 +55,7 @@ export function runAssertions(
           const raw = getByPath(getJson(), assertion.target);
           const actual = raw === undefined || raw === null ? '(不存在)' : JSON.stringify(raw);
           // 宽松比较：String(200) === '200'、String('abc') === 'abc'
-          const passed =
-            raw !== undefined && raw !== null && String(raw) === assertion.expected;
+          const passed = raw !== undefined && raw !== null && String(raw) === assertion.expected;
           return { ...base, passed, actual };
         }
         case 'bodyContains': {

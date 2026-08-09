@@ -1,8 +1,12 @@
 import { useState } from 'react';
 import type { ApiRequestItem } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { ModalActions } from '@/components/ui/ModalActions';
+import { formatDateTime } from '@/utils/format';
 import { TrashIcon } from '@/components/icons';
 import { OPEN_API_REQUEST_EVENT } from '@/features/types';
+import { kindBadge } from '../methodColor';
 import {
   clearHistory,
   createRequestId,
@@ -14,11 +18,6 @@ import {
 
 interface Props {
   onClose: () => void;
-}
-
-/** 历史条目徽标（对齐侧栏：HTTP 显示方法，其余显示协议缩写） */
-function badgeOf(req: ApiRequestItem): string {
-  return req.kind === 'http' ? (req.method ?? 'GET') : req.kind.toUpperCase();
 }
 
 /** 从历史恢复：复制为一条新请求并打开（保留原配置，不改动原请求） */
@@ -51,9 +50,11 @@ export function HistoryModal({ onClose }: Props) {
 
   return (
     <Modal open title="请求历史" width={640} onClose={onClose}>
-      <p className="modal-desc">自动记录发送过的请求（最多 50 条），点击条目可复制为新请求重新调试。</p>
+      <p className="modal-desc">
+        自动记录发送过的请求（最多 50 条），点击条目可复制为新请求重新调试。
+      </p>
       {items.length === 0 ? (
-        <div className="kv-empty">暂无历史记录，发送请求后自动记录在这里</div>
+        <EmptyState variant="hint" title="暂无历史记录，发送请求后自动记录在这里" />
       ) : (
         <div className="history-list">
           {items.map((h) => (
@@ -66,14 +67,14 @@ export function HistoryModal({ onClose }: Props) {
               }}
               title="点击恢复为新请求"
             >
-              <span className={`method-tag method-${badgeOf(h.request).toLowerCase()}`}>
-                {badgeOf(h.request)}
+              <span className={`method-tag method-${kindBadge(h.request).toLowerCase()}`}>
+                {kindBadge(h.request)}
               </span>
               <div className="history-item-main">
                 <div className="history-item-name">{h.request.name}</div>
                 <div className="history-item-url">{h.request.url}</div>
               </div>
-              <span className="history-item-time">{new Date(h.time).toLocaleString()}</span>
+              <span className="history-item-time">{formatDateTime(h.time)}</span>
               <button
                 className="btn-icon danger"
                 title="删除该条历史"
@@ -88,19 +89,19 @@ export function HistoryModal({ onClose }: Props) {
           ))}
         </div>
       )}
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={onClose}>
-          关闭
-        </button>
-        <button
-          className="btn-danger-text"
-          onClick={clear}
-          disabled={items.length === 0}
-          title="清空全部历史"
-        >
-          <TrashIcon size={13} /> 清空全部
-        </button>
-      </div>
+      <ModalActions
+        onCancel={onClose}
+        cancelLabel="关闭"
+        onConfirm={clear}
+        confirmLabel={
+          <>
+            <TrashIcon size={13} /> 清空全部
+          </>
+        }
+        confirmVariant="danger"
+        confirmDisabled={items.length === 0}
+        confirmTitle="清空全部历史"
+      />
     </Modal>
   );
 }

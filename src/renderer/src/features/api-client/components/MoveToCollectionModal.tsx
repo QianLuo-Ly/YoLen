@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { ModalActions } from '@/components/ui/ModalActions';
 import { FolderIcon } from '@/components/icons';
 import { loadCollections, loadRequest, moveToCollection, UNGROUPED_ID } from '../store';
 
@@ -50,17 +52,15 @@ export function MoveToCollectionModal({ requestId, onClose }: Props) {
           </button>
         ))}
         {collections.length === 0 && (
-          <div className="kv-empty">还没有分组，可在侧栏工具区「新建分组」</div>
+          <EmptyState variant="hint" title="还没有分组，可在侧栏工具区「新建分组」" />
         )}
       </div>
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={onClose}>
-          取消
-        </button>
-        <button className="btn-send" onClick={handleMove} disabled={selected === currentId}>
-          移动
-        </button>
-      </div>
+      <ModalActions
+        onCancel={onClose}
+        onConfirm={handleMove}
+        confirmLabel="移动"
+        confirmDisabled={selected === currentId}
+      />
     </Modal>
   );
 }

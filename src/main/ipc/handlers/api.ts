@@ -1,5 +1,6 @@
 import { dialog, BrowserWindow } from 'electron';
 import { promises as fs } from 'node:fs';
+import { assertSafeRequestUrl } from '../trust';
 import type {
   ApiAuth,
   ApiFileResult,
@@ -9,21 +10,12 @@ import type {
   ApiResponseResult,
   KeyValuePair
 } from '@shared/types';
+import { buildQueryString } from '@shared/utils';
 
 /** 响应体大小上限：10 MB（超出截断显示） */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 /** 请求超时：30 秒 */
 const REQUEST_TIMEOUT_MS = 30_000;
-
-/** 拼接查询参数到 URL */
-function buildUrl(baseUrl: string, params: KeyValuePair[]): string {
-  const url = new URL(baseUrl);
-  for (const p of params) {
-    if (!p.enabled || !p.key) continue;
-    url.searchParams.append(p.key, p.value);
-  }
-  return url.toString();
-}
 
 /** 过滤并构造请求头 */
 function buildHeaders(pairs: KeyValuePair[]): Record<string, string> {
@@ -69,10 +61,7 @@ function applyAuth(url: URL, headers: Record<string, string>, auth: ApiAuth | un
 /** 根据请求体类型构造 body 字符串（none 返回 undefined） */
 function buildBody(body: ApiRequestData['body']): string | undefined {
   if (body.type === 'none' || !body.content) return undefined;
-  if (body.type === 'json') {
-    // 尽量原样发送，非法 JSON 也按原文发送
-    return body.content;
-  }
+  // 原样发送（JSON 也按原文，非法 JSON 同样透传）
   return body.content;
 }
 
@@ -83,7 +72,9 @@ function buildBody(body: ApiRequestData['body']): string | undefined {
 export async function sendApiRequest(request: ApiRequestData): Promise<ApiResponseResult> {
   const start = Date.now();
   try {
-    const url = new URL(buildUrl(request.url, request.params));
+    // SSRF 纵深防御：仅允许 http/https 目标
+    const safeUrl = assertSafeRequestUrl(buildQueryString(request.url, request.params), 'http');
+    const url = new URL(safeUrl);
     const headers = buildHeaders(request.headers);
     // 认证配置 → 注入 Authorization 头 / 查询参数
     applyAuth(url, headers, request.auth);

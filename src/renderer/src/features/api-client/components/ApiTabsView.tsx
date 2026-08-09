@@ -8,19 +8,7 @@ import { SsePanel } from './SsePanel';
 import { GraphqlPanel } from './GraphqlPanel';
 import { SocketIoPanel } from './SocketIoPanel';
 import { loadRequest, saveRequest } from '../store';
-
-/** 请求类型 → 侧栏/标签徽标文字（与侧栏 badge 一致） */
-function kindBadge(r: ApiRequestItem): string {
-  return r.kind === 'websocket'
-    ? 'WS'
-    : r.kind === 'sse'
-      ? 'SSE'
-      : r.kind === 'graphql'
-        ? 'GQL'
-        : r.kind === 'socketio'
-          ? 'SIO'
-          : (r.method ?? 'GET');
-}
+import { kindBadge } from '../methodColor';
 
 /** 按请求类型渲染对应协议面板（多标签内容区用） */
 function renderRequestEditor(req: ApiRequestItem | null | undefined) {
@@ -82,19 +70,15 @@ export function ApiTabsView({ item }: { item: ModuleItem }) {
   }
 
   const closeTab = (id: string) => {
-    setTabIds((prev) => {
-      const next = prev.filter((t) => t !== id);
-      if (activeId === id) setActiveId(next.length ? next[next.length - 1] : null);
-      return next;
-    });
+    // 先由外部计算 next 再更新（不在 updater 内做副作用，StrictMode 下会执行两次）
+    const next = tabIds.filter((t) => t !== id);
+    setTabIds(next);
+    if (activeId === id) setActiveId(next.length ? next[next.length - 1] : null);
   };
 
   const closeOthers = (id: string) => {
-    setTabIds((prev) => {
-      const next = prev.filter((t) => t === id);
-      if (activeId !== null && !next.includes(activeId)) setActiveId(id);
-      return next;
-    });
+    setTabIds([id]);
+    setActiveId(id);
   };
 
   const closeAll = () => {

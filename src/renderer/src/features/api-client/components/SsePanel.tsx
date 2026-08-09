@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyValuePair, SseEvent, SseMessage, SseStatus } from '@shared/types';
 import { KeyValueTable } from './KeyValueTable';
 import { loadEnvVars, resolveEnvText } from '../store';
@@ -25,8 +25,14 @@ export function SsePanel({ url, headers, onChange }: Props) {
   const [error, setError] = useState<string | null>(null);
   // 挂载时生成一次，整个面板生命周期不变
   const connectionIdRef = useRef<string>(createConnId());
+  // 自增序号：消息追加型列表的稳定 key
+  const msgSeqRef = useRef(0);
 
-  const activeHeaders = headers.filter((h) => h.enabled && h.key.trim() !== '');
+  // useMemo：activeHeaders 稳定引用，避免每次渲染重建导致 handleStart 的 memo 失效
+  const activeHeaders = useMemo(
+    () => headers.filter((h) => h.enabled && h.key.trim() !== ''),
+    [headers]
+  );
 
   // 订阅主进程事件推送（按 connectionId 过滤，多面板互不干扰）
   useEffect(() => {
@@ -37,7 +43,10 @@ export function SsePanel({ url, headers, onChange }: Props) {
         setStatus('error');
         setError(event.error ?? '连接错误');
       } else if (event.message) {
-        setMessages((prev) => [...prev, event.message as SseMessage]);
+        setMessages((prev) => [
+          ...prev,
+          { ...(event.message as SseMessage), seq: ++msgSeqRef.current }
+        ]);
         setStatus('open');
       } else {
         setStatus(event.status);
@@ -46,7 +55,9 @@ export function SsePanel({ url, headers, onChange }: Props) {
     return () => {
       unsubscribe();
       // 面板卸载时断开连接
-      void window.yolen.closeSse(connectionId);
+      void window.yolen.closeSse(connectionId).catch(() => {
+        // 连接可能已关闭，忽略
+      });
     };
   }, []);
 
@@ -77,7 +88,9 @@ export function SsePanel({ url, headers, onChange }: Props) {
   }, [url, activeHeaders]);
 
   const handleStop = useCallback(() => {
-    void window.yolen.closeSse(connectionIdRef.current);
+    void window.yolen.closeSse(connectionIdRef.current).catch(() => {
+      // 连接可能已关闭，忽略
+    });
     setStatus('closed');
   }, []);
 
@@ -131,8 +144,8 @@ export function SsePanel({ url, headers, onChange }: Props) {
         {messages.length === 0 && (
           <div className="response-placeholder">点击「开始」接收服务端事件流</div>
         )}
-        {messages.map((m, i) => (
-          <div className="sse-message" key={i}>
+        {messages.map((m) => (
+          <div className="sse-message" key={m.seq ?? `${m.time}-${m.event}`}>
             <span className="sse-message-event">{m.event}</span>
             <pre className="sse-message-data">{m.data}</pre>
           </div>

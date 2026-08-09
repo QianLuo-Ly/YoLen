@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import type { ApiRequestData } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
+import { FormField } from '@/components/ui/FormField';
+import { ModalActions } from '@/components/ui/ModalActions';
 
 interface Props {
   /** 已解析好环境变量的请求（发送前替换完成） */
@@ -54,37 +56,48 @@ export function LoadTestModal({ request, onClose }: Props) {
     setProgress(0);
     setSummary(null);
     setStatusCounts({});
+    // 边界钳制：并发 1~50、总量 1~5000（HTML max 只是提示，需在 JS 侧兜底）
+    const safeConcurrency = Math.min(50, Math.max(1, Math.floor(concurrency) || 1));
+    const safeTotal = Math.min(5000, Math.max(1, Math.floor(total) || 1));
 
-    const durations: number[] = [];
-    const counts: Record<number, number> = {};
-    let failed = 0;
-    const startTotal = performance.now();
+    try {
+      const durations: number[] = [];
+      const counts: Record<number, number> = {};
+      let failed = 0;
+      const startTotal = performance.now();
 
-    let sent = 0;
-    while (sent < total && !abortRef.current) {
-      const batch = Math.min(concurrency, total - sent);
-      const batchResults = await Promise.all(
-        Array.from({ length: batch }, async () => {
-          const t0 = performance.now();
-          const res = await window.yolen.sendApiRequest(request);
-          const ms = performance.now() - t0;
-          if (res.ok) {
-            counts[res.status] = (counts[res.status] ?? 0) + 1;
-          } else {
-            failed += 1;
-          }
-          return ms;
-        })
-      );
-      durations.push(...batchResults);
-      sent += batch;
-      setProgress(sent);
+      let sent = 0;
+      while (sent < safeTotal && !abortRef.current) {
+        const batch = Math.min(safeConcurrency, safeTotal - sent);
+        // 批内单个请求 reject（IPC 异常）不中断整体压测，计入失败
+        const batchResults = await Promise.all(
+          Array.from({ length: batch }, async () => {
+            const t0 = performance.now();
+            try {
+              const res = await window.yolen.sendApiRequest(request);
+              if (res.ok) {
+                counts[res.status] = (counts[res.status] ?? 0) + 1;
+              } else {
+                failed += 1;
+              }
+            } catch {
+              failed += 1;
+            }
+            return performance.now() - t0;
+          })
+        );
+        durations.push(...batchResults);
+        sent += batch;
+        setProgress(sent);
+      }
+
+      const totalMs = performance.now() - startTotal;
+      setSummary(summarize(durations, failed, totalMs));
+      setStatusCounts(counts);
+    } finally {
+      // 任何异常路径都恢复按钮状态，避免弹窗永久卡「停止」
+      setRunning(false);
     }
-
-    const totalMs = performance.now() - startTotal;
-    setSummary(summarize(durations, failed, totalMs));
-    setStatusCounts(counts);
-    setRunning(false);
   };
 
   const handleStop = () => {
@@ -97,8 +110,7 @@ export function LoadTestModal({ request, onClose }: Props) {
         对当前请求执行并发压力测试，统计成功率与耗时分布（P95 为 95% 请求的耗时上界）。
       </p>
       <div className="setting-field-row">
-        <label className="setting-field">
-          <span className="setting-field-label">并发数</span>
+        <FormField label="并发数">
           <input
             className="text-input"
             type="number"
@@ -108,9 +120,8 @@ export function LoadTestModal({ request, onClose }: Props) {
             disabled={running}
             onChange={(e) => setConcurrency(Math.max(1, Number(e.target.value) || 1))}
           />
-        </label>
-        <label className="setting-field">
-          <span className="setting-field-label">总请求数</span>
+        </FormField>
+        <FormField label="总请求数">
           <input
             className="text-input"
             type="number"
@@ -120,7 +131,7 @@ export function LoadTestModal({ request, onClose }: Props) {
             disabled={running}
             onChange={(e) => setTotal(Math.max(1, Number(e.target.value) || 1))}
           />
-        </label>
+        </FormField>
       </div>
 
       {running && (
@@ -145,9 +156,7 @@ export function LoadTestModal({ request, onClose }: Props) {
               <span className="load-test-label">总请求</span>
             </div>
             <div className="load-test-cell">
-              <span className="load-test-value ok">
-                {summary.total - summary.failed}
-              </span>
+              <span className="load-test-value ok">{summary.total - summary.failed}</span>
               <span className="load-test-label">成功</span>
             </div>
             <div className="load-test-cell">
@@ -191,20 +200,14 @@ export function LoadTestModal({ request, onClose }: Props) {
         </div>
       )}
 
-      <div className="modal-actions">
-        <button className="btn-cancel" onClick={onClose} disabled={running}>
-          关闭
-        </button>
-        {running ? (
-          <button className="btn-danger-text" onClick={handleStop}>
-            停止
-          </button>
-        ) : (
-          <button className="btn-send" onClick={() => void handleRun()}>
-            开始压测
-          </button>
-        )}
-      </div>
+      <ModalActions
+        onCancel={onClose}
+        cancelLabel="关闭"
+        cancelDisabled={running}
+        onConfirm={running ? handleStop : () => void handleRun()}
+        confirmLabel={running ? '停止' : '开始压测'}
+        confirmVariant={running ? 'danger' : 'send'}
+      />
     </Modal>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { EmptyState } from '@/components/ui/EmptyState';
 import type {
   ApiRequestItem,
   WebSocketEvent,
@@ -48,7 +49,9 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
     // 面板卸载时断开连接
     return () => {
       unsubscribe();
-      void window.yolen.closeWebSocket(connectionId);
+      void window.yolen.closeWebSocket(connectionId).catch(() => {
+        // 连接可能已关闭，忽略
+      });
     };
   }, []);
 
@@ -59,17 +62,24 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
 
   const handleConnect = () => {
     setMessages([]);
-    void window.yolen.connectWebSocket(request.url, connectionIdRef.current);
+    void window.yolen.connectWebSocket(request.url, connectionIdRef.current).catch((e) => {
+      console.error('[ws] connect failed', e);
+      setStatus('closed');
+    });
   };
 
   const handleDisconnect = () => {
-    void window.yolen.closeWebSocket(connectionIdRef.current);
+    void window.yolen.closeWebSocket(connectionIdRef.current).catch(() => {
+      // 连接可能已关闭，忽略
+    });
     setStatus('closed');
   };
 
   const handleSend = () => {
     if (!input || status !== 'open') return;
-    void window.yolen.sendWebSocket(connectionIdRef.current, input);
+    void window.yolen.sendWebSocket(connectionIdRef.current, input).catch(() => {
+      // 发送失败由连接状态事件体现
+    });
     setMessages((prev) => [...prev, { direction: 'send', data: input, time: Date.now() }]);
     setInput('');
   };
@@ -93,7 +103,7 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
       </div>
 
       <div className="ws-messages" ref={listRef}>
-        {messages.length === 0 && <div className="kv-empty">连接后收发消息将显示在这里</div>}
+        {messages.length === 0 && <EmptyState variant="hint" title="连接后收发消息将显示在这里" />}
         {messages.map((m, i) => (
           <div key={i} className={`ws-msg ${m.direction}`}>
             <div className="ws-msg-meta">

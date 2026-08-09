@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { ApiResponseResult } from '@shared/types';
+import { formatSize } from '@/utils/format';
+import { EmptyState } from '@/components/ui/EmptyState';
 
 interface Props {
   result: ApiResponseResult | null;
@@ -66,12 +68,6 @@ function renderBody(text: string): ReactNode {
   return highlightJson(pretty);
 }
 
-function formatSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${bytes} B`;
-}
-
 /** 响应面板：状态 / 耗时 / 大小 + Body / Headers */
 export function ResponseView({ result, loading }: Props) {
   const [tab, setTab] = useState<'body' | 'headers'>('body');
@@ -124,7 +120,7 @@ export function ResponseView({ result, loading }: Props) {
         </pre>
       ) : (
         <div className="response-headers">
-          {headerCount === 0 && <div className="kv-empty">无响应头</div>}
+          {headerCount === 0 && <EmptyState variant="hint" title="无响应头" />}
           {Object.entries(result.headers).map(([key, value]) => (
             <div className="response-header-row" key={key}>
               <span className="response-header-key">{key}</span>

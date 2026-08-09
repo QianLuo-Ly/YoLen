@@ -64,21 +64,37 @@ function tokenize(input: string): string[] {
 
 /** 无值布尔开关选项：出现时不消费下一个 token（如 `-s` 后紧跟 URL，误消费会导致 URL 丢失） */
 const NO_VALUE_FLAGS = new Set([
-  '-s', '--silent',
-  '-S', '--show-error',
-  '-L', '--location',
-  '-I', '--head',
-  '-i', '--include',
-  '-v', '--verbose',
-  '-k', '--insecure',
-  '-g', '--globoff',
-  '-f', '--fail',
-  '-G', '--get',
-  '-n', '--netrc',
-  '-q', '--disable',
-  '-0', '--http1.0',
+  '-s',
+  '--silent',
+  '-S',
+  '--show-error',
+  '-L',
+  '--location',
+  '-I',
+  '--head',
+  '-i',
+  '--include',
+  '-v',
+  '--verbose',
+  '-k',
+  '--insecure',
+  '-g',
+  '--globoff',
+  '-f',
+  '--fail',
+  '-G',
+  '--get',
+  '-n',
+  '--netrc',
+  '-q',
+  '--disable',
+  '-0',
+  '--http1.0',
   '--compressed',
-  '--http1.1', '--http2', '--http2-prior-knowledge', '--http3'
+  '--http1.1',
+  '--http2',
+  '--http2-prior-knowledge',
+  '--http3'
 ]);
 
 /** 可自由组合的无值短选项字符（-sL / -sS / -Lk 等组合式短开关） */
@@ -157,7 +173,9 @@ export function parseCurl(command: string): ParsedCurl | { error: string } {
         case '--user': {
           const v = consume();
           if (v) {
-            headers.push({ key: 'Authorization', value: `Basic ${btoa(v)}`, enabled: true });
+            // btoa 不支持非 ASCII（中文用户名/密码抛 DOMException），用 UTF-8 安全编码
+            const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(v)));
+            headers.push({ key: 'Authorization', value: `Basic ${encoded}`, enabled: true });
           }
           break;
         }
@@ -165,8 +183,11 @@ export function parseCurl(command: string): ParsedCurl | { error: string } {
           // 布尔开关（-s -L --compressed 等）不消费值，直接忽略
           if (isNoValueFlag(flag)) break;
           // 其余未识别选项：保守跳过其值，避免误当 URL
-          if (inlineValue === undefined && next() !== undefined && !next()!.startsWith('-')) {
-            i += 1;
+          if (inlineValue === undefined) {
+            const maybeValue = next();
+            if (maybeValue !== undefined && !maybeValue.startsWith('-')) {
+              i += 1;
+            }
           }
       }
     } else if (!url) {
