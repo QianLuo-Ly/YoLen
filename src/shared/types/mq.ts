@@ -1,0 +1,183 @@
+/** 消息队列类型 */
+export type MqKind = 'rabbitmq' | 'kafka' | 'activemq' | 'rocketmq';
+
+/** 消息队列类型元数据（连接表单 / 驱动 / 默认端口，主进程与渲染层共用） */
+export interface MqKindMeta {
+  kind: MqKind;
+  /** 显示名（连接卡片 / 默认连接名） */
+  label: string;
+  /** 默认端口 */
+  defaultPort: number;
+  /** 是否需要驱动（MQ 驱动按需加载统一管理） */
+  needsDriver: boolean;
+  /** 是否需要用户名 */
+  needsUser: boolean;
+  /** 是否需要密码 */
+  needsPassword: boolean;
+  /** 用户名输入占位符 */
+  userPlaceholder: string;
+  /** 默认连接名 */
+  namePlaceholder: string;
+  /** 连接卡片描述 */
+  description: string;
+  /** 是否已可用（RocketMQ 暂无可用纯 JS 驱动，标注开发中） */
+  available: boolean;
+  /** 不可用原因（available 为 false 时在表单中提示） */
+  unavailableReason?: string;
+}
+
+/** 全部支持类型（RabbitMQ → Kafka → ActiveMQ → RocketMQ） */
+export const MQ_KINDS: MqKindMeta[] = [
+  {
+    kind: 'rabbitmq',
+    label: 'RabbitMQ',
+    defaultPort: 5672,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'guest',
+    namePlaceholder: 'RabbitMQ 连接',
+    description: '端口 5672（AMQP）',
+    available: true
+  },
+  {
+    kind: 'kafka',
+    label: 'Kafka',
+    defaultPort: 9092,
+    needsDriver: true,
+    needsUser: false,
+    needsPassword: false,
+    userPlaceholder: '（可选）',
+    namePlaceholder: 'Kafka 连接',
+    description: '端口 9092（broker）',
+    available: true
+  },
+  {
+    kind: 'activemq',
+    label: 'ActiveMQ Artemis',
+    defaultPort: 61613,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'artemis',
+    namePlaceholder: 'Artemis 连接',
+    description: '端口 61613（STOMP，ActiveMQ Artemis）',
+    available: true
+  },
+  {
+    kind: 'rocketmq',
+    label: 'RocketMQ',
+    defaultPort: 9876,
+    needsDriver: true,
+    needsUser: false,
+    needsPassword: false,
+    userPlaceholder: '（可选）',
+    namePlaceholder: 'RocketMQ 连接',
+    description: '端口 9876（NameServer）',
+    available: false,
+    unavailableReason:
+      'RocketMQ 官方 Node 客户端为 C++ 原生绑定且长期未更新，暂无可用纯 JS 驱动，开发中。'
+  }
+];
+
+/** 按类型取元数据（未匹配回退第一个） */
+export function mqKindMeta(kind: MqKind): MqKindMeta {
+  return MQ_KINDS.find((k) => k.kind === kind) ?? MQ_KINDS[0];
+}
+
+/** 消息队列连接配置（可保存到本地） */
+export interface MqConnectionConfig {
+  id: string;
+  name: string;
+  kind: MqKind;
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  /** RabbitMQ vhost（默认 /）；其余类型忽略 */
+  vhost?: string;
+  /** 启用 TLS：RabbitMQ 走 amqps + Management https（默认 5671→15671）；其余类型忽略 */
+  ssl?: boolean;
+}
+
+/** 连接测试 / 建立连接的结果 */
+export interface MqConnectResult {
+  ok: boolean;
+  /** 连接错误信息（ok 为 false 时） */
+  error?: string;
+}
+
+/** 交换机种类（RabbitMQ exchange type） */
+export type MqExchangeType = 'direct' | 'fanout' | 'topic' | 'headers';
+
+/** 队列 / 主题 / 交换机（统一抽象） */
+export interface MqDestination {
+  name: string;
+  /** queue = 队列 / topic = 主题 / exchange = 交换机 */
+  type: 'queue' | 'topic' | 'exchange';
+  /** 交换机种类（type 为 exchange 时由 broker 提供，如 direct/topic/fanout/headers） */
+  exchangeType?: MqExchangeType | string;
+  /** 待消费消息数（broker 可提供时） */
+  messageCount?: number;
+  /** 消费者数 */
+  consumerCount?: number;
+  /** 死信交换机（队列的 x-dead-letter-exchange 参数；有值时该队列为死信队列的源） */
+  dlq?: string;
+  /** 死信路由键（队列的 x-dead-letter-routing-key 参数） */
+  dlqRoutingKey?: string;
+}
+
+/** 单条消息（拉取 / 发送共用） */
+export interface MqMessage {
+  /** broker 侧消息 id（如有） */
+  id?: string;
+  /** 消息体（文本） */
+  body: string;
+  /** 发送时间戳（ms，broker 可提供时） */
+  timestamp?: number;
+  /** 消息键（Kafka key / RabbitMQ routing key） */
+  key?: string;
+  /** 自定义头 */
+  headers?: Record<string, string>;
+  /** 消息体展示格式（自动探测） */
+  format?: 'json' | 'text';
+}
+
+/** 拉取最近消息的结果 */
+export interface MqTailResult {
+  ok: boolean;
+  messages: MqMessage[];
+  error?: string;
+}
+
+/** 发送消息的结果 */
+export interface MqPublishResult {
+  ok: boolean;
+  error?: string;
+}
+
+/** 删除单条消息的结果 */
+export interface MqDeleteResult {
+  ok: boolean;
+  /** 是否真的删除了匹配的消息（false 表示队列中未找到） */
+  deleted: boolean;
+  error?: string;
+}
+
+/** 交换机绑定（队列 → 交换机） */
+export interface MqBinding {
+  /** 源交换机名 */
+  exchange: string;
+  /** 目标队列名 */
+  queue: string;
+  /** 路由键 */
+  routingKey: string;
+}
+
+/** MQ 主进程推送事件（连接被服务端断开 / 心跳超时等，渲染层据此刷新连接状态） */
+export interface MqEvent {
+  connectionId: string;
+  /** closed：连接已断开 */
+  type: 'closed';
+  time: number;
+}

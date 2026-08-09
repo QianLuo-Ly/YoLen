@@ -1,0 +1,85 @@
+import type { ModuleMeta } from '@/features/types';
+import { MqIcon } from '@/components/icons';
+import { formatConnAddress } from '@/utils/connectionString';
+import { MqBrandIcon } from './components/MqBrandIcon';
+import { MqPanel } from './components/MqPanel';
+import { NewConnectionModal } from './components/NewConnectionModal';
+import {
+  deleteConnection,
+  getCurrentConnectionId,
+  loadConnection,
+  loadConnections,
+  setCurrentConnectionId,
+  subscribeConnections,
+  subscribeMqState
+} from './store';
+
+/** 断开连接并清除当前连接标记 */
+async function disconnectConn(id: string): Promise<void> {
+  await window.yolen.disconnectMq(id);
+  if (getCurrentConnectionId() === id) setCurrentConnectionId(null);
+}
+
+/** 删除连接（先断开再移除配置） */
+async function removeConn(id: string): Promise<void> {
+  await disconnectConn(id);
+  deleteConnection(id);
+}
+
+/**
+ * 消息队列模块注册。
+ * 侧栏条目为保存的连接配置（动态源）；点击条目进入消息收发面板。
+ */
+export const mqModule: ModuleMeta = {
+  key: 'mq',
+  label: '消息队列',
+  description: '多消息队列客户端（RabbitMQ / Kafka / ActiveMQ 消息收发）',
+  icon: <MqIcon />,
+  items: [],
+  getDynamicItems: () =>
+    loadConnections().map((c) => ({
+      id: c.id,
+      name: c.name,
+      status: c.id === getCurrentConnectionId() ? ('online' as const) : ('offline' as const),
+      description: formatConnAddress(c.host, c.port)
+    })),
+  subscribeItems: (listener) => {
+    const unsubConfig = subscribeConnections(listener);
+    const unsubState = subscribeMqState(listener);
+    return () => {
+      unsubConfig();
+      unsubState();
+    };
+  },
+  NewDialog: NewConnectionModal,
+  // 侧栏连接条目图标：品牌 logo（RabbitMQ 兔子 / Kafka / ActiveMQ / RocketMQ），
+  // 与数据库侧边栏一致：26px 方形展示（去掉圆形裁切）
+  renderItemIcon: (item) => {
+    const conn = loadConnection(item.id);
+    if (conn) return <MqBrandIcon kind={conn.kind} size={26} rounded={false} />;
+    return null;
+  },
+  // 选中连接实例 → 渲染消息收发面板
+  renderItem: (item) => {
+    if (!item) return null;
+    const conn = loadConnection(item.id);
+    if (!conn) return null;
+    return <MqPanel key={conn.id} connection={conn} />;
+  },
+  // 右键菜单：断开 / 删除连接
+  contextMenuItems: (item) => [
+    {
+      label: '断开连接',
+      onSelect: () => {
+        void disconnectConn(item.id);
+      }
+    },
+    {
+      label: '删除连接',
+      danger: true,
+      onSelect: () => {
+        void removeConn(item.id);
+      }
+    }
+  ]
+};
