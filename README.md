@@ -15,6 +15,10 @@
 |---|---|
 | ![API 客户端](docs/screenshots/API_Test.png) | ![消息队列](docs/screenshots/MQ.png) |
 
+| 设置 |
+|---|
+| ![设置](docs/screenshots/setting.png) |
+
 ## 技术栈
 
 - **Electron 43**（跨平台：Windows / macOS / Linux）
