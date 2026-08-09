@@ -8,7 +8,7 @@ import {
   type AppChangelogResult,
   type AppInfo,
   type TitleBarThemeColors
-} from '../../shared/types';
+} from '@shared/types';
 import { exportApiRequest, importApiRequest, sendApiRequest } from './handlers/api';
 import { registerWebSocketHandlers } from './handlers/websocket';
 import { registerSseHandlers } from './handlers/sse';

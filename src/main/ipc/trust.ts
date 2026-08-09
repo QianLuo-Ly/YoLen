@@ -1,5 +1,5 @@
-import { ipcMain } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
+import { ipcMain } from 'electron';
 import { dirname, join, normalize, sep } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -93,7 +93,7 @@ export function installIpcTrustGuard(): void {
   if (guardInstalled) return;
   guardInstalled = true;
   const rawHandle = ipcMain.handle.bind(ipcMain);
-  const wrapped = ((channel: string, listener: (...args: unknown[]) => unknown) => {
+  ipcMain.handle = ((channel: string, listener: (...args: unknown[]) => unknown) => {
     rawHandle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       if (!isTrustedSender(event)) {
         throw new Error('IPC 调用来源不可信');
@@ -101,5 +101,4 @@ export function installIpcTrustGuard(): void {
       return (listener as (...a: unknown[]) => unknown)(event, ...args);
     });
   }) as typeof ipcMain.handle;
-  ipcMain.handle = wrapped;
 }

@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type {
-  MqBinding,
-  MqConnectionConfig,
-  MqDestination,
-  MqExchangeType,
-  MqMessage
-} from '@shared/types';
+import type { MqBinding, MqConnectionConfig, MqDestination, MqExchangeType, MqMessage } from '@shared/types';
 import { mqKindMeta } from '@shared/types';
-import { setCurrentConnectionId, getCurrentConnectionId } from '../store';
+import { getCurrentConnectionId, setCurrentConnectionId } from '../store';
 import { showToast } from '@/utils/toast';
 import { ExchangeIcon, QueueIcon, RefreshIcon, SendIcon } from '@/components/icons';
 import { Toolbar, ToolbarButton, ToolbarGroup } from '@/components/ui/Toolbar';
@@ -135,7 +129,7 @@ export function MqPanel({ connection }: Props) {
 
   // 订阅主进程断线推送：服务端关闭/心跳超时后连接已死，同步刷新 UI（此前“假活”导致发送无反应）
   useEffect(() => {
-    const unsub = window.yolen.onMqEvent((event) => {
+    return window.yolen.onMqEvent((event) => {
       if (event?.type === 'closed' && event.connectionId === connection.id) {
         setConnected(false);
         setConnecting(false);
@@ -145,7 +139,6 @@ export function MqPanel({ connection }: Props) {
         if (getCurrentConnectionId() === connection.id) setCurrentConnectionId(null);
       }
     });
-    return unsub;
   }, [connection.id]);
 
   const loadDestinations = useCallback(async () => {

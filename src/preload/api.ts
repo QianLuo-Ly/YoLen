@@ -48,7 +48,7 @@ import {
   type SseEvent,
   type TitleBarThemeColors,
   type WebSocketEvent
-} from '../shared/types';
+} from '@shared/types';
 
 /**
  * preload 暴露给渲染进程的 API。

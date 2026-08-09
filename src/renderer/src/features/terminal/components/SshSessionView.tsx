@@ -90,7 +90,7 @@ export function SshSessionView({ connId }: Props) {
   // 断线状态同步：连接被服务端/网络断开（shell close → exit）或 shell 报错时，
   // 更新 UI 为「已断开」并显示重连入口（主进程只删 Map 不主动推送，需渲染层订阅）
   useEffect(() => {
-    const unsubscribe = window.yolen.onSshEvent((event) => {
+    return window.yolen.onSshEvent((event) => {
       if (event.connId !== connId) return;
       if (event.type === 'exit') {
         // 断线（shell close / 连接关闭）：置为已断开；不清空 error——
@@ -103,7 +103,6 @@ export function SshSessionView({ connId }: Props) {
         if (getCurrentSshId() === connId) setCurrentSshId(null);
       }
     });
-    return unsubscribe;
   }, [connId]);
 
   return (
