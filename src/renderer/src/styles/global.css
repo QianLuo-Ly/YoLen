@@ -63,14 +63,6 @@
   --ease: cubic-bezier(0.25, 0.8, 0.25, 1);
   --transition-fast: 0.12s ease;
   --transition: 0.18s var(--ease);
-  --transition-slow: 0.3s var(--ease);
-
-  /* ── 字阶 ── */
-  --font-size-xs: 11px;
-  --font-size-sm: 12px;
-  --font-size-md: 13px;
-  --font-size-lg: 15px;
-  --font-size-xl: 18px;
 
   --font-ui: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
   --font-mono: 'Cascadia Code', 'Consolas', 'Menlo', monospace;
@@ -78,7 +70,6 @@
   /* ── 毛玻璃面板 ── */
   --glass-panel: rgba(23, 23, 26, 0.55);
   --glass-panel-strong: rgba(23, 23, 26, 0.78);
-  --glass-blur: 16px;
 }
 
 /* 亮色主题（柔和米白） */
@@ -113,6 +104,11 @@
   --danger-dim: rgba(229, 72, 77, 0.1);
   --warning: #d97706;
   --warning-dim: rgba(217, 119, 6, 0.1);
+  /* 结果表格单元格语法色（浅色主题：加深保证白底可读，否则继承暗色值会看不清） */
+  --syntax-keyword: #0369a1;
+  --syntax-string: #15803d;
+  --syntax-number: #b45309;
+  --syntax-type: #7c3aed;
 
   /* 亮色主题下主色自动加深一档，保证白底可读性 */
   --accent: color-mix(in srgb, var(--accent-base) 62%, #075985);
@@ -242,33 +238,6 @@ button {
   -webkit-app-region: drag;
 }
 
-/* 模块导航区：可收缩，窗口窄时内部滚动 */
-.topnav-nav {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  background: var(--bg-hover);
-  border-radius: var(--radius-full);
-}
-
-.topnav-nav::-webkit-scrollbar {
-  display: none;
-}
-
-/* 右侧设置按钮：永不收缩，始终可见 */
-.topnav-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
 .topnav button,
 .topnav input {
   -webkit-app-region: no-drag;
@@ -370,86 +339,6 @@ body.resizing .sidebar-resizer {
 body.resizing {
   cursor: col-resize;
   user-select: none;
-}
-
-/* ===== 活动栏（最左侧图标列） ===== */
-
-.activity-bar {
-  grid-area: activity;
-  background: var(--bg-activity);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding-top: 10px;
-  gap: 6px;
-  border-right: 1px solid var(--border);
-}
-
-/* 活动栏顶部品牌 logo */
-.activity-logo {
-  padding: 2px 0 10px;
-}
-
-.activity-logo img {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 40%, transparent);
-}
-
-/* 活动栏模块图标统一放大 */
-.activity-item svg {
-  width: 20px;
-  height: 20px;
-}
-
-.activity-item {
-  width: 56px;
-  margin: 2px 4px;
-  padding: 6px 2px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  color: var(--fg-bright);
-  border-radius: var(--radius-sm);
-  transition:
-    color var(--transition-fast),
-    background var(--transition-fast);
-}
-
-.activity-item .activity-label {
-  font-size: 10px;
-  line-height: 1;
-  white-space: nowrap;
-  max-width: 52px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.activity-item:hover {
-  color: var(--fg-bright);
-  background: var(--bg-hover);
-}
-
-.activity-item.active {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-}
-
-.activity-item.active svg {
-  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 60%, transparent));
-}
-
-.activity-spacer {
-  flex: 1;
-}
-
-.activity-label {
-  font-size: 10px;
-  line-height: 1;
-  color: inherit;
-  white-space: nowrap;
 }
 
 /* ===== 侧边栏 ===== */
@@ -677,6 +566,8 @@ body.resizing {
   flex-shrink: 0;
   display: flex;
   align-items: center;
+  /* 与条目名称拉开一点距离 */
+  margin-right: 6px;
   /* 图标统一亮色（白色系），暗色主题下更清晰 */
   color: var(--fg-bright);
   opacity: 0.9;
@@ -687,13 +578,13 @@ body.resizing {
   opacity: 1;
 }
 
-/* 右键菜单 */
+/* 右键菜单：浮层必须不透明（--bg-sidebar 为 transparent，透明会透出下方内容） */
 .ctx-menu {
   position: fixed;
   z-index: 1000;
   min-width: 150px;
   padding: 4px;
-  background: var(--bg-sidebar);
+  background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
@@ -719,6 +610,17 @@ body.resizing {
 
 .ctx-menu-item.danger {
   color: var(--danger);
+}
+
+.ctx-menu-item.disabled {
+  color: var(--fg-dim);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ctx-menu-item.disabled:hover {
+  background: transparent;
+  color: var(--fg-dim);
 }
 
 .ctx-menu-item.danger:hover {
@@ -814,6 +716,26 @@ body.resizing {
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-lg);
   margin: 12px 12px 12px 0;
+  /* 背景图绝对定位层（.content-bg）的定位基准 */
+  position: relative;
+}
+
+/* 内容区背景图：极低透明度叠在内容下方，仅作氛围点缀 */
+.content-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0.16;
+  pointer-events: none;
+}
+
+/* 内容本体置于背景层之上 */
+.content > :not(.content-bg) {
+  position: relative;
+  z-index: 1;
 }
 
 .module-page {
@@ -829,20 +751,6 @@ body.resizing {
   height: 100%;
   min-height: 0;
   overflow-y: auto;
-}
-
-/* 空状态（暂无连接）：内容水平垂直居中 */
-.module-page--center {
-  max-width: none;
-  padding: 0;
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  box-shadow: none;
-  border-radius: 0;
 }
 
 /* 全屏变体：树形叶子内容（如表数据视图）铺满整个右侧窗口，无卡片无内边距 */
@@ -909,6 +817,7 @@ body.resizing {
   padding: 7px 14px;
   border-radius: var(--radius-full);
   background: transparent;
+  border: none;
   color: var(--fg-dim);
   font-size: 14px;
   cursor: pointer;
@@ -961,6 +870,9 @@ body.resizing {
   justify-content: center;
   width: 18px;
   height: 18px;
+  border: none;
+  background: transparent;
+  padding: 0;
   border-radius: 5px;
   font-size: 14px;
   line-height: 1;
@@ -1156,40 +1068,6 @@ body.resizing {
   color: var(--fg-bright);
   margin-bottom: 14px;
   letter-spacing: 0.4px;
-}
-
-/* ===== 状态栏 ===== */
-
-.status-bar {
-  grid-area: status;
-  background: linear-gradient(
-    to bottom,
-    var(--status-bg),
-    color-mix(in srgb, var(--status-bg) 86%, #000000)
-  );
-  color: var(--accent-fg);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 12px;
-  font-size: 11px;
-  border-top: 1px solid color-mix(in srgb, var(--accent-fg) 10%, transparent);
-}
-
-.status-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.status-conn {
-  color: var(--success);
-  font-size: 12px;
-}
-
-.status-right {
-  display: flex;
-  gap: 14px;
 }
 
 /* ===== 滚动条（Monaco 风格） ===== */
@@ -1530,6 +1408,116 @@ body.resizing {
 .setting-row-desc {
   font-size: 11px;
   color: var(--fg-dim);
+}
+
+/* 数据清理：勾选行（checkbox + 名称 + 数量） */
+.cleanup-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.cleanup-row + .cleanup-row {
+  border-top: 1px solid var(--border-soft);
+}
+
+.cleanup-row:hover {
+  background: var(--bg-hover);
+}
+
+.cleanup-check {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.cleanup-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cleanup-row-title {
+  font-size: 14px;
+  color: var(--fg-bright);
+}
+
+.cleanup-row-desc {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.cleanup-row-count {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.cleanup-row-count.empty {
+  opacity: 0.5;
+}
+
+/* 数据清理：底部操作区（全选 + 清除） */
+.cleanup-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* 外观-背景图片：预览框 + 上传/移除按钮 */
+.bg-preview {
+  height: 140px;
+  margin: 12px 0;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.bg-preview-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.bg-preview-empty {
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.bg-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bg-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 14px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.bg-upload-btn:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 /* 设置字段组 */
@@ -3128,6 +3116,11 @@ body.resizing {
   font-size: 12px;
 }
 
+/* 消息队列类型下拉：不要行尾勾选，纯 logo + 名称 */
+.mq-kind-item.active::after {
+  content: none;
+}
+
 .kind-select-item-desc {
   margin-left: auto;
   font-size: 11px;
@@ -3144,6 +3137,22 @@ body.resizing {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-app);
+}
+
+/* 连接表单：主机/端口并排 */
+.conn-form-row {
+  display: flex;
+  gap: 10px;
+}
+
+.conn-form-host {
+  flex: 2;
+  min-width: 0;
+}
+
+.conn-form-port {
+  flex: 1;
+  min-width: 0;
 }
 
 .driver-state {
@@ -3163,10 +3172,46 @@ body.resizing {
   color: var(--danger);
 }
 
+/* 表数据视图：驱动未安装错误行（错误文字 + 下载按钮同行） */
+.driver-missing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.driver-missing .driver-btn {
+  margin-left: auto;
+}
+
 .driver-ready {
   color: var(--success);
   font-weight: 700;
   font-size: 15px;
+}
+
+/* 驱动下载中提示框：spinner + 文案 */
+.driver-downloading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px;
+}
+
+.driver-downloading p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--fg);
+}
+
+.driver-spinner {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: sidebar-spin 0.9s linear infinite;
 }
 
 /* 测试连接成功态 */
@@ -3299,6 +3344,10 @@ body.resizing {
   /* 固定在滚动容器底部（sticky bottom），滚动数据时统计条始终可见 */
   position: sticky;
   bottom: 0;
+  /* 横向同样固定：不设 left/right 时统计栏会随表格内容滚出视口，
+     只剩右侧一小节（用户报告：向右拖动看后面字段时「共 XX 行」栏缺失） */
+  left: 0;
+  right: 0;
   z-index: 4;
   background: var(--bg-content);
   border-top: 1px solid var(--border);
@@ -3712,11 +3761,18 @@ body.resizing {
 }
 
 .toolbar-btn.accent {
+  /* 强调色图标：数据库模块「打勾/保存」等主要操作图标统一显示为强调色 */
   color: var(--accent);
 }
 
 .toolbar-btn.accent:hover:not(:disabled) {
+  color: var(--accent);
   background: var(--accent-soft);
+}
+
+.toolbar-btn.accent:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .toolbar-btn.active {
@@ -4135,17 +4191,6 @@ body.resizing {
   text-overflow: ellipsis;
 }
 
-/* 通用空态（无数据时的友好提示） */
-.data-empty {
-  padding: 28px 16px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--fg-dim);
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-app);
-}
-
 /* ===== SQL 控制台（DataGrip Console） ===== */
 .sql-console {
   flex: 1;
@@ -4156,18 +4201,7 @@ body.resizing {
   padding: 12px 14px 14px;
 }
 
-/* 工具栏：连接选择 + 执行 */
-.sql-console-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.sql-console-toolbar .setting-field-label {
-  flex-shrink: 0;
-}
-
+/* 连接选择：SQL 控制台工具栏 */
 .sql-console-conn {
   min-width: 180px;
   font-size: 13px;
@@ -4263,6 +4297,8 @@ body.resizing {
 
 .toast-message {
   white-space: nowrap;
+  /* body 全局 user-select:none，toast 需恢复文本可选（便于复制报错信息） */
+  user-select: text;
 }
 
 /* 成功：绿边框 + 绿图标 + 淡绿背景 */
@@ -4388,6 +4424,783 @@ body.resizing {
   background: rgba(248, 113, 113, 0.12);
 }
 
+/* 消息队列品牌图标：等比缩放，方形 logo（ActiveMQ PNG）圆形裁切 */
+.mq-brand-img {
+  display: inline-block;
+  object-fit: contain;
+  flex-shrink: 0;
+  user-select: none;
+  vertical-align: middle;
+}
+
+.mq-brand-img--rounded {
+  border-radius: 50%;
+}
+
+/* 类型下拉中的"开发中"徽标 */
+.kind-select-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.5;
+  border-radius: 8px;
+  background: var(--warning-dim);
+  color: var(--warning);
+  vertical-align: middle;
+}
+
+/* ===== 消息队列面板 ===== */
+.mq-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.mq-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.mq-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.mq-kind {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.mq-conn {
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mq-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 队列/主题列表（纵向分组：队列与交换机分开展示） */
+.mq-dest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--bg-app);
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+/* 分组块：标题行 + 横向 chips */
+.mq-dest-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mq-dest-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-dim);
+}
+
+.mq-dest-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 交换机类型标签（direct/topic/fanout/headers） */
+.mq-dest-xtype {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--fg-dim);
+  background: var(--bg-active);
+  padding: 0 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+/* 内置交换机徽标（amq.*，broker 自带不可删除） */
+.mq-dest-builtin {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--fg-dim);
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  padding: 0 4px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+/* 队列/交换机删除按钮：hover 显示（避免误触），点击弹确认框 */
+.mq-dest-del {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.mq-dest-chip:hover .mq-dest-del,
+.mq-dest-del:focus-visible {
+  display: inline-flex;
+}
+
+.mq-dest-del:hover {
+  background: var(--danger-soft, rgba(248, 113, 113, 0.15));
+  color: var(--danger);
+}
+
+/* 创建弹窗表单：checkbox 行 + 扩展参数 textarea（.form-check 为通用名，mq 弹窗沿用） */
+.form-check,
+.mq-form-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg);
+  cursor: pointer;
+  user-select: none;
+}
+
+.mq-form-args {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
+  min-height: 56px;
+}
+
+.mq-dest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg-card);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.mq-dest-chip:hover {
+  border-color: var(--accent);
+}
+
+.mq-dest-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mq-dest-type {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--bg-active);
+  color: var(--fg-dim);
+}
+
+.mq-dest-name {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mq-dest-count {
+  font-size: 11px;
+  color: var(--fg-dim);
+  background: var(--bg-active);
+  padding: 0 6px;
+  border-radius: 8px;
+}
+
+/* 死信队列徽标：队列配置了 x-dead-letter-exchange 时展示（点击跳转死信交换机） */
+.mq-dest-dlq {
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  color: var(--danger);
+  background: rgba(248, 113, 113, 0.12);
+  padding: 1px 5px;
+  border-radius: 6px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.mq-dest-dlq:hover {
+  background: rgba(248, 113, 113, 0.25);
+  color: var(--danger);
+}
+
+/* 队列死信去向提示行（选中配置了死信的队列时展示） */
+.mq-dlq-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--warning);
+  background: var(--warning-dim);
+  padding: 6px 10px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.mq-dlq-hint code {
+  font-family: var(--font-mono);
+  color: var(--danger);
+}
+
+/* 消息区 + 发送区 */
+.mq-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 12px 16px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+/* 交换机发送提示：目标为交换机时提示按路由键转发 */
+.mq-send-hint {
+  font-size: 12px;
+  color: var(--warning);
+  background: var(--warning-dim);
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+
+/* 交换机绑定面板 */
+.mq-bindings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  flex-shrink: 0;
+}
+
+.mq-bindings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.mq-binding-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  font-size: 12px;
+}
+
+.mq-binding-queue {
+  font-family: var(--font-mono);
+  color: var(--accent);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mq-binding-rk {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.mq-binding-row .mq-msg-del {
+  position: static;
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.mq-binding-row:hover .mq-msg-del,
+.mq-binding-row .mq-msg-del:hover {
+  opacity: 1;
+}
+
+.mq-bindings-empty {
+  font-size: 12px;
+  color: var(--warning);
+  padding: 4px 8px;
+}
+
+.mq-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mq-tail-input {
+  width: 64px;
+  flex-shrink: 0;
+}
+
+.mq-selected-dest {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-dim);
+  margin-left: 4px;
+}
+
+.mq-msgs {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mq-msg {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+/* 单条消息删除按钮：悬停/聚焦时显示，相对消息行垂直居中于右侧 */
+.mq-msg-del {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.mq-msg:hover .mq-msg-del,
+.mq-msg-del:focus-visible {
+  opacity: 1;
+}
+
+.mq-msg-del:hover {
+  color: var(--danger);
+  background: rgba(248, 113, 113, 0.12);
+}
+
+/* 单条消息复制按钮：与删除按钮并排（删除在右 6px，复制在右 32px），悬停显示 */
+.mq-msg-copy {
+  position: absolute;
+  top: 50%;
+  right: 32px;
+  transform: translateY(-50%);
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-card);
+  color: var(--fg-dim);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.mq-msg:hover .mq-msg-copy,
+.mq-msg-copy:focus-visible {
+  opacity: 1;
+}
+
+.mq-msg-copy:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.mq-msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.mq-msg-key {
+  color: var(--accent);
+}
+
+.mq-msg-headers {
+  font-family: var(--font-mono);
+}
+
+.mq-msg-body {
+  margin: 0;
+  padding: 10px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--fg);
+  max-height: 240px;
+  overflow: auto;
+}
+
+.mq-msg-json {
+  color: var(--fg);
+}
+
+/* 发送区 */
+.mq-send {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.mq-send-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* 发送区持久化勾选（仅 RabbitMQ 显示） */
+.mq-send-persist {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mq-send-target {
+  flex: 2;
+  min-width: 0;
+}
+
+.mq-send-key {
+  flex: 1;
+  min-width: 0;
+}
+
+.mq-send-headers {
+  flex: 1;
+  min-width: 0;
+}
+
+.mq-send-body {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px 10px;
+  outline: none;
+  resize: vertical;
+  min-height: 56px;
+  max-height: 160px;
+}
+
+.mq-send-body:focus {
+  border-color: var(--accent);
+}
+
+/* ===== Kubernetes 面板 ===== */
+.k8s-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.k8s-loading {
+  padding: 16px;
+  color: var(--fg-dim);
+  font-size: 13px;
+}
+
+/* 驱动下载引导 */
+.k8s-download {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px;
+  font-size: 14px;
+  color: var(--fg);
+}
+
+.k8s-download-hint {
+  color: var(--fg-dim);
+  font-size: 13px;
+}
+
+/* 头部：context + 集群信息 */
+.k8s-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.k8s-title {
+  font-weight: 700;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.k8s-select {
+  min-width: 180px;
+  max-width: 260px;
+}
+
+.k8s-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.k8s-server {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.k8s-version {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+/* 工具栏：namespace + tabs */
+.k8s-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--bg-app);
+  flex-wrap: wrap;
+}
+
+.k8s-label {
+  font-size: 12px;
+  color: var(--fg-dim);
+  flex-shrink: 0;
+}
+
+.k8s-tabs {
+  display: flex;
+  gap: 4px;
+  margin-left: 4px;
+}
+
+.k8s-tab {
+  padding: 4px 12px;
+  font-size: 13px;
+  border-radius: var(--radius-sm);
+  color: var(--fg-dim);
+}
+
+.k8s-tab:hover {
+  color: var(--fg);
+  background: var(--bg-active);
+}
+
+.k8s-tab.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 资源表 */
+.k8s-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 16px;
+}
+
+.k8s-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.k8s-table th {
+  text-align: left;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-dim);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--bg-app);
+}
+
+.k8s-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.k8s-name {
+  font-family: var(--font-mono);
+}
+
+.k8s-phase {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.k8s-phase.running {
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+  color: var(--success);
+}
+
+.k8s-phase.pending {
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+}
+
+.k8s-phase.failed {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+.k8s-phase.succeeded {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.k8s-actions {
+  text-align: right;
+}
+
+.k8s-actions .btn-tool {
+  margin-left: 6px;
+}
+
+/* 日志弹窗 */
+.k8s-logs {
+  max-height: 60vh;
+  overflow: auto;
+}
+
+.k8s-logs-pre {
+  margin: 0;
+  padding: 12px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+}
+
 /* 加载更多（表格底部） */
 .table-loadmore {
   display: flex;
@@ -4498,6 +5311,13 @@ body.resizing {
   background: var(--bg-active);
   color: var(--accent);
   font-family: var(--font-mono);
+  /* 超长标识符（如长 Redis key / 表名）单行省略，不换行撑爆弹窗 */
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
   font-size: 14px;
 }
 
@@ -4759,7 +5579,8 @@ body.resizing {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 0 8px 8px;
+  /* 贴边填满（与表数据 / SQL 结果视图一致）：去掉左右/底部留白 */
+  padding: 0;
   min-height: 0;
   flex: 1;
 }
@@ -4781,23 +5602,6 @@ body.resizing {
 .redis-value-area:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-/* 命令行条（Redis）：底部常驻，输入框拉满 */
-.redis-cmd-bar {
-  padding: 0 8px 8px;
-}
-
-/* 表数据视图：单列铺满，子元素间无间隙（DataGrip 风格） */
-.table-view {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  flex: 1;
-  min-height: 0;
-  padding: 0; /* 留白由 .content 的 margin 承担，数据区贴框边 */
-  /* 内部滚动由 .result-table-wrap / .sql-result-wrap 承担 */
-  overflow: hidden;
 }
 
 /* 数据区滚动容器：填满剩余空间，支持双向滚动 */
@@ -5143,6 +5947,32 @@ body.resizing {
   }
 }
 
+/* ES 聚合（aggs）结果展示：DSL 含 aggs 时透传展示桶结果 */
+.es-aggregations {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+}
+
+.es-aggregations summary {
+  cursor: pointer;
+  font-size: 12px;
+  opacity: 0.85;
+  user-select: none;
+}
+
+.es-aggregations pre {
+  margin: 8px 0 0;
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 /* ===== 全局滚动条美化 ===== */
 
 ::-webkit-scrollbar {
@@ -5173,6 +6003,13 @@ body.resizing {
 
 /* ===== SSH 远程终端（终端模块） ===== */
 
+/* 终端视图挂在 module-page（无 --full）下：去掉默认 24/28px 内边距与页面滚动，
+   让 .ssh-session 的 height:100% 真正填满内容区（:has 用法与 api-tabs-view 先例一致） */
+.module-page:has(> .ssh-session) {
+  padding: 0;
+  overflow: hidden;
+}
+
 .ssh-session {
   display: flex;
   flex-direction: column;
@@ -5186,7 +6023,8 @@ body.resizing {
   gap: 10px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-content);
+  /* 微透：让内容区背景图透出 */
+  background: color-mix(in srgb, var(--bg-content) 88%, transparent);
   flex-shrink: 0;
 }
 
@@ -5280,12 +6118,19 @@ body.resizing {
 
 .ssh-terminal {
   height: 100%;
-  padding: 6px 8px;
-  background: #1e1e1e;
+  /* 容器透明：终端背景由 xterm theme（rgba 半透明）绘制，透出内容区背景图；
+     去掉 padding，让终端铺满展示区（行高不整除的底部缝隙由 xterm fit 处理） */
+  background: transparent;
 }
 
 .ssh-terminal .xterm {
   height: 100%;
+}
+
+/* 覆盖 xterm.css 的 .xterm-viewport background-color:#000：
+   不透明黑底会盖住 theme 的半透明背景，导致终端区域纯黑、背景图透不出 */
+.ssh-terminal .xterm-viewport {
+  background-color: transparent !important;
 }
 
 /* ===== SFTP 文件面板 ===== */
@@ -5308,17 +6153,38 @@ body.resizing {
   min-width: 0;
 }
 
-.sftp-up,
-.sftp-dl {
-  font-size: 15px;
-  line-height: 1;
-  font-weight: 700;
-}
-
 .sftp-list {
   flex: 1;
   overflow: auto;
   min-height: 0;
+}
+
+/* SFTP 传输进度条：上传/下载中显示（主进程按块推送进度事件） */
+.sftp-progress {
+  margin: 0 12px 8px;
+}
+
+.sftp-progress-label {
+  font-size: 12px;
+  color: var(--fg-dim);
+  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sftp-progress-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-active);
+  overflow: hidden;
+}
+
+.sftp-progress-bar {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.15s linear;
 }
 
 .sftp-row {
@@ -5390,7 +6256,6 @@ body.resizing {
   opacity: 1;
 }
 
-.sftp-empty,
 .sftp-loading {
   padding: 24px;
   text-align: center;
@@ -5406,14 +6271,6 @@ body.resizing {
   align-items: center;
   gap: 12px;
   padding: 40px 0;
-}
-
-/* 通用空数据提示（Mongo/ES/Redis 无数据时） */
-.data-empty {
-  padding: 28px 16px;
-  text-align: center;
-  color: var(--fg-dim);
-  font-size: 12px;
 }
 
 /* ===== SQL 智能编辑器（CodeMirror） ===== */
@@ -5487,4 +6344,50 @@ body.resizing {
 /* 深色主题下 CodeMirror 光标/选区跟随主题变量（oneDark 自带深色，浅色用默认） */
 .mongo-doc-wrap .cm-editor {
   background: transparent;
+}
+
+/* ===== 全局错误边界（main.tsx ErrorBoundary） ===== */
+.app-crash {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  height: 100vh;
+  padding: 24px;
+  text-align: center;
+  color: var(--fg);
+}
+.app-crash h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+.app-crash-msg {
+  max-width: 560px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--danger);
+  user-select: text;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* 键盘焦点可见性：仅键盘导航显示（鼠标点击不显示，避免干扰） */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* 结果表截断提示行 */
+.result-truncated {
+  padding: 10px 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-dim);
+  background: var(--bg-app);
+  cursor: help;
 }

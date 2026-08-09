@@ -1,6 +1,10 @@
+import { useEffect, useState, type ChangeEvent } from 'react';
 import type { ThemeMode } from '@shared/types';
 import { useTheme } from '@/providers/ThemeProvider';
+import { Card } from '@/components/ui/Card';
 import { SettingsHeader } from './SettingsHeader';
+import { BG_CHANGED_EVENT } from '@/features/types';
+import { showToast } from '@/utils/toast';
 
 interface ThemeOption {
   mode: ThemeMode;
@@ -27,16 +31,66 @@ const ACCENT_PRESETS = [
   { color: '#818cf8', name: '靛蓝' }
 ] as const;
 
-/** 外观设置面板：主题模式 + 强调色 */
+/** 外观设置面板：主题模式 + 强调色 + 内容区背景图片 */
 export function AppearanceSettings() {
   const { mode, setMode, accent, setAccent } = useTheme();
+
+  // 内容区背景图片：启动读取当前背景，上传/移除后经 BG_CHANGED_EVENT 通知 App 刷新
+  const [bgUrl, setBgUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    window.yolen
+      .getBackground()
+      .then((url) => {
+        if (!cancelled) setBgUrl(url);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** 选择图片 → FileReader 转 dataURL → 主进程落盘（10MB 上限由主进程兜底校验） */
+  const handleBgFile = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // 允许重新选择同一文件
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('图片不能超过 10MB', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      void window.yolen
+        .saveBackground(dataUrl)
+        .then((url) => {
+          setBgUrl(url);
+          showToast('背景已更新');
+          window.dispatchEvent(new CustomEvent(BG_CHANGED_EVENT));
+        })
+        .catch((err) => showToast(String(err), 'error'));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  /** 移除背景 */
+  const handleBgRemove = async () => {
+    try {
+      await window.yolen.removeBackground();
+      setBgUrl(null);
+      showToast('已移除背景');
+      window.dispatchEvent(new CustomEvent(BG_CHANGED_EVENT));
+    } catch (err) {
+      showToast(String(err), 'error');
+    }
+  };
 
   return (
     <div className="settings-section">
       <SettingsHeader title="外观" description="调整应用的主题外观" />
 
-      <div className="settings-card">
-        <h2>主题</h2>
+      <Card title="主题">
         <div className="theme-options" role="radiogroup" aria-label="主题模式">
           {THEME_OPTIONS.map((opt) => {
             const active = mode === opt.mode;
@@ -57,10 +111,9 @@ export function AppearanceSettings() {
             );
           })}
         </div>
-      </div>
+      </Card>
 
-      <div className="settings-card">
-        <h2>强调色</h2>
+      <Card title="强调色">
         <p className="settings-desc">选择主强调色，整套界面（高亮、状态栏、选中态）自动跟随。</p>
         <div className="accent-presets" role="radiogroup" aria-label="强调色">
           {ACCENT_PRESETS.map((p) => {
@@ -88,7 +141,36 @@ export function AppearanceSettings() {
           />
           <span className="accent-custom-value">{accent}</span>
         </label>
-      </div>
+      </Card>
+
+      <Card title="背景图片">
+        <p className="settings-desc">
+          上传一张图片作为内容区背景。背景会以很暗的透明度叠加显示，仅作氛围点缀，不影响阅读与操作。
+        </p>
+        <div className="bg-preview">
+          {bgUrl ? (
+            <img className="bg-preview-img" src={bgUrl} alt="背景预览" />
+          ) : (
+            <span className="bg-preview-empty">未设置背景</span>
+          )}
+        </div>
+        <div className="bg-actions">
+          <label className="bg-upload-btn">
+            选择图片
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              hidden
+              onChange={handleBgFile}
+            />
+          </label>
+          {bgUrl && (
+            <button className="btn-cancel" onClick={handleBgRemove}>
+              移除背景
+            </button>
+          )}
+        </div>
+      </Card>
 
       <p className="settings-hint">
         选择「跟随系统」时，切换操作系统外观将自动生效；强调色偏好会保存在本机。

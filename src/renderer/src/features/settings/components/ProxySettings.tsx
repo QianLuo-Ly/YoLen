@@ -1,6 +1,8 @@
+import { useEffect, useState } from 'react';
 import { SettingKeys } from '@shared/types';
 import { useSettings } from '@/providers/SettingsProvider';
 import { Switch } from '@/components/ui/Switch';
+import { FormField } from '@/components/ui/FormField';
 import { Card } from '@/components/ui/Card';
 import { SettingsHeader } from './SettingsHeader';
 
@@ -12,7 +14,41 @@ export function ProxySettings() {
   const host = get<string>(SettingKeys.PROXY_HOST, '');
   const port = get<number>(SettingKeys.PROXY_PORT, 1080);
   const username = get<string>(SettingKeys.PROXY_USERNAME, '');
-  const password = get<string>(SettingKeys.PROXY_PASSWORD, '');
+  const storedPassword = get<string>(SettingKeys.PROXY_PASSWORD, '');
+  // 密码编辑态：存储为 enc: 密文，此处解密后显示明文供修改。
+  // 惰性初始：旧版明文直接显示；密文先置空，解密完成后回填
+  const [password, setPassword] = useState(storedPassword.startsWith('enc:') ? '' : storedPassword);
+
+  // 密文解密回填（异步；旧版明文无需解密）
+  useEffect(() => {
+    if (!storedPassword.startsWith('enc:')) return;
+    let cancelled = false;
+    window.yolen
+      .decryptSecret(SettingKeys.PROXY_PASSWORD, storedPassword)
+      .then((plain) => {
+        // 解密失败时主进程原样返回密文：仅回填成功解密的明文，避免密文再次被加密
+        if (!cancelled && plain !== storedPassword) setPassword(plain);
+      })
+      .catch(() => {
+        // 解密失败保留空值
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [storedPassword]);
+
+  /** 密码变更：加密后存储（safeStorage，与 API/连接密码策略一致，磁盘不落明文） */
+  const handlePasswordChange = (value: string) => {
+    setPassword(value);
+    if (!value) {
+      set(SettingKeys.PROXY_PASSWORD, '');
+      return;
+    }
+    void window.yolen
+      .encryptSecret(value)
+      .then((cipher) => set(SettingKeys.PROXY_PASSWORD, cipher))
+      .catch(() => set(SettingKeys.PROXY_PASSWORD, value));
+  };
 
   return (
     <div className="settings-section">
@@ -32,8 +68,7 @@ export function ProxySettings() {
         </div>
 
         <div className={`setting-fields${enabled ? '' : ' disabled'}`}>
-          <label className="setting-field">
-            <span className="setting-field-label">服务器地址</span>
+          <FormField label="服务器地址">
             <input
               type="text"
               className="text-input"
@@ -42,9 +77,8 @@ export function ProxySettings() {
               disabled={!enabled}
               onChange={(e) => set(SettingKeys.PROXY_HOST, e.target.value)}
             />
-          </label>
-          <label className="setting-field">
-            <span className="setting-field-label">端口</span>
+          </FormField>
+          <FormField label="端口">
             <input
               type="number"
               className="text-input"
@@ -55,9 +89,8 @@ export function ProxySettings() {
               disabled={!enabled}
               onChange={(e) => set(SettingKeys.PROXY_PORT, Number(e.target.value) || 0)}
             />
-          </label>
-          <label className="setting-field">
-            <span className="setting-field-label">用户名（可选）</span>
+          </FormField>
+          <FormField label="用户名（可选）">
             <input
               type="text"
               className="text-input"
@@ -66,18 +99,17 @@ export function ProxySettings() {
               disabled={!enabled}
               onChange={(e) => set(SettingKeys.PROXY_USERNAME, e.target.value)}
             />
-          </label>
-          <label className="setting-field">
-            <span className="setting-field-label">密码（可选）</span>
+          </FormField>
+          <FormField label="密码（可选）">
             <input
               type="password"
               className="text-input"
               placeholder="••••••••"
               value={password}
               disabled={!enabled}
-              onChange={(e) => set(SettingKeys.PROXY_PASSWORD, e.target.value)}
+              onChange={(e) => handlePasswordChange(e.target.value)}
             />
-          </label>
+          </FormField>
         </div>
       </Card>
 

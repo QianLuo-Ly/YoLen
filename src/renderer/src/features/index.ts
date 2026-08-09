@@ -1,6 +1,8 @@
 import { terminalModule } from './terminal';
 import { databaseModule } from './database';
 import { apiClientModule } from './api-client';
+import { mqModule } from './mq';
+import { k8sModule } from './k8s';
 import { settingsModule } from './settings';
 import type { ModuleMeta } from './types';
 
@@ -12,6 +14,8 @@ export const MODULES: ModuleMeta[] = [
   terminalModule,
   databaseModule,
   apiClientModule,
+  mqModule,
+  k8sModule,
   settingsModule
 ];
 

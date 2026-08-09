@@ -16,10 +16,18 @@ export function AboutSettings() {
   const [info, setInfo] = useState<AppInfo | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     window.yolen
       .getAppInfo()
-      .then(setInfo)
-      .catch(() => setInfo(null));
+      .then((v) => {
+        if (!cancelled) setInfo(v);
+      })
+      .catch(() => {
+        if (!cancelled) setInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   return (

@@ -59,10 +59,20 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onCloseOthers, onC
   return (
     <div className="tab-bar">
       {tabs.map((tab) => (
-        <button
+        <div
           key={tab.id}
+          role="tab"
+          tabIndex={0}
+          aria-selected={tab.id === activeId}
+          aria-label={tab.description ? `${tab.label} · ${tab.description}` : tab.label}
           className={`tab-item${tab.id === activeId ? ' active' : ''}`}
           onClick={() => onActivate(tab.id)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onActivate(tab.id);
+            }
+          }}
           onContextMenu={(e) => openMenu(e, tab.id)}
           title={tab.description ? `${tab.label} · ${tab.description}` : tab.label}
         >
@@ -70,18 +80,18 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onCloseOthers, onC
           <span className="tab-label">{tab.label}</span>
           {tab.badge && <span className="tab-badge">[{tab.badge}]</span>}
           {tab.description && <span className="tab-desc">{tab.description}</span>}
-          <span
+          <button
+            type="button"
             className="tab-close"
-            role="button"
-            title="关闭"
+            aria-label={`关闭 ${tab.label}`}
             onClick={(e) => {
               e.stopPropagation();
               onClose(tab.id);
             }}
           >
             ×
-          </span>
-        </button>
+          </button>
+        </div>
       ))}
 
       {menu && (

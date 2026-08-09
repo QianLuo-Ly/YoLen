@@ -1,5 +1,7 @@
-import { app, shell, BrowserWindow } from 'electron';
+import { app, shell, BrowserWindow, Menu } from 'electron';
+import type { MenuItemConstructorOptions } from 'electron';
 import { join } from 'path';
+import { isTrustedUrl } from './ipc/trust';
 
 /** 解析应用图标路径：dev 读项目根 build/，打包后读 resources 目录（extraResources 注入） */
 function resolveIconPath(): string {
@@ -52,12 +54,40 @@ export function createMainWindow(): BrowserWindow {
 
   // 顶层导航防护：只允许加载应用自身页面（dev server / 打包产物），
   // 防止渲染层被诱导导航到任意站点后 preload API 注入到陌生 origin
+  // （严格同源比较，避免 `localhost:5199.evil.com` 这类前缀伪造绕过）
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    const devUrl = process.env['ELECTRON_RENDERER_URL'];
-    const allowed = devUrl ? url.startsWith(devUrl) : url.startsWith('file://');
-    if (!allowed) {
+    if (!isTrustedUrl(url)) {
       event.preventDefault();
     }
+  });
+
+  // 右键编辑菜单：Electron 默认不显示原生右键菜单，导致输入框无法右键粘贴/复制。
+  // 这里为可编辑控件（input/textarea/contenteditable）与选中文本补标准编辑菜单
+  // （撤销/重做/剪切/复制/粘贴/全选，按 editFlags 精确控制可用态）。
+  // 渲染层业务右键菜单（侧边栏/表格/终端/tab 等）均已调用 preventDefault，
+  // 不会触发本事件（Chromium 行为），因此不会出现双菜单冲突。
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const editable = params.isEditable;
+    const hasSelection = (params.selectionText ?? '').trim().length > 0;
+    if (!editable && !hasSelection) return;
+    const { editFlags } = params;
+    const template: MenuItemConstructorOptions[] = [];
+    if (editable) {
+      template.push(
+        { role: 'undo', enabled: editFlags.canUndo },
+        { role: 'redo', enabled: editFlags.canRedo },
+        { type: 'separator' },
+        { role: 'cut', enabled: editFlags.canCut },
+        { role: 'copy', enabled: editFlags.canCopy },
+        { role: 'paste', enabled: editFlags.canPaste },
+        { type: 'separator' },
+        { role: 'selectAll', enabled: editFlags.canSelectAll }
+      );
+    } else if (editFlags.canCopy) {
+      // 非可编辑区域选中了文本：仅提供复制（canCopy 为 false 时不弹禁用项）
+      template.push({ role: 'copy' });
+    }
+    Menu.buildFromTemplate(template).popup({ window: mainWindow });
   });
 
   // 开发模式走 electron-vite dev server，生产模式加载打包产物

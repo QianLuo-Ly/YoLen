@@ -41,6 +41,8 @@ export const IpcChannels = {
   DB_LIST_DATABASES: 'db:list-databases',
   /** 列出数据库下的表 */
   DB_LIST_TABLES: 'db:list-tables',
+  /** 列出数据库下的 schema（PostgreSQL / SQL Server；MySQL 等无 schema 概念返回空） */
+  DB_LIST_SCHEMAS: 'db:list-schemas',
   /** 列出表的字段（名称 / 类型 / 注释） */
   DB_LIST_FIELDS: 'db:list-fields',
   /** 获取表注释（标签栏展示用） */
@@ -90,7 +92,73 @@ export const IpcChannels = {
   /** SFTP：删除远程文件/目录 */
   SFTP_DELETE: 'sftp:delete',
   /** SFTP：新建远程目录 */
-  SFTP_MKDIR: 'sftp:mkdir'
+  SFTP_MKDIR: 'sftp:mkdir',
+  /** 测试消息队列连接 */
+  MQ_TEST: 'mq:test',
+  /** 下载消息队列驱动（用户点击触发；从官方 npm registry 下载） */
+  MQ_ENSURE_DRIVER: 'mq:ensure-driver',
+  /** 列出已安装的消息队列驱动 */
+  MQ_LIST_DRIVERS: 'mq:list-drivers',
+  /** 建立消息队列连接（连接常驻主进程，按 id 管理） */
+  MQ_CONNECT: 'mq:connect',
+  /** 查询消息队列连接是否已建立 */
+  MQ_IS_CONNECTED: 'mq:is-connected',
+  /** 断开消息队列连接 */
+  MQ_DISCONNECT: 'mq:disconnect',
+  /** 列出连接下的队列/主题/交换机 */
+  MQ_LIST_DESTINATIONS: 'mq:list-destinations',
+  /** 拉取最近 N 条消息（tail） */
+  MQ_TAIL: 'mq:tail',
+  /** 发送消息 */
+  MQ_PUBLISH: 'mq:publish',
+  /** 清空队列消息（purge；仅 RabbitMQ 支持） */
+  MQ_PURGE: 'mq:purge',
+  /** 删除单条消息（内容匹配，滚动遍历；仅 RabbitMQ 支持） */
+  MQ_DELETE_MESSAGE: 'mq:delete-message',
+  /** 列出交换机绑定（仅 RabbitMQ 支持） */
+  MQ_LIST_BINDINGS: 'mq:list-bindings',
+  /** 绑定队列到交换机（仅 RabbitMQ 支持） */
+  MQ_BIND_QUEUE: 'mq:bind-queue',
+  /** 解除队列与交换机的绑定（仅 RabbitMQ 支持） */
+  MQ_UNBIND_QUEUE: 'mq:unbind-queue',
+  /** 创建队列（仅 RabbitMQ 支持） */
+  MQ_CREATE_QUEUE: 'mq:create-queue',
+  /** 删除队列（仅 RabbitMQ 支持） */
+  MQ_DELETE_QUEUE: 'mq:delete-queue',
+  /** 创建交换机（仅 RabbitMQ 支持） */
+  MQ_CREATE_EXCHANGE: 'mq:create-exchange',
+  /** 删除交换机（仅 RabbitMQ 支持） */
+  MQ_DELETE_EXCHANGE: 'mq:delete-exchange',
+  /** MQ 事件推送（连接被服务端断开等，主进程 → 渲染层） */
+  MQ_EVENT: 'mq:event',
+  /** 下载 Kubernetes 驱动（用户点击触发；从官方 npm registry 下载） */
+  K8S_ENSURE_DRIVER: 'k8s:ensure-driver',
+  /** 检查 Kubernetes 驱动是否已安装 */
+  K8S_DRIVER_READY: 'k8s:driver-ready',
+  /** 读取 kubeconfig 中的上下文列表 */
+  K8S_LIST_CONTEXTS: 'k8s:list-contexts',
+  /** 切换当前上下文 */
+  K8S_SET_CONTEXT: 'k8s:set-context',
+  /** 获取集群信息（版本/server） */
+  K8S_CLUSTER_INFO: 'k8s:cluster-info',
+  /** 列出命名空间 */
+  K8S_LIST_NAMESPACES: 'k8s:list-namespaces',
+  /** 列出 Pod */
+  K8S_LIST_PODS: 'k8s:list-pods',
+  /** 列出 Deployment */
+  K8S_LIST_DEPLOYMENTS: 'k8s:list-deployments',
+  /** 列出 Service */
+  K8S_LIST_SERVICES: 'k8s:list-services',
+  /** 读取 Pod 日志 */
+  K8S_POD_LOGS: 'k8s:pod-logs',
+  /** 删除 Pod */
+  K8S_DELETE_POD: 'k8s:delete-pod',
+  /** 保存内容区背景图片（dataURL → userData/background.<ext>），返回可加载的协议 URL */
+  BG_SAVE: 'bg:save',
+  /** 移除内容区背景图片 */
+  BG_REMOVE: 'bg:remove',
+  /** 读取当前背景图片 URL（无则 null） */
+  BG_GET: 'bg:get'
 } as const;
 
 /** 应用信息：运行时信息 + 应用版本 */

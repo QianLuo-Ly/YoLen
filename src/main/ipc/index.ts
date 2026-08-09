@@ -15,6 +15,10 @@ import { registerSseHandlers } from './handlers/sse';
 import { registerDatabaseHandlers } from './handlers/db';
 import { registerSshHandlers } from './handlers/ssh';
 import { registerStoreHandlers } from './handlers/store';
+import { registerMqHandlers } from './handlers/mq';
+import { registerK8sHandlers } from './handlers/k8s';
+import { getBackground, removeBackground, saveBackground } from './handlers/bg';
+import { installIpcTrustGuard } from './trust';
 
 /** 收集应用信息（版本 / 平台 / 运行时版本） */
 function collectAppInfo(): AppInfo {
@@ -58,6 +62,8 @@ async function readChangelog(): Promise<AppChangelogResult> {
  * 通道名与类型定义见 src/shared/types/ipc.ts。
  */
 export function registerIpcHandlers(): void {
+  // 所有 IPC 通道统一要求可信来源（应用自身渲染层），防 XSS/恶意导航滥用
+  installIpcTrustGuard();
   ipcMain.handle(IpcChannels.APP_GET_INFO, () => collectAppInfo());
   ipcMain.handle(IpcChannels.APP_GET_CHANGELOG, () => readChangelog());
   // Windows 系统窗口按钮 overlay 配色跟随主题（macOS 为红绿灯按钮，无需处理）
@@ -77,6 +83,12 @@ export function registerIpcHandlers(): void {
   registerDatabaseHandlers();
   registerSshHandlers();
   registerStoreHandlers();
+  registerMqHandlers();
+  registerK8sHandlers();
+  // 内容区背景图片（保存 dataURL / 移除 / 读取当前 URL）
+  ipcMain.handle(IpcChannels.BG_SAVE, (_event, dataUrl: string) => saveBackground(dataUrl));
+  ipcMain.handle(IpcChannels.BG_REMOVE, () => removeBackground());
+  ipcMain.handle(IpcChannels.BG_GET, () => getBackground());
 
   // TODO: 按模块注册更多 ipcMain.handle(...)
 }

@@ -18,10 +18,28 @@ import {
   type DbQueryOptions,
   type DbQueryResult,
   type DbTableCommentResult,
+  type EsWritePayload,
   type EsWriteResult,
   type KeyValuePair,
   type MongoWriteOp,
+  type MongoWritePayload,
   type MongoWriteResult,
+  type MqBinding,
+  type MqConnectResult,
+  type MqConnectionConfig,
+  type MqDeleteResult,
+  type MqDestination,
+  type MqEvent,
+  type MqExchangeType,
+  type MqKind,
+  type MqPublishResult,
+  type MqTailResult,
+  type K8sActionResult,
+  type K8sClusterInfo,
+  type K8sContext,
+  type K8sDeploymentSummary,
+  type K8sPodSummary,
+  type K8sServiceSummary,
   type SshConnectResult,
   type SshConnectionConfig,
   type SshEvent,
@@ -48,6 +66,13 @@ export const api = {
   /** 获取更新日志（CHANGELOG.md 内容） */
   getChangelog: (): Promise<AppChangelogResult> =>
     ipcRenderer.invoke(IpcChannels.APP_GET_CHANGELOG),
+  /** 保存内容区背景图片（dataURL → userData 文件），返回可加载的协议 URL */
+  saveBackground: (dataUrl: string): Promise<string> =>
+    ipcRenderer.invoke(IpcChannels.BG_SAVE, dataUrl),
+  /** 移除内容区背景图片 */
+  removeBackground: (): Promise<void> => ipcRenderer.invoke(IpcChannels.BG_REMOVE),
+  /** 读取当前背景图片 URL（yolen-bg://bg，无则 null） */
+  getBackground: (): Promise<string | null> => ipcRenderer.invoke(IpcChannels.BG_GET),
   /** 更新 Windows 系统窗口按钮 overlay 配色（跟随主题切换） */
   setTitleBarTheme: (colors: TitleBarThemeColors): Promise<void> =>
     ipcRenderer.invoke(IpcChannels.WINDOW_SET_TITLEBAR_THEME, colors),
@@ -81,7 +106,11 @@ export const api = {
     return () => ipcRenderer.removeListener(IpcChannels.WS_EVENT, handler);
   },
   /** 建立 SSE 连接（主进程 fetch 流式转发，规避 CORS；connectionId 供多面板区分） */
-  connectSse: (url: string, headers: KeyValuePair[], connectionId: string): Promise<{ ok: boolean }> =>
+  connectSse: (
+    url: string,
+    headers: KeyValuePair[],
+    connectionId: string
+  ): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke(IpcChannels.SSE_CONNECT, url, headers, connectionId),
   /** 关闭 SSE 连接 */
   closeSse: (connectionId: string): Promise<void> =>
@@ -95,7 +124,7 @@ export const api = {
   /** 测试数据库连接 */
   testDb: (config: DbConnectionConfig): Promise<DbConnectResult> =>
     ipcRenderer.invoke(IpcChannels.DB_TEST, config),
-  /** 下载/就绪数据库驱动到统一管理目录 */
+  /** 下载数据库驱动（用户点击触发；从官方 npm registry 下载） */
   ensureDbDriver: (kind: DbKind): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IpcChannels.DB_ENSURE_DRIVER, kind),
   /** 列出已安装的数据库驱动 */
@@ -106,6 +135,9 @@ export const api = {
   /** 列出数据库下的表 */
   listDbTables: (id: string, database: string): Promise<DbListResult> =>
     ipcRenderer.invoke(IpcChannels.DB_LIST_TABLES, id, database),
+  /** 列出数据库下的 schema（PostgreSQL / SQL Server；无 schema 概念的类型返回空） */
+  listDbSchemas: (id: string, database: string): Promise<DbListResult> =>
+    ipcRenderer.invoke(IpcChannels.DB_LIST_SCHEMAS, id, database),
   /** 列出表的字段（名称 / 类型 / 注释）；schema 仅 PostgreSQL 使用 */
   listDbFields: (
     id: string,
@@ -128,9 +160,9 @@ export const api = {
   /** 加密敏感字符串（连接密码，safeStorage） */
   encryptSecret: (plain: string): Promise<string> =>
     ipcRenderer.invoke(IpcChannels.DB_ENCRYPT_SECRET, plain),
-  /** 解密敏感字符串 */
-  decryptSecret: (value: string): Promise<string> =>
-    ipcRenderer.invoke(IpcChannels.DB_DECRYPT_SECRET, value),
+  /** 解密敏感字符串（key 为存储用途白名单，防越权还原连接密码） */
+  decryptSecret: (key: string, value: string): Promise<string> =>
+    ipcRenderer.invoke(IpcChannels.DB_DECRYPT_SECRET, key, value),
   /** 建立数据库连接（连接常驻主进程） */
   connectDb: (config: DbConnectionConfig): Promise<DbConnectResult> =>
     ipcRenderer.invoke(IpcChannels.DB_CONNECT, config),
@@ -148,7 +180,7 @@ export const api = {
     op: MongoWriteOp,
     db: string,
     collection: string,
-    payload: unknown
+    payload: MongoWritePayload
   ): Promise<MongoWriteResult> =>
     ipcRenderer.invoke(IpcChannels.DB_MONGO_WRITE, id, op, db, collection, payload),
   /** Elasticsearch 文档写操作（index / update / delete / deleteIndex） */
@@ -156,7 +188,7 @@ export const api = {
     id: string,
     op: 'insert' | 'update' | 'delete' | 'deleteIndex',
     index: string,
-    payload: unknown
+    payload: EsWritePayload
   ): Promise<EsWriteResult> => ipcRenderer.invoke(IpcChannels.DB_ES_WRITE, id, op, index, payload),
   /** 在已连接的数据库上执行 SQL；context 供非关系型使用（mongodb=db|collection，es=index）；options 供分页 */
   queryDb: (
@@ -209,7 +241,140 @@ export const api = {
     ipcRenderer.invoke(IpcChannels.SFTP_DELETE, connId, item),
   /** SFTP 新建远程目录 */
   sftpMkdir: (connId: string, path: string): Promise<SftpResult<null>> =>
-    ipcRenderer.invoke(IpcChannels.SFTP_MKDIR, connId, path)
+    ipcRenderer.invoke(IpcChannels.SFTP_MKDIR, connId, path),
+  /** 下载消息队列驱动（用户点击触发；从官方 npm registry 下载） */
+  ensureMqDriver: (kind: MqKind): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.MQ_ENSURE_DRIVER, kind),
+  /** 列出已安装的消息队列驱动 */
+  listMqDrivers: (): Promise<Array<{ kind: MqKind; installed: boolean }>> =>
+    ipcRenderer.invoke(IpcChannels.MQ_LIST_DRIVERS),
+  /** 测试消息队列连接 */
+  testMq: (config: MqConnectionConfig): Promise<MqConnectResult> =>
+    ipcRenderer.invoke(IpcChannels.MQ_TEST, config),
+  /** 建立消息队列连接（连接常驻主进程） */
+  connectMq: (config: MqConnectionConfig): Promise<MqConnectResult> =>
+    ipcRenderer.invoke(IpcChannels.MQ_CONNECT, config),
+  /** 查询消息队列连接是否已建立 */
+  isMqConnected: (id: string): Promise<boolean> =>
+    ipcRenderer.invoke(IpcChannels.MQ_IS_CONNECTED, id),
+  /** 断开消息队列连接 */
+  disconnectMq: (id: string): Promise<void> => ipcRenderer.invoke(IpcChannels.MQ_DISCONNECT, id),
+  /** 列出连接下的队列/主题/交换机 */
+  listMqDestinations: (id: string): Promise<{ destinations: MqDestination[]; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.MQ_LIST_DESTINATIONS, id),
+  /** 拉取最近 N 条消息 */
+  tailMq: (id: string, destination: string, count: number): Promise<MqTailResult> =>
+    ipcRenderer.invoke(IpcChannels.MQ_TAIL, id, destination, count),
+  /** 发送消息（destType 用于 RabbitMQ 区分交换机/队列目标；persist 持久化消息，仅 RabbitMQ 生效） */
+  publishMq: (
+    id: string,
+    destination: string,
+    body: string,
+    headers?: Record<string, string>,
+    key?: string,
+    destType?: 'queue' | 'exchange',
+    persist?: boolean
+  ): Promise<MqPublishResult> =>
+    ipcRenderer.invoke(
+      IpcChannels.MQ_PUBLISH,
+      id,
+      destination,
+      body,
+      headers,
+      key,
+      destType,
+      persist
+    ),
+  /** 清空队列消息（purge；仅 RabbitMQ 支持） */
+  purgeMq: (id: string, destination: string): Promise<MqPublishResult> =>
+    ipcRenderer.invoke(IpcChannels.MQ_PURGE, id, destination),
+  /** 删除单条消息（内容匹配；仅 RabbitMQ 支持） */
+  deleteMqMessage: (id: string, destination: string, body: string): Promise<MqDeleteResult> =>
+    ipcRenderer.invoke(IpcChannels.MQ_DELETE_MESSAGE, id, destination, body),
+  /** 列出交换机绑定（仅 RabbitMQ 支持） */
+  listMqBindings: (
+    id: string,
+    exchange: string
+  ): Promise<{ ok: boolean; bindings?: MqBinding[]; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.MQ_LIST_BINDINGS, id, exchange),
+  /** 绑定队列到交换机（仅 RabbitMQ 支持） */
+  bindMqQueue: (
+    id: string,
+    exchange: string,
+    queue: string,
+    routingKey: string
+  ): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.MQ_BIND_QUEUE, id, exchange, queue, routingKey),
+  /** 解除队列与交换机的绑定（仅 RabbitMQ 支持） */
+  unbindMqQueue: (
+    id: string,
+    exchange: string,
+    queue: string,
+    routingKey: string
+  ): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.MQ_UNBIND_QUEUE, id, exchange, queue, routingKey),
+  /** 创建队列（仅 RabbitMQ 支持；args 为扩展参数如 x-message-ttl / x-dead-letter-*） */
+  createMqQueue: (
+    id: string,
+    name: string,
+    opts?: { durable?: boolean; args?: Record<string, unknown> }
+  ): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.MQ_CREATE_QUEUE, id, name, opts),
+  /** 删除队列（仅 RabbitMQ 支持） */
+  deleteMqQueue: (id: string, name: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.MQ_DELETE_QUEUE, id, name),
+  /** 创建交换机（仅 RabbitMQ 支持；type 为 direct/fanout/topic/headers） */
+  createMqExchange: (
+    id: string,
+    name: string,
+    type: MqExchangeType,
+    opts?: { durable?: boolean }
+  ): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.MQ_CREATE_EXCHANGE, id, name, type, opts),
+  /** 删除交换机（仅 RabbitMQ 支持） */
+  deleteMqExchange: (id: string, name: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.MQ_DELETE_EXCHANGE, id, name),
+  /** 订阅 MQ 事件推送（连接被服务端断开等，按 connectionId 区分），返回取消订阅函数 */
+  onMqEvent: (listener: (event: MqEvent) => void): (() => void) => {
+    const handler = (_event: unknown, payload: MqEvent) => listener(payload);
+    ipcRenderer.on(IpcChannels.MQ_EVENT, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.MQ_EVENT, handler);
+  },
+  /** 下载 Kubernetes 驱动（用户点击触发；从官方 npm registry 下载） */
+  ensureK8sDriver: (): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.K8S_ENSURE_DRIVER),
+  /** 检查 Kubernetes 驱动是否已安装 */
+  isK8sDriverReady: (): Promise<boolean> => ipcRenderer.invoke(IpcChannels.K8S_DRIVER_READY),
+  /** 读取 kubeconfig 上下文列表 */
+  listK8sContexts: (): Promise<K8sContext[] | { error: string }> =>
+    ipcRenderer.invoke(IpcChannels.K8S_LIST_CONTEXTS),
+  /** 切换当前上下文 */
+  setK8sContext: (name: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.K8S_SET_CONTEXT, name),
+  /** 获取集群信息 */
+  getK8sClusterInfo: (): Promise<K8sClusterInfo> =>
+    ipcRenderer.invoke(IpcChannels.K8S_CLUSTER_INFO),
+  /** 列出命名空间 */
+  listK8sNamespaces: (): Promise<string[]> => ipcRenderer.invoke(IpcChannels.K8S_LIST_NAMESPACES),
+  /** 列出 Pod */
+  listK8sPods: (namespace: string): Promise<K8sPodSummary[]> =>
+    ipcRenderer.invoke(IpcChannels.K8S_LIST_PODS, namespace),
+  /** 列出 Deployment */
+  listK8sDeployments: (namespace: string): Promise<K8sDeploymentSummary[]> =>
+    ipcRenderer.invoke(IpcChannels.K8S_LIST_DEPLOYMENTS, namespace),
+  /** 列出 Service */
+  listK8sServices: (namespace: string): Promise<K8sServiceSummary[]> =>
+    ipcRenderer.invoke(IpcChannels.K8S_LIST_SERVICES, namespace),
+  /** 读取 Pod 日志 */
+  getK8sPodLogs: (
+    namespace: string,
+    pod: string,
+    tailLines: number
+  ): Promise<{ ok: boolean; logs?: string; error?: string }> =>
+    ipcRenderer.invoke(IpcChannels.K8S_POD_LOGS, namespace, pod, tailLines),
+  /** 删除 Pod */
+  deleteK8sPod: (namespace: string, pod: string): Promise<K8sActionResult> =>
+    ipcRenderer.invoke(IpcChannels.K8S_DELETE_POD, namespace, pod)
 } as const;
 
 export type YolenApi = typeof api;

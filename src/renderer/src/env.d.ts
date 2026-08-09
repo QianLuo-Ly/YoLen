@@ -18,16 +18,33 @@ import type {
   DbQueryOptions,
   DbQueryResult,
   DbTableCommentResult,
+  EsWritePayload,
   EsWriteResult,
   KeyValuePair,
   MongoWriteOp,
+  MongoWritePayload,
   MongoWriteResult,
+  MqConnectResult,
+  MqConnectionConfig,
+  MqDestination,
+  MqExchangeType,
+  MqKind,
+  MqPublishResult,
+  MqTailResult,
+  MqBinding,
+  K8sActionResult,
+  K8sClusterInfo,
+  K8sContext,
+  K8sDeploymentSummary,
+  K8sPodSummary,
+  K8sServiceSummary,
   SshConnectResult,
   SshConnectionConfig,
   SshEvent,
   SftpItem,
   SftpResult,
   SseEvent,
+  TitleBarThemeColors,
   WebSocketEvent
 } from '@shared/types';
 
@@ -43,6 +60,9 @@ declare global {
       };
       getAppInfo: () => Promise<AppInfo>;
       getChangelog: () => Promise<AppChangelogResult>;
+      saveBackground: (dataUrl: string) => Promise<string>;
+      removeBackground: () => Promise<void>;
+      getBackground: () => Promise<string | null>;
       setTitleBarTheme: (colors: TitleBarThemeColors) => Promise<void>;
       loadStore: (key: string) => Promise<unknown>;
       saveStore: (key: string, value: unknown) => Promise<void>;
@@ -65,6 +85,7 @@ declare global {
       listDbDrivers: () => Promise<DbKind[]>;
       listDbDatabases: (id: string) => Promise<DbListResult>;
       listDbTables: (id: string, database: string) => Promise<DbListResult>;
+      listDbSchemas: (id: string, database: string) => Promise<DbListResult>;
       listDbFields: (
         id: string,
         database: string,
@@ -84,7 +105,7 @@ declare global {
         schema?: string
       ) => Promise<DbDdlResult>;
       encryptSecret: (plain: string) => Promise<string>;
-      decryptSecret: (value: string) => Promise<string>;
+      decryptSecret: (key: string, value: string) => Promise<string>;
       connectDb: (config: DbConnectionConfig) => Promise<DbConnectResult>;
       isDbConnected: (id: string) => Promise<boolean>;
       disconnectDb: (id: string) => Promise<void>;
@@ -94,13 +115,13 @@ declare global {
         op: MongoWriteOp,
         db: string,
         collection: string,
-        payload: unknown
+        payload: MongoWritePayload
       ) => Promise<MongoWriteResult>;
       esWrite: (
         id: string,
         op: 'insert' | 'update' | 'delete' | 'deleteIndex',
         index: string,
-        payload: unknown
+        payload: EsWritePayload
       ) => Promise<EsWriteResult>;
       queryDb: (
         id: string,
@@ -124,6 +145,72 @@ declare global {
       ) => Promise<SftpResult<{ savedTo: string } | null>>;
       sftpDelete: (connId: string, item: SftpItem) => Promise<SftpResult<null>>;
       sftpMkdir: (connId: string, path: string) => Promise<SftpResult<null>>;
+      ensureMqDriver: (kind: MqKind) => Promise<{ ok: boolean; error?: string }>;
+      listMqDrivers: () => Promise<Array<{ kind: MqKind; installed: boolean }>>;
+      testMq: (config: MqConnectionConfig) => Promise<MqConnectResult>;
+      connectMq: (config: MqConnectionConfig) => Promise<MqConnectResult>;
+      isMqConnected: (id: string) => Promise<boolean>;
+      disconnectMq: (id: string) => Promise<void>;
+      listMqDestinations: (
+        id: string
+      ) => Promise<{ destinations: MqDestination[]; error?: string }>;
+      tailMq: (id: string, destination: string, count: number) => Promise<MqTailResult>;
+      publishMq: (
+        id: string,
+        destination: string,
+        body: string,
+        headers?: Record<string, string>,
+        key?: string,
+        destType?: 'queue' | 'exchange',
+        persist?: boolean
+      ) => Promise<MqPublishResult>;
+      purgeMq: (id: string, destination: string) => Promise<MqPublishResult>;
+      deleteMqMessage: (id: string, destination: string, body: string) => Promise<MqDeleteResult>;
+      listMqBindings: (
+        id: string,
+        exchange: string
+      ) => Promise<{ ok: boolean; bindings?: MqBinding[]; error?: string }>;
+      bindMqQueue: (
+        id: string,
+        exchange: string,
+        queue: string,
+        routingKey: string
+      ) => Promise<{ ok: boolean; error?: string }>;
+      unbindMqQueue: (
+        id: string,
+        exchange: string,
+        queue: string,
+        routingKey: string
+      ) => Promise<{ ok: boolean; error?: string }>;
+      createMqQueue: (
+        id: string,
+        name: string,
+        opts?: { durable?: boolean; args?: Record<string, unknown> }
+      ) => Promise<{ ok: boolean; error?: string }>;
+      deleteMqQueue: (id: string, name: string) => Promise<{ ok: boolean; error?: string }>;
+      createMqExchange: (
+        id: string,
+        name: string,
+        type: MqExchangeType,
+        opts?: { durable?: boolean }
+      ) => Promise<{ ok: boolean; error?: string }>;
+      deleteMqExchange: (id: string, name: string) => Promise<{ ok: boolean; error?: string }>;
+      onMqEvent: (listener: (event: MqEvent) => void) => () => void;
+      ensureK8sDriver: () => Promise<{ ok: boolean; error?: string }>;
+      isK8sDriverReady: () => Promise<boolean>;
+      listK8sContexts: () => Promise<K8sContext[] | { error: string }>;
+      setK8sContext: (name: string) => Promise<{ ok: boolean; error?: string }>;
+      getK8sClusterInfo: () => Promise<K8sClusterInfo>;
+      listK8sNamespaces: () => Promise<string[]>;
+      listK8sPods: (namespace: string) => Promise<K8sPodSummary[]>;
+      listK8sDeployments: (namespace: string) => Promise<K8sDeploymentSummary[]>;
+      listK8sServices: (namespace: string) => Promise<K8sServiceSummary[]>;
+      getK8sPodLogs: (
+        namespace: string,
+        pod: string,
+        tailLines: number
+      ) => Promise<{ ok: boolean; logs?: string; error?: string }>;
+      deleteK8sPod: (namespace: string, pod: string) => Promise<K8sActionResult>;
     };
   }
 }

@@ -26,6 +26,12 @@ export interface ReproduceApiPayload {
 /** 打开 SQL 控制台：在数据库模块新建一个控制台标签（detail: 连接 id） */
 export const OPEN_SQL_CONSOLE_EVENT = 'yolen:open-sql-console';
 
+/** 连接被删除事件：App 据此清理指向已删连接的表标签（detail: 连接 id） */
+export const CONNECTION_DELETED_EVENT = 'yolen:connection-deleted';
+
+/** 内容区背景图变更事件：设置页上传/移除后通知 App 刷新背景层 */
+export const BG_CHANGED_EVENT = 'yolen:bg-changed';
+
 /** 已打开的表标签（双击表后保留在顶部标签栏，可切换回看） */
 export interface TableTab {
   id: string;
@@ -45,14 +51,37 @@ export interface TableTab {
 }
 
 /**
+ * 节点 id 段编码：名称可能含 |（Redis key、PG 表名等），与 id 分隔符冲突会被 split 截断导致
+ * 打开/删除操作错对象。生成 id 时编码、解析时解码（encodeURIComponent 同时处理 % 与 |）。
+ */
+export function encodeIdPart(part: string): string {
+  return encodeURIComponent(part);
+}
+
+/** 节点 id 段解码（容错：旧缓存未编码的 id 原样返回；非法 % 序列不抛错） */
+export function decodeIdPart(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+/**
  * 从表节点 id 解析标签。格式：
  * - MySQL：table|connId|database||table（schema 段为空）
  * - PostgreSQL：table|connId|database|schema|table
+ * 各名称段在生成时经 encodeIdPart 编码，此处还原为原始名称。
  */
 export function parseTableTab(id: string): Omit<TableTab, 'id' | 'label'> | null {
   const [, connId, database, schema = '', table] = id.split('|');
   if (!connId || !database || !table) return null;
-  return { connId, database, schema, table };
+  return {
+    connId,
+    database: decodeIdPart(database),
+    schema: decodeIdPart(schema),
+    table: decodeIdPart(table)
+  };
 }
 
 /** 侧栏右键菜单项 */
@@ -60,6 +89,8 @@ export interface ContextMenuItem {
   label: string;
   /** 危险操作（删除等）用红色标示 */
   danger?: boolean;
+  /** 禁用（如驱动已安装时「下载驱动」不可点），禁用项点击不触发 */
+  disabled?: boolean;
   /** 'dialog'：点击后由 Sidebar 渲染 renderContextDialog；否则直接执行 onSelect */
   kind?: 'dialog';
   /** 同一模块多个 dialog 菜单项时用于区分（如「编辑连接」vs「新建数据库」） */

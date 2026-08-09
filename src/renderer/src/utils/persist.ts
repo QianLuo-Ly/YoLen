@@ -9,17 +9,32 @@
 const FILE_KEYS: Record<string, string> = {
   'yolen.db.connections': 'db.connections',
   'yolen.db.treeCache': 'db.treeCache',
+  'yolen.sql.history': 'db.sqlHistory',
+  'yolen.mq.connections': 'mq.connections',
   'yolen.ssh.connections': 'ssh.connections',
   'yolen.api.requests': 'api.requests',
   'yolen.api.history': 'api.history',
   'yolen.api.environments': 'api.environments',
   'yolen.api.collections': 'api.collections',
   'yolen.api.env': 'api.env',
+  'yolen.api.active-env': 'api.activeEnv',
   'yolen.settings': 'settings',
   'yolen.theme': 'theme',
   'yolen.accent': 'accent',
   'yolen.sidebarWidth': 'sidebarWidth'
 };
+
+/** 动态 key 前缀 → 主进程文件 key 前缀（如列宽记忆 yolen.db.colwidths.<connId>） */
+const FILE_KEY_PREFIXES: [string, string][] = [['yolen.db.colwidths.', 'db.colwidths.']];
+
+/** 由 localStorage key 推导主进程文件 key（静态映射优先，其次前缀映射） */
+function fileKeyOf(localKey: string): string | null {
+  if (FILE_KEYS[localKey]) return FILE_KEYS[localKey];
+  for (const [prefix, filePrefix] of FILE_KEY_PREFIXES) {
+    if (localKey.startsWith(prefix)) return filePrefix + localKey.slice(prefix.length);
+  }
+  return null;
+}
 
 /** 解析值（JSON 或原样字符串） */
 function parseValue(raw: string): unknown {
@@ -40,10 +55,37 @@ export function persistLocal(key: string, value: string): void {
   } catch {
     // localStorage 不可用（容量/隐私模式）不阻断
   }
-  const fileKey = FILE_KEYS[key];
+  const fileKey = fileKeyOf(key);
   if (fileKey) {
-    void window.yolen?.saveStore?.(fileKey, parseValue(value));
+    // 双写失败不阻断本地写入（主进程 STORE_SAVE 可能因大小限制等拒绝）
+    void window.yolen?.saveStore?.(fileKey, parseValue(value)).catch(() => undefined);
   }
+}
+
+/**
+ * 删除本地数据（localStorage + 主进程文件置 null）。
+ * 文件端必须显式置 null：否则 syncAllFromDisk 会在下次启动时把磁盘旧数据恢复回来。
+ */
+export function removePersisted(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // localStorage 不可用不阻断
+  }
+  const fileKey = fileKeyOf(key);
+  if (fileKey) void window.yolen?.saveStore?.(fileKey, null).catch(() => undefined);
+}
+
+/** 按 localStorage 前缀批量删除（动态 key，如列宽记忆 yolen.db.colwidths.<connId>），返回删除条数 */
+export function removePersistedByPrefix(prefix: string): number {
+  let removed = 0;
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(prefix)) {
+      removePersisted(key);
+      removed++;
+    }
+  }
+  return removed;
 }
 
 /**
@@ -58,7 +100,8 @@ export async function syncAllFromDisk(): Promise<void> {
       const raw = localStorage.getItem(localKey);
       if (raw !== null && raw !== '') {
         if (JSON.stringify(parseValue(raw)) !== JSON.stringify(disk)) {
-          void window.yolen?.saveStore?.(fileKey, parseValue(raw));
+          // 双写失败不阻断（主进程可能因大小限制等拒绝）
+          void window.yolen?.saveStore?.(fileKey, parseValue(raw)).catch(() => undefined);
         }
       } else if (disk !== null && disk !== undefined) {
         // 字符串（含 safeStorage 密文）必须原样写入，JSON.stringify 会加引号破坏密文前缀

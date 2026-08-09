@@ -1,14 +1,44 @@
+import { lazy, Suspense } from 'react';
 import type { ModuleMeta } from '@/features';
 import type { TableTab } from '@/features/types';
 import type { ModuleItem } from '@shared/types';
 import { TabBar } from '@/components/ui/TabBar';
 import { loadConnection } from '@/features/database/store';
 import { DbBrandIcon } from '@/features/database/components/DbBrandIcon';
-import { TableDataView } from '@/features/database/components/TableDataView';
-import { RedisKeyView } from '@/features/database/components/RedisKeyView';
-import { DocCollectionView } from '@/features/database/components/DocCollectionView';
-import { SqlConsoleView } from '@/features/database/components/SqlConsoleView';
 import { TableIcon } from '@/components/icons';
+
+// 数据库视图组件按需加载（打开表标签/控制台时才下载对应代码）
+const TableDataView = lazy(() =>
+  import('@/features/database/components/TableDataView').then((m) => ({ default: m.TableDataView }))
+);
+const RedisKeyView = lazy(() =>
+  import('@/features/database/components/RedisKeyView').then((m) => ({ default: m.RedisKeyView }))
+);
+const DocCollectionView = lazy(() =>
+  import('@/features/database/components/DocCollectionView').then((m) => ({
+    default: m.DocCollectionView
+  }))
+);
+const SqlConsoleView = lazy(() =>
+  import('@/features/database/components/SqlConsoleView').then((m) => ({
+    default: m.SqlConsoleView
+  }))
+);
+
+/** 懒加载视图的加载占位 */
+function ViewSuspense({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense
+      fallback={
+        <div className="module-page module-page--full">
+          <div className="k8s-loading">加载中…</div>
+        </div>
+      }
+    >
+      {children}
+    </Suspense>
+  );
+}
 
 interface Props {
   module: ModuleMeta;
@@ -44,24 +74,26 @@ export default function ModuleContent({
   // SQL 控制台标签：大编辑区 + 结果区（无表名标题行）
   if (activeTab?.type === 'console') {
     return (
-      <section className="module-page module-page--full">
-        <TabBar
-          tabs={tabs.map((t) => {
-            return {
-              id: t.id,
-              label: t.label,
-              description: t.comment,
-              icon: <TableIcon size={13} />
-            };
-          })}
-          activeId={activeTabId}
-          onActivate={onActivateTab}
-          onClose={onCloseTab}
-          onCloseOthers={onCloseOthers}
-          onCloseAll={onCloseAll}
-        />
-        <SqlConsoleView key={activeTab.id} connectionId={activeTab.connId} />
-      </section>
+      <ViewSuspense>
+        <section className="module-page module-page--full">
+          <TabBar
+            tabs={tabs.map((t) => {
+              return {
+                id: t.id,
+                label: t.label,
+                description: t.comment,
+                icon: <TableIcon size={13} />
+              };
+            })}
+            activeId={activeTabId}
+            onActivate={onActivateTab}
+            onClose={onCloseTab}
+            onCloseOthers={onCloseOthers}
+            onCloseAll={onCloseAll}
+          />
+          <SqlConsoleView key={activeTab.id} connectionId={activeTab.connId} />
+        </section>
+      </ViewSuspense>
     );
   }
 
@@ -70,70 +102,72 @@ export default function ModuleContent({
     const connName = conn?.name ?? '';
     const kind = conn?.kind;
     return (
-      <section className="module-page module-page--full">
-        {/* 表名标题行：当前激活表名 + 连接徽章 + 表注释（薄版，紧贴标签栏） */}
-        <header className="table-view-header">
-          <div className="table-view-title">
-            <span className="table-view-name">{activeTab.table}</span>
-            {connName && (
-              <span className={`db-kind-badge db-kind--${kind}`}>
-                {kind && <DbBrandIcon kind={kind} size={16} />}
-                {connName}
-              </span>
-            )}
-            {activeTab.comment && <span className="table-view-desc">{activeTab.comment}</span>}
-          </div>
-        </header>
-        <TabBar
-          tabs={tabs.map((t) => {
-            return {
-              id: t.id,
-              label: t.label,
-              description: t.comment,
-              icon: <TableIcon size={13} />
-            };
-          })}
-          activeId={activeTabId}
-          onActivate={onActivateTab}
-          onClose={onCloseTab}
-          onCloseOthers={onCloseOthers}
-          onCloseAll={onCloseAll}
-        />
-        {kind === 'redis' && (
-          <RedisKeyView
-            key={activeTab.id}
-            connectionId={activeTab.connId}
-            database={activeTab.database}
-            keyName={activeTab.table}
+      <ViewSuspense>
+        <section className="module-page module-page--full">
+          {/* 表名标题行：当前激活表名 + 连接徽章 + 表注释（薄版，紧贴标签栏） */}
+          <header className="table-view-header">
+            <div className="table-view-title">
+              <span className="table-view-name">{activeTab.table}</span>
+              {connName && (
+                <span className={`db-kind-badge db-kind--${kind}`}>
+                  {kind && <DbBrandIcon kind={kind} size={16} />}
+                  {connName}
+                </span>
+              )}
+              {activeTab.comment && <span className="table-view-desc">{activeTab.comment}</span>}
+            </div>
+          </header>
+          <TabBar
+            tabs={tabs.map((t) => {
+              return {
+                id: t.id,
+                label: t.label,
+                description: t.comment,
+                icon: <TableIcon size={13} />
+              };
+            })}
+            activeId={activeTabId}
+            onActivate={onActivateTab}
+            onClose={onCloseTab}
+            onCloseOthers={onCloseOthers}
+            onCloseAll={onCloseAll}
           />
-        )}
-        {kind === 'mongodb' && (
-          <DocCollectionView
-            key={activeTab.id}
-            connectionId={activeTab.connId}
-            kind="mongodb"
-            database={activeTab.database}
-            resource={activeTab.table}
-          />
-        )}
-        {kind === 'es' && (
-          <DocCollectionView
-            key={activeTab.id}
-            connectionId={activeTab.connId}
-            kind="es"
-            resource={activeTab.database}
-          />
-        )}
-        {(!kind || kind === 'mysql' || kind === 'postgres' || kind === 'mssql') && (
-          <TableDataView
-            key={activeTab.id}
-            connectionId={activeTab.connId}
-            database={activeTab.database}
-            schema={activeTab.schema}
-            table={activeTab.table}
-          />
-        )}
-      </section>
+          {kind === 'redis' && (
+            <RedisKeyView
+              key={activeTab.id}
+              connectionId={activeTab.connId}
+              database={activeTab.database}
+              keyName={activeTab.table}
+            />
+          )}
+          {kind === 'mongodb' && (
+            <DocCollectionView
+              key={activeTab.id}
+              connectionId={activeTab.connId}
+              kind="mongodb"
+              database={activeTab.database}
+              resource={activeTab.table}
+            />
+          )}
+          {kind === 'es' && (
+            <DocCollectionView
+              key={activeTab.id}
+              connectionId={activeTab.connId}
+              kind="es"
+              resource={activeTab.database}
+            />
+          )}
+          {(!kind || kind === 'mysql' || kind === 'postgres' || kind === 'mssql') && (
+            <TableDataView
+              key={activeTab.id}
+              connectionId={activeTab.connId}
+              database={activeTab.database}
+              schema={activeTab.schema}
+              table={activeTab.table}
+            />
+          )}
+        </section>
+      </ViewSuspense>
     );
   }
 

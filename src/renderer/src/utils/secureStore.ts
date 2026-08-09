@@ -1,12 +1,11 @@
+import { ENC_PREFIX } from '@shared/utils';
+
 /**
  * 敏感数据加密存储层：
- * localStorage 中保存 safeStorage 密文（enc:v1: 前缀），磁盘静态数据不可直接读取；
+ * localStorage 中保存 safeStorage 密文（enc: 前缀，常量见 shared/utils.ts），磁盘静态数据不可直接读取；
  * 内存缓存保证同步读性能。启动时 initSecureStore() 预解密 + 迁移旧明文。
  * 写入时同步更新缓存、异步加密落盘，同时双写到主进程 userData 文件（密文）。
  */
-
-/** 密文前缀（必须与主进程 handlers/db.ts 的 ENC_PREFIX 'enc:' 一致，否则解密链路失效） */
-const PREFIX = 'enc:';
 
 /** 需要加密存储的敏感 key（localStorage key → 主进程文件 key） */
 const SECURE_KEYS: [string, string][] = [
@@ -33,11 +32,11 @@ export function initSecureStore(): Promise<void> {
     for (const [key, fileKey] of SECURE_KEYS) {
       const raw = localStorage.getItem(key);
       if (!raw) continue;
-      if (raw.startsWith(PREFIX)) {
+      if (raw.startsWith(ENC_PREFIX)) {
         // 密文 → 解密入缓存（解密失败时返回原值，不缓存以免脏数据污染）
         tasks.push(
           window.yolen
-            .decryptSecret(raw)
+            .decryptSecret(key, raw)
             .then((plain) => {
               // 解密失败时主进程原样返回；仅缓存成功解密的明文
               if (plain !== raw) {
@@ -54,7 +53,8 @@ export function initSecureStore(): Promise<void> {
             .encryptSecret(raw)
             .then((cipher) => {
               localStorage.setItem(key, cipher);
-              void window.yolen?.saveStore?.(fileKey, cipher);
+              // 双写失败不阻断（主进程可能因大小限制等拒绝）
+              void window.yolen?.saveStore?.(fileKey, cipher).catch(() => undefined);
             })
             .catch(() => undefined)
         );
@@ -71,7 +71,7 @@ export function secureGet(key: string): string | null {
   const raw = localStorage.getItem(key);
   if (raw === null || raw === '') return null;
   // 未就绪且是密文：无法同步解密（正常流程 init 先于渲染完成）
-  if (raw.startsWith(PREFIX)) return null;
+  if (raw.startsWith(ENC_PREFIX)) return null;
   return raw;
 }
 
@@ -82,13 +82,17 @@ export function secureSet(key: string, value: string): void {
   void window.yolen
     .encryptSecret(value)
     .then((cipher) => {
+      // 写回前校验：期间该 key 可能已被 secureRemove 删除或被新值覆盖，
+      // 若已变更则跳过落盘，避免删除的数据被异步写回「复活」
+      if (cache.get(key) !== value) return;
       localStorage.setItem(key, cipher);
-      if (fileKey) void window.yolen?.saveStore?.(fileKey, cipher);
+      if (fileKey) void window.yolen?.saveStore?.(fileKey, cipher).catch(() => undefined);
     })
     .catch(() => {
+      if (cache.get(key) !== value) return;
       // 加密不可用（无系统安全存储）：回退明文，不阻断功能
       localStorage.setItem(key, value);
-      if (fileKey) void window.yolen?.saveStore?.(fileKey, value);
+      if (fileKey) void window.yolen?.saveStore?.(fileKey, value).catch(() => undefined);
     });
 }
 
@@ -97,5 +101,5 @@ export function secureRemove(key: string): void {
   cache.delete(key);
   localStorage.removeItem(key);
   const fileKey = SECURE_KEYS.find(([k]) => k === key)?.[1];
-  if (fileKey) void window.yolen?.saveStore?.(fileKey, null);
+  if (fileKey) void window.yolen?.saveStore?.(fileKey, null).catch(() => undefined);
 }

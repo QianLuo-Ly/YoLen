@@ -1,5 +1,5 @@
 /** 业务模块标识：与左侧 ActivityBar 的工具一一对应 */
-export type ModuleKey = 'terminal' | 'database' | 'api' | 'settings';
+export type ModuleKey = 'terminal' | 'database' | 'api' | 'mq' | 'k8s' | 'settings';
 
 /** 连接 / 会话的状态（仅连接类模块使用） */
 export type ItemStatus = 'online' | 'offline';

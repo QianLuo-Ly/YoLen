@@ -6,3 +6,5 @@ export * from './ipc';
 export * from './api';
 export * from './db';
 export * from './terminal';
+export * from './mq';
+export * from './k8s';

@@ -30,6 +30,11 @@ function emptyTree(key: string, defaultExpanded: string[] = []): TreeState {
   return { key, expanded: new Set(defaultExpanded), loaded: {}, loading: new Set() };
 }
 
+/** 子节点是否全部为 hint（失败/未连接提示节点，id 以 hint| 开头）——不缓存，修复后可重试展开 */
+function isHintOnly(children: ModuleItem[]): boolean {
+  return children.length > 0 && children.every((c) => c.id.startsWith('hint|'));
+}
+
 /** 中间列：按当前模块展示已保存的连接 / 会话 / 设置项列表（支持树形展开、右键菜单） */
 export default function Sidebar({ module, items, selectedId, onSelect, onNew }: Props) {
   // 每个模块独立的树状态（展开/加载缓存按模块保留，切换模块不丢失）
@@ -77,7 +82,12 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
 
   const handleContextMenu = (item: ModuleItem, x: number, y: number) => {
     if (!module.contextMenuItems?.(item)?.length) return;
-    setCtxMenu({ item, x, y });
+    // 防出屏：菜单尺寸按约 160×（项数×30）估算，靠近右下角时向左/上回退
+    const menuW = 160;
+    const menuH = Math.max(40, (module.contextMenuItems(item)?.length ?? 0) * 30 + 12);
+    const safeX = Math.min(x, window.innerWidth - menuW - 8);
+    const safeY = Math.min(y, window.innerHeight - menuH - 8);
+    setCtxMenu({ item, x: Math.max(4, safeX), y: Math.max(4, safeY) });
   };
 
   const handleCtxItem = (entry: ContextMenuItem) => {
@@ -109,8 +119,9 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
         });
         try {
           const children = await loadChildren({ id: nodeId } as ModuleItem);
-          // null = 无需异步子节点（schema 等静态 children 节点），不写入缓存以免覆盖静态内容
-          if (children !== null) {
+          // null = 无需异步子节点（schema 等静态 children 节点），不写入缓存以免覆盖静态内容；
+          // hint 节点不缓存：修复配置后重载节点可重新尝试
+          if (children !== null && !isHintOnly(children)) {
             setTree((prev) => ({
               ...prev,
               loaded: { ...prev.loaded, [nodeId]: children ?? [] }
@@ -142,8 +153,9 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
       setTree((prev) => ({ ...prev, loading: new Set(prev.loading).add(item.id) }));
       try {
         const children = await module.loadChildren(item);
-        // null = 无需异步子节点（schema 等静态 children 节点），不写入缓存以免覆盖静态内容
-        if (children !== null) {
+        // null = 无需异步子节点（schema 等静态 children 节点），不写入缓存以免覆盖静态内容；
+        // hint 节点（失败/未连接提示）同样不缓存：修复配置后再次展开可重试
+        if (children !== null && !isHintOnly(children)) {
           setTree((prev) => {
             const loading = new Set(prev.loading);
             loading.delete(item.id);
@@ -220,7 +232,8 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
           {module.contextMenuItems(ctxMenu.item)?.map((entry) => (
             <button
               key={entry.label}
-              className={`ctx-menu-item${entry.danger ? ' danger' : ''}`}
+              className={`ctx-menu-item${entry.danger ? ' danger' : ''}${entry.disabled ? ' disabled' : ''}`}
+              disabled={entry.disabled}
               onClick={() => handleCtxItem(entry)}
             >
               {entry.label}
@@ -301,10 +314,10 @@ function SidebarNode({
           ) : (
             <span className="sidebar-arrow-placeholder" />
           )}
-          {module.renderItemIcon ? (
+          {/* 状态点 + 条目图标共存：有 renderItemIcon 的模块显示「状态点 + logo + 名称」，否则仅状态点 */}
+          <span className={`sidebar-status ${item.status ?? 'plain'}`} />
+          {module.renderItemIcon && (
             <span className="sidebar-item-icon">{module.renderItemIcon(item)}</span>
-          ) : (
-            <span className={`sidebar-status ${item.status ?? 'plain'}`} />
           )}
           <button
             className="sidebar-item-text-btn"
@@ -335,6 +348,20 @@ function SidebarNode({
               } else {
                 onSelect(item.id);
               }
+            }}
+            onKeyDown={(e) => {
+              // 键盘可达：叶子节点 Enter = 直接选中并打开（不等双击计时）
+              if (e.key === 'Enter' && item.selectable === false) {
+                e.preventDefault();
+                if (clickTimerRef.current !== null) {
+                  window.clearTimeout(clickTimerRef.current);
+                  clickTimerRef.current = null;
+                }
+                lastClickIdRef.current = null;
+                onSelect(item.id);
+                module.onDoubleClick?.(item);
+              }
+              // 非叶子节点保持原生 Enter 触发 click（再点已选中 → 打开）
             }}
           >
             <span className="sidebar-item-line">

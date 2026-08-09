@@ -2,12 +2,15 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import TopNav from './app/TopNav';
 import Sidebar from './app/Sidebar';
 import { Toasts } from './components/ui/Toasts';
+import { DriverDownloadModal } from './components/ui/DriverDownloadModal';
 import ModuleContent from './app/ModuleContent';
 import { MODULES } from './features';
 import { registerApiModuleLinks } from './features/api-client/link';
 import { loadConnection } from './features/database/store';
 import { persistLocal } from './utils/persist';
 import {
+  BG_CHANGED_EVENT,
+  CONNECTION_DELETED_EVENT,
   LEAF_OPEN_EVENT,
   OPEN_API_REQUEST_EVENT,
   OPEN_SQL_CONSOLE_EVENT,
@@ -27,6 +30,28 @@ export default function App() {
   // 跨模块联动注册：终端日志「复现为 API 请求」→ API 模块消费
   useEffect(() => registerApiModuleLinks(), []);
 
+  // 内容区背景图片：启动时读取，设置页上传/移除后（BG_CHANGED_EVENT）刷新
+  const [bgUrl, setBgUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      window.yolen
+        .getBackground()
+        .then((url) => {
+          if (!cancelled) setBgUrl(url);
+        })
+        .catch(() => {
+          if (!cancelled) setBgUrl(null);
+        });
+    };
+    refresh();
+    window.addEventListener(BG_CHANGED_EVENT, refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(BG_CHANGED_EVENT, refresh);
+    };
+  }, []);
+
   // 跨模块联动：数据库选中行 → 生成 API 请求 → 切换 API 模块并选中
   useEffect(() => {
     const onOpenApi = (e: Event) => {
@@ -42,6 +67,11 @@ export default function App() {
   // 多表标签页：双击表 → 加入顶部标签栏并激活
   const [tabs, setTabs] = useState<TableTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  // 最新 tabs 引用：供事件监听器读取（避免 effect 重绑与闭包过期）
+  const tabsRef = useRef<TableTab[]>([]);
+  useEffect(() => {
+    tabsRef.current = tabs;
+  }, [tabs]);
 
   // SQL 控制台：侧栏「控制台」按钮 → 新建控制台标签并激活（对齐 DataGrip Console）
   useEffect(() => {
@@ -86,6 +116,21 @@ export default function App() {
     return () => window.removeEventListener(LEAF_OPEN_EVENT, onLeafOpen);
   }, []);
 
+  // 连接被删除：清理指向该连接的表标签（避免渲染指向已删配置的失效视图）
+  useEffect(() => {
+    const onConnDeleted = (e: Event) => {
+      const connId = (e as CustomEvent<string>).detail;
+      if (!connId) return;
+      setTabs((prev) => prev.filter((t) => t.connId !== connId));
+      setActiveTabId((cur) => {
+        const current = tabsRef.current.find((t) => t.id === cur);
+        return current && current.connId === connId ? null : cur;
+      });
+    };
+    window.addEventListener(CONNECTION_DELETED_EVENT, onConnDeleted);
+    return () => window.removeEventListener(CONNECTION_DELETED_EVENT, onConnDeleted);
+  }, []);
+
   // 表注释回传：内容区连接就绪后拉取成功，更新对应标签的 comment（表名旁展示）
   useEffect(() => {
     const onComment = (e: Event) => {
@@ -100,12 +145,15 @@ export default function App() {
   const handleActivateTab = (id: string) => setActiveTabId(id);
 
   const handleCloseTab = (id: string) => {
-    setTabs((prev) => prev.filter((t) => t.id !== id));
-    setActiveTabId((cur) => {
-      if (cur !== id) return cur;
-      const idx = tabs.findIndex((t) => t.id === id);
-      const next = tabs[idx - 1] ?? tabs[idx + 1];
-      return next ? next.id : null;
+    setTabs((prev) => {
+      // updater 内计算下一个激活标签（闭包内读取最新 prev，避免同帧连关两个标签索引错位）
+      const next = prev.filter((t) => t.id !== id);
+      if (id === activeTabId) {
+        const idx = prev.findIndex((t) => t.id === id);
+        const neighbor = prev[idx - 1] ?? prev[idx + 1];
+        setActiveTabId(next.length ? (neighbor?.id ?? next[next.length - 1].id) : null);
+      }
+      return next;
     });
   };
 
@@ -143,7 +191,10 @@ export default function App() {
     const startW = sidebarWidthRef.current;
     document.body.classList.add('resizing');
     const onMove = (ev: MouseEvent) => {
-      setSidebarWidth(Math.min(560, Math.max(160, startW + (ev.clientX - startX))));
+      const next = Math.min(560, Math.max(160, startW + (ev.clientX - startX)));
+      // 同步写 ref：mouseup 立即保存时能读到最新值（useEffect 同步有渲染时序滞后）
+      sidebarWidthRef.current = next;
+      setSidebarWidth(next);
     };
     const onUp = () => {
       document.body.classList.remove('resizing');
@@ -214,6 +265,14 @@ export default function App() {
           title="拖动调整侧栏宽度"
         />
         <main className="content">
+          {/* 内容区背景图：极低透明度，仅作氛围点缀，不干扰阅读与操作 */}
+          {bgUrl && (
+            <div
+              className="content-bg"
+              style={{ backgroundImage: `url("${bgUrl}")` }}
+              aria-hidden="true"
+            />
+          )}
           <ModuleContent
             module={active}
             item={selectedItem}
@@ -229,6 +288,7 @@ export default function App() {
       </div>
       {active.NewDialog && newDialogOpen && <active.NewDialog onClose={handleDialogClose} />}
       <Toasts />
+      <DriverDownloadModal />
     </div>
   );
 }
