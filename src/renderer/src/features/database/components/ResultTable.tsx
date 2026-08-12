@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DbFieldInfo, DbQueryResult } from '@shared/types';
 import { KeyIcon } from '@/components/icons';
 import { persistLocal } from '@/utils/persist';
@@ -101,10 +101,33 @@ export function ResultTable({
       return {};
     }
   });
+  // 列顺序：初始为持久化顺序（无持久化则按查询字段序）；拖拽表头可重排；
+  // 表结构变化时由下方 displayOrder 派生自适应（过滤消失列 + 追加新列），无需 effect 同步
+  const [colOrder, setColOrder] = useState<string[] | null>(() => loadColOrder(result.fields, widthKey));
+  // 拖拽列排序进行中状态（dragField 控制源列样式，dropTarget 控制插入指示线）
+  const [dragField, setDragField] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const dragFieldRef = useRef<string | null>(null);
   const timerRef = useRef<number | null>(null);
   const resizingRef = useRef<{ field: string; startX: number; startW: number } | null>(null);
   // 字段提示浮层 DOM（位置由 mousemove 直写，避免每帧 setState 重渲染大表）
   const tipRef = useRef<HTMLDivElement | null>(null);
+
+  // 渲染列顺序：colOrder ∩ 当前字段 + 新字段追加末尾（表结构变化不错位、不丢列）
+  const displayOrder = useMemo(() => {
+    if (!colOrder) return result.fields;
+    const kept = colOrder.filter((f) => result.fields.includes(f));
+    for (const f of result.fields) {
+      if (!kept.includes(f)) kept.push(f);
+    }
+    return kept.length > 0 ? kept : result.fields;
+  }, [colOrder, result.fields]);
+
+  // 列顺序持久化（与列宽记忆同维度：widthKey 提供时才写入）
+  useEffect(() => {
+    if (!widthKey) return;
+    persistLocal(`yolen.db.colorder.${widthKey}`, JSON.stringify(displayOrder));
+  }, [displayOrder, widthKey]);
 
   // 右键菜单关闭：点击任意处 / Esc（单元格菜单与行菜单共用）
   useEffect(() => {
@@ -200,6 +223,45 @@ export function ResultTable({
     window.addEventListener('mouseup', onUp);
   };
 
+  /** 表头拖拽排序：dragstart 记录源列，drop 到目标列前 */
+  const startColDrag = (e: React.DragEvent, field: string) => {
+    dragFieldRef.current = field;
+    setDragField(field);
+    e.dataTransfer.effectAllowed = 'move';
+    try {
+      // 写入 dataTransfer 才会显示拖拽光标（Chromium 行为）
+      e.dataTransfer.setData('text/plain', field);
+    } catch {
+      // 写入失败不影响拖拽
+    }
+  };
+
+  /** 拖拽悬停：允许放置，否则浏览器显示禁止光标 */
+  const allowColDrop = (e: React.DragEvent) => {
+    if (dragFieldRef.current == null) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+  };
+
+  const endColDrag = () => {
+    dragFieldRef.current = null;
+    setDragField(null);
+    setDropTarget(null);
+  };
+
+  /** 放置：把源列插到目标列之前 */
+  const dropColDrag = (e: React.DragEvent, targetField: string) => {
+    e.preventDefault();
+    const from = dragFieldRef.current;
+    endColDrag();
+    if (!from || from === targetField) return;
+    // 基于当前显示顺序重排（displayOrder 已含最新字段集合，无并发更新源）
+    const next = displayOrder.filter((f) => f !== from);
+    const idx = next.indexOf(targetField);
+    if (idx >= 0) next.splice(idx, 0, from);
+    setColOrder(next);
+  };
+
   const copyCell = async () => {
     try {
       if (ctxCell && result.rows[ctxCell.row]) {
@@ -238,23 +300,44 @@ export function ResultTable({
   const primaryCount = fieldsInfo ? Object.values(fieldsInfo).filter((f) => f.isPrimary).length : 0;
 
   return (
-    <div className="result-table-wrap">
+    <div className="result-table-wrap" onDragOver={allowColDrop}>
       <table className="result-table">
         <thead>
           <tr>
             {/* 行号列（DataGrip 风格） */}
             <th className="result-row-num result-row-num-head" />
-            {result.fields.map((f) => {
+            {displayOrder.map((f) => {
               const info = fieldsInfo?.[f];
               const active = sort?.col === f;
+              const draggableCol = displayOrder.length > 1;
+              const isDropTarget = dropTarget === f && dragField !== null && dragField !== f;
+              const cls =
+                `${onSort ? 'result-th-sortable' : ''}` +
+                `${draggableCol ? ' result-th-draggable' : ''}` +
+                `${dragField === f ? ' result-th-dragging' : ''}` +
+                `${isDropTarget ? ' result-th-drop-target' : ''}`;
               return (
                 <th
                   key={f}
-                  className={onSort ? 'result-th-sortable' : undefined}
+                  className={cls.trim() || undefined}
                   style={colWidths[f] ? { width: colWidths[f] } : undefined}
                   tabIndex={onSort ? 0 : undefined}
                   role={onSort ? 'button' : undefined}
                   aria-sort={active ? (sort.dir === 'ASC' ? 'ascending' : 'descending') : 'none'}
+                  draggable={draggableCol}
+                  onDragStart={(e) => startColDrag(e, f)}
+                  onDragOver={(e) => {
+                    if (dragFieldRef.current == null) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dropTarget !== f) setDropTarget(f);
+                  }}
+                  onDragLeave={(e) => {
+                    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                    if (dropTarget === f) setDropTarget(null);
+                  }}
+                  onDrop={(e) => dropColDrag(e, f)}
+                  onDragEnd={endColDrag}
                   onMouseEnter={(e) => {
                     const text = fieldTip(info, primaryCount);
                     if (text) showTip(e, text);
@@ -287,6 +370,11 @@ export function ResultTable({
                     className="col-resizer"
                     onMouseDown={(e) => startResize(e, f)}
                     onClick={(e) => e.stopPropagation()}
+                    onDragStart={(e) => {
+                      // 调整列宽时不触发列拖拽排序
+                      e.stopPropagation();
+                      e.preventDefault();
+                    }}
                   />
                 </th>
               );
@@ -312,11 +400,11 @@ export function ResultTable({
                   ✕
                 </button>
               </td>
-              {result.fields.map((f, idx) => {
+              {displayOrder.map((f, idx) => {
                 const info = fieldsInfo?.[f];
                 const autoInc = info?.isAutoIncrement === true;
                 // 光标聚焦到第一个可编辑字段（自增列禁用，跳过）
-                const firstEditable = result.fields.findIndex(
+                const firstEditable = displayOrder.findIndex(
                   (ff) => fieldsInfo?.[ff]?.isAutoIncrement !== true
                 );
                 return (
@@ -363,7 +451,7 @@ export function ResultTable({
               >
                 {/* 行号（DataGrip 风格） */}
                 <td className="result-row-num">{i + 1}</td>
-                {result.fields.map((f) => {
+                {displayOrder.map((f) => {
                   // 当前单元格编辑中 → 渲染输入框
                   if (editing?.row === i && editing.field === f) {
                     return (
@@ -553,4 +641,22 @@ function fieldTip(info?: DbFieldInfo, primaryCount = 0): string | undefined {
   }
   if (info.type) parts.push(`类型：${info.type}`);
   return parts.length > 0 ? parts.join('\n') : undefined;
+}
+
+/** 读取持久化列顺序：过滤已不存在的字段，新字段追加末尾；无持久化 / 解析失败回退查询字段序 */
+function loadColOrder(fields: string[], widthKey?: string): string[] {
+  if (!widthKey) return fields;
+  try {
+    const raw = localStorage.getItem(`yolen.db.colorder.${widthKey}`);
+    if (!raw) return fields;
+    const saved = JSON.parse(raw) as unknown;
+    if (!Array.isArray(saved)) return fields;
+    const kept = saved.filter((f): f is string => typeof f === 'string' && fields.includes(f));
+    for (const f of fields) {
+      if (!kept.includes(f)) kept.push(f);
+    }
+    return kept.length > 0 ? kept : fields;
+  } catch {
+    return fields;
+  }
 }

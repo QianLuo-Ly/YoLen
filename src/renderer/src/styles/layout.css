@@ -1,0 +1,536 @@
+/* ===== 整体布局 ===== */
+
+.app {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: 40px 52px 1fr;
+  grid-template-areas:
+    'titlebar'
+    'topnav'
+    'body';
+  height: 100vh;
+  background: var(--bg-app);
+}
+
+/* 主体：侧栏 + 内容 */
+.app-body {
+  grid-area: body;
+  display: flex;
+  min-height: 0;
+  min-width: 0; /* 关键：grid 子项默认 min-width:auto，宽内容会撑破布局 */
+}
+
+/* ===== 自定义标题栏 ===== */
+
+.titlebar {
+  grid-area: titlebar;
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  background: var(--bg-titlebar);
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: var(--fg-bright);
+}
+
+.titlebar-logo {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* 标题栏内可交互元素取消拖拽 */
+.titlebar button,
+.titlebar input {
+  -webkit-app-region: no-drag;
+}
+
+/* ===== 顶部导航栏（模块切换，替代 ActivityBar） ===== */
+
+.topnav {
+  grid-area: topnav;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  background: var(--bg-titlebar);
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+}
+
+.topnav button,
+.topnav input {
+  -webkit-app-region: no-drag;
+}
+
+/* 模块导航：胶囊式 segmented；窗口窄时内部滚动，设置按钮始终可见 */
+.topnav-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg-hover);
+  border-radius: var(--radius-full);
+  overflow-x: auto; /* 窗口窄时内部滚动 */
+  scrollbar-width: none; /* 隐藏滚动条 */
+  -ms-overflow-style: none;
+  flex: 1; /* 占据剩余空间 */
+  min-width: 0;
+}
+
+.topnav-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.topnav-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  font-size: 13px;
+  color: var(--fg-dim);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+  white-space: nowrap; /* 防止文字换行 */
+  flex-shrink: 0; /* 按钮不收缩 */
+}
+
+.topnav-item svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0; /* 图标不收缩 */
+}
+
+.topnav-item:hover {
+  color: var(--fg);
+}
+
+.topnav-item.active {
+  background: var(--bg-active);
+  color: var(--fg-bright);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 右侧设置按钮：永不收缩，始终可见 */
+.topnav-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0; /* 关键：设置按钮不收缩 */
+}
+
+/* 设置按钮：与其他导航项一致的胶囊样式（含文字，明显可点） */
+.topnav-settings {
+  border: 1px solid var(--border);
+  background: var(--bg-hover);
+}
+
+.topnav-settings:hover {
+  background: var(--bg-active);
+}
+
+.topnav-settings.active {
+  background: var(--bg-active);
+  color: var(--fg-bright);
+  border-color: transparent;
+  box-shadow: var(--shadow-sm);
+}
+
+/* ===== 侧栏拖动分隔条 ===== */
+.sidebar-resizer {
+  position: relative;
+  flex-shrink: 0;
+  width: 5px;
+  margin-left: -2px;
+  cursor: col-resize;
+  z-index: 20;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.sidebar-resizer:hover,
+body.resizing .sidebar-resizer {
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* ===== 侧边栏 ===== */
+
+.sidebar {
+  background: var(--bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  /* 卡片化：留白 + 圆角，不再贴边 */
+  width: var(--sidebar-w, 240px);
+  flex-shrink: 0;
+  min-width: 160px;
+  padding: 12px 10px 12px 12px;
+  /* grid 子项默认 min-height:auto 会被内容撑破，导致列表无法滚动 */
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 侧栏内容卡片面板 */
+.sidebar-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* 头部按钮组（重新连接 + 新建），贴靠排列 */
+.sidebar-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sidebar-new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  color: var(--fg-dim);
+}
+
+.sidebar-new:hover {
+  background: var(--bg-hover);
+  color: var(--fg-bright);
+}
+
+/* 连接中的旋转反馈（重新连接按钮） */
+.sidebar-new-busy {
+  color: var(--accent);
+  cursor: wait;
+}
+
+.sidebar-new-busy svg {
+  animation: sidebar-spin 0.9s linear infinite;
+}
+
+@keyframes sidebar-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sidebar-list {
+  list-style: none;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* 侧栏空状态 */
+.sidebar-empty {
+  padding: 24px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--fg-dim);
+  text-align: center;
+}
+
+.sidebar-empty p {
+  font-size: 15px;
+}
+
+.sidebar-empty span {
+  font-size: 11px;
+}
+
+.sidebar-item-name {
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-item-subtitle {
+  font-size: 11px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* HTTP 方法彩色徽标（侧栏条目 / 方法选择） */
+.method-tag {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  padding: 0 5px;
+  margin-right: 6px;
+  border-radius: 4px;
+  vertical-align: 1px;
+}
+
+.method-get,
+.method-head {
+  color: #22c55e;
+  background: color-mix(in srgb, #22c55e 14%, transparent);
+}
+
+.method-post {
+  color: #3b82f6;
+  background: color-mix(in srgb, #3b82f6 14%, transparent);
+}
+
+.method-put {
+  color: #f59e0b;
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+}
+
+.method-patch {
+  color: #a855f7;
+  background: color-mix(in srgb, #a855f7 16%, transparent);
+}
+
+.method-delete {
+  color: #ef4444;
+  background: color-mix(in srgb, #ef4444 14%, transparent);
+}
+
+.method-options {
+  color: var(--fg-dim);
+  background: color-mix(in srgb, var(--fg-dim) 14%, transparent);
+}
+
+.method-ws {
+  color: #06b6d4;
+  background: color-mix(in srgb, #06b6d4 14%, transparent);
+}
+
+/* 请求栏方法下拉：选中方法用对应颜色渲染 */
+.request-method[data-method='GET'] .select {
+  color: #22c55e;
+}
+
+.request-method[data-method='HEAD'] .select {
+  color: var(--fg-dim);
+}
+
+.request-method[data-method='POST'] .select {
+  color: #3b82f6;
+}
+
+.request-method[data-method='PUT'] .select {
+  color: #f59e0b;
+}
+
+.request-method[data-method='PATCH'] .select {
+  color: #a855f7;
+}
+
+.request-method[data-method='DELETE'] .select {
+  color: #ef4444;
+}
+
+.request-method[data-method='OPTIONS'] .select {
+  color: var(--fg-dim);
+}
+
+/* 状态点 */
+.sidebar-status {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fg-dim);
+}
+
+.sidebar-status.online {
+  background: var(--success);
+}
+
+.sidebar-status.offline {
+  background: #8a8a8a;
+}
+
+.sidebar-status.plain {
+  background: transparent;
+}
+
+/* 条目图标（替代状态点，如数据库连接 logo） */
+.sidebar-item-icon {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  /* 与条目名称拉开一点距离 */
+  margin-right: 6px;
+  /* 图标统一亮色（白色系），暗色主题下更清晰 */
+  color: var(--fg-bright);
+  opacity: 0.9;
+}
+
+.sidebar-row.active .sidebar-item-icon {
+  color: var(--accent);
+  opacity: 1;
+}
+
+/* 右键菜单：浮层必须不透明（--bg-sidebar 为 transparent，透明会透出下方内容） */
+.ctx-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 150px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+
+.ctx-menu-item {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ctx-menu-item:hover {
+  background: var(--bg-hover);
+  color: var(--fg-bright);
+}
+
+.ctx-menu-item.danger {
+  color: var(--danger);
+}
+
+.ctx-menu-item.disabled {
+  color: var(--fg-dim);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ctx-menu-item.disabled:hover {
+  background: transparent;
+  color: var(--fg-dim);
+}
+
+.ctx-menu-item.danger:hover {
+  background: rgba(229, 83, 75, 0.12);
+  color: var(--danger-bright);
+}
+
+/* 树形节点行 */
+.sidebar-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.sidebar-row:hover {
+  background: var(--bg-hover);
+  color: var(--fg-bright);
+}
+
+/* 选中项：柔和强调底 + 主色文字（现代简洁风） */
+.sidebar-row.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.sidebar-row.active .sidebar-item-name {
+  color: var(--accent);
+}
+
+.sidebar-arrow {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-dim);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  border-radius: var(--radius-sm);
+}
+
+.sidebar-arrow:hover {
+  color: var(--fg-bright);
+  background: var(--bg-hover);
+}
+
+.sidebar-arrow-placeholder {
+  flex-shrink: 0;
+  width: 26px;
+}
+
+.sidebar-item-text-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  color: inherit;
+  padding: 0;
+}
+
+/* 名称行：徽标 + 名称横向排布（如 [GET] 请求名）；副标题仍在下方 */
+.sidebar-item-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+

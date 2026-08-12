@@ -1,0 +1,1461 @@
+/* ===== 数据库模块 ===== */
+
+/* ===== 数据库面板 · 选库 ===== */
+
+.db-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-active);
+  flex-wrap: wrap;
+}
+
+.db-pick-label {
+  font-size: 14px;
+  color: var(--fg-dim);
+}
+
+.db-pick-label b {
+  color: var(--fg-bright);
+}
+
+.db-pick-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 200px;
+}
+
+.db-pick-controls .select {
+  flex: 1;
+}
+
+.db-pick .modal-error {
+  flex-basis: 100%;
+}
+
+/* ===== 选库弹窗 ===== */
+
+.pick-db-list {
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pick-db-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pick-db-item:hover {
+  background: var(--bg-hover);
+}
+
+.pick-db-item.checked {
+  background: var(--bg-active);
+  color: var(--fg-bright);
+}
+
+/* 复选框 */
+.pick-db-checkbox {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 11px;
+  color: transparent;
+}
+
+.pick-db-item.checked .pick-db-checkbox {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+/* 系统库分区标题 */
+.pick-db-section {
+  margin-top: 10px;
+  padding: 6px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+/* 系统库右侧标识图标 */
+.pick-db-system {
+  flex-shrink: 0;
+  color: var(--fg-dim);
+  opacity: 0.7;
+}
+
+.pick-db-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 底部操作栏 */
+.pick-db-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.pick-db-count {
+  flex: 1;
+  font-size: 14px;
+  color: var(--fg-dim);
+}
+
+.pick-db-select-all {
+  border: none;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+
+.pick-db-select-all:hover {
+  background: var(--bg-hover);
+  color: var(--fg-bright);
+}
+
+/* 类型选择下拉：当前类型一行展示 logo+名称+端口，点击展开全部 */
+/* 连接串导入：标签与输入框同一行（粘贴自动触发，无按钮） */
+.conn-str-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.conn-str-row .setting-field-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.conn-str-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.kind-select-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+/* 驱动状态文字 + 下载按钮（与类型下拉同行，紧凑） */
+.kind-select-row .driver-state {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.kind-select-row .driver-state.ready {
+  color: var(--success);
+}
+
+.kind-select-row .driver-state.downloading {
+  color: var(--accent);
+}
+
+.kind-select-row .driver-ready {
+  flex-shrink: 0;
+  color: var(--success);
+  font-size: 14px;
+}
+
+.kind-select-row .driver-btn {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
+.kind-select {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.kind-select-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--fg-bright);
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.kind-select-trigger:hover,
+.kind-select-trigger.open {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.kind-select-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.kind-select-label {
+  font-weight: 600;
+}
+
+.kind-select-desc {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.kind-select-arrow {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.kind-select-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+}
+
+.kind-select-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.kind-select-item:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--fg-bright);
+}
+
+.kind-select-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 选中项行尾勾选标记，与悬停高亮区分 */
+.kind-select-item.active::after {
+  content: '✓';
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+/* 消息队列类型下拉：不要行尾勾选，纯 logo + 名称 */
+.mq-kind-item.active::after {
+  content: none;
+}
+
+.kind-select-item-desc {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+/* 驱动下载区（新建连接弹窗） */
+.driver-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-app);
+}
+
+/* 连接表单：主机/端口并排 */
+.conn-form-row {
+  display: flex;
+  gap: 10px;
+}
+
+.conn-form-host {
+  flex: 2;
+  min-width: 0;
+}
+
+.conn-form-port {
+  flex: 1;
+  min-width: 0;
+}
+
+.driver-state {
+  font-size: 14px;
+  color: var(--fg-dim);
+}
+
+.driver-state.ready {
+  color: var(--success);
+}
+
+.driver-state.downloading {
+  color: var(--warning);
+}
+
+.driver-state.error {
+  color: var(--danger);
+}
+
+/* 表数据视图：驱动未安装错误行（错误文字 + 下载按钮同行） */
+.driver-missing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.driver-missing .driver-btn {
+  margin-left: auto;
+}
+
+.driver-ready {
+  color: var(--success);
+  font-weight: 700;
+  font-size: 15px;
+}
+
+/* 驱动下载中提示框：spinner + 文案 */
+.driver-downloading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px;
+}
+
+.driver-downloading p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--fg);
+}
+
+.driver-spinner {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: sidebar-spin 0.9s linear infinite;
+}
+
+/* 测试连接成功态 */
+.modal-error.ok {
+  border-color: rgba(78, 201, 176, 0.4);
+  background: rgba(78, 201, 176, 0.08);
+  color: var(--success);
+}
+
+/* 连接面板 */
+.db-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+
+.db-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.db-connection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg-bright);
+}
+
+.db-kind {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 8px;
+  padding: 1px 8px;
+}
+
+.db-host {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.db-state {
+  margin-left: auto;
+  font-size: 14px;
+  padding: 3px 10px;
+  border-radius: 10px;
+  color: var(--fg-dim);
+  background: var(--bg-active);
+  flex-shrink: 0;
+}
+
+.db-state.connected {
+  color: var(--success);
+  background: rgba(78, 201, 176, 0.12);
+}
+
+.db-sql-area {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sql-textarea {
+  width: 100%;
+  min-height: 140px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--fg);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 10px 12px;
+  outline: none;
+  resize: vertical;
+  white-space: pre;
+}
+
+.sql-textarea:focus {
+  border-color: var(--accent);
+}
+
+.sql-textarea:disabled {
+  opacity: 0.6;
+}
+
+.db-sql-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.db-sql-hint {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.db-result-area {
+  flex: 1;
+  min-height: 200px;
+}
+
+.db-error {
+  padding: 10px 12px;
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.08);
+  color: var(--danger);
+  border-radius: 4px;
+  font-size: 14px;
+  /* 错误信息允许选中复制到剪贴板 */
+  user-select: text;
+  cursor: text;
+}
+
+/* 信息提示（如正在连接）：中性蓝灰，非错误 */
+.db-error.info {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.db-affected {
+  /* 固定在滚动容器底部（sticky bottom），滚动数据时统计条始终可见 */
+  position: sticky;
+  bottom: 0;
+  /* 横向同样固定：不设 left/right 时统计栏会随表格内容滚出视口，
+     只剩右侧一小节（用户报告：向右拖动看后面字段时「共 XX 行」栏缺失） */
+  left: 0;
+  right: 0;
+  z-index: 4;
+  background: var(--bg-content);
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--fg-dim);
+  padding: 6px 12px;
+}
+
+.result-table-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: auto;
+  /* 表数据视图内撑满剩余高度，最多不超过父级（数据多时内部滚动，不外溢） */
+  flex: 1;
+  min-height: 0;
+  max-height: 100%;
+}
+
+/* 数据区滚动条（保持可见，宽窄适中；thumb 明显可辨） */
+.result-table-wrap::-webkit-scrollbar,
+.sql-result-wrap::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.result-table-wrap::-webkit-scrollbar-track,
+.sql-result-wrap::-webkit-scrollbar-track {
+  background: color-mix(in srgb, var(--fg-dim) 10%, transparent);
+  border-radius: 5px;
+}
+
+.result-table-wrap::-webkit-scrollbar-thumb,
+.sql-result-wrap::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg-dim) 70%, transparent);
+  border-radius: 5px;
+}
+
+.result-table-wrap::-webkit-scrollbar-thumb:hover,
+.sql-result-wrap::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-dim);
+}
+
+.result-table-wrap::-webkit-scrollbar-corner,
+.sql-result-wrap::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.result-table {
+  min-width: 100%; /* 允许表格超出容器，触发横向滚动 */
+  /* sticky 表头必须 separate（collapse 下 Chrome 的 position:sticky 失效，表头会随滚动消失） */
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+
+.result-table th,
+.result-table td {
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--border);
+  /* 列线：竖线分隔列 */
+  border-right: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 单元格数据着色 */
+.cell-null {
+  color: var(--fg-dim);
+  font-style: italic;
+  opacity: 0.8;
+}
+
+.cell-number {
+  color: var(--syntax-keyword);
+}
+
+.cell-boolean {
+  color: var(--syntax-type);
+}
+
+.cell-date {
+  color: var(--syntax-number);
+}
+
+.cell-json {
+  color: var(--syntax-string);
+}
+
+/* 斑马纹 + hover */
+.result-table tbody tr {
+  transition: background var(--transition-fast);
+}
+
+.result-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+}
+
+.result-table tbody tr:hover {
+  background: var(--bg-hover);
+}
+
+.result-table th:last-child,
+.result-table td:last-child {
+  border-right: none;
+}
+
+.result-table th {
+  position: sticky;
+  top: 0;
+  z-index: 5; /* 滚动时表头盖住数据行 */
+  background: var(--bg-active);
+  color: var(--fg-bright);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 0 var(--border);
+}
+
+/* 行号列（DataGrip 风格：窄、灰、右对齐，不参与排序） */
+.result-row-num {
+  width: 34px;
+  min-width: 34px;
+  max-width: 34px;
+  text-align: right !important;
+  padding: 5px 8px 5px 2px !important;
+  color: var(--fg-dim);
+  opacity: 0.55;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  background: color-mix(in srgb, var(--bg-sidebar) 50%, transparent);
+  border-right: 1px solid var(--border) !important;
+}
+
+.result-row-num-head {
+  opacity: 1;
+  background: linear-gradient(to bottom, var(--bg-active), var(--bg-sidebar));
+}
+
+/* 主键列钥匙图标（金黄色，醒目） */
+.result-key-icon {
+  display: inline-block;
+  vertical-align: -1px;
+  margin-right: 5px;
+  color: var(--warning);
+}
+
+/* 表头排序 */
+.result-th-sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.result-th-sortable:hover {
+  background: var(--bg-hover);
+}
+
+.result-sort {
+  margin-left: 4px;
+  font-size: 10px;
+  color: var(--fg-dim);
+  opacity: 0.6;
+}
+
+.result-sort.active {
+  color: var(--accent);
+  opacity: 1;
+}
+
+/* 表头拖拽排序（按住表头拖动调整列顺序；与列宽手柄互不冲突） */
+.result-th-draggable {
+  cursor: grab;
+  user-select: none;
+}
+
+.result-th-dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+
+.result-th-drop-target {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.db-error.ok {
+  color: var(--success);
+}
+
+/* 联合主键序号角标（PK集 / PK序） */
+.result-pk {
+  position: relative;
+  display: inline-block;
+}
+
+.result-pk-order {
+  position: absolute;
+  top: -6px;
+  right: 1px;
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--accent);
+  line-height: 1;
+}
+
+/* 行选择列 / 勾选框 */
+.result-check-col {
+  width: 30px;
+  text-align: center !important;
+  user-select: none;
+}
+
+/* 可编辑单元格（双击进入编辑） */
+.result-cell-editable {
+  cursor: text;
+}
+
+.result-cell-editable:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.result-cell-editing {
+  padding: 0 !important;
+}
+
+.cell-editor {
+  width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  outline: none;
+  background: var(--bg-content);
+  color: var(--fg-bright);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.cell-editor::placeholder {
+  color: var(--fg-dim);
+  opacity: 1;
+  font-style: italic;
+}
+
+/* 行内新增行（DataGrip 风格：表格末尾可编辑新行，字段多靠横向滚动） */
+.result-row-insert {
+  background: var(--success-dim);
+}
+
+.result-row-insert .cell-editor {
+  border-color: color-mix(in srgb, var(--success) 60%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 25%, transparent);
+}
+
+.result-insert-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  min-width: 34px;
+  max-width: 34px;
+  opacity: 1;
+  text-align: center !important;
+  padding: 0 !important;
+}
+
+.insert-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.insert-action-btn:hover {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+
+.insert-action-btn.cancel:hover {
+  color: var(--danger, #f87171);
+}
+
+/* 待提交删除行（红色 + 删除线，点「提交」后生效） */
+.result-row-pending-delete {
+  background: var(--danger-dim) !important;
+}
+
+.result-row-pending-delete td {
+  color: var(--danger);
+  text-decoration: line-through;
+}
+
+.result-row-pending-delete .result-row-num {
+  opacity: 1;
+  color: var(--danger);
+}
+
+/* 待提交更新单元格（黄色，点「提交」后生效） */
+.result-cell-pending-update {
+  background: color-mix(in srgb, #fbbf24 16%, transparent);
+}
+
+/* 工具栏待提交数量徽标 */
+.toolbar-badge {
+  margin-left: 3px;
+  font-size: 10px;
+  line-height: 14px;
+  min-width: 14px;
+  padding: 0 4px;
+  border-radius: 8px;
+  text-align: center;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* 自增列输入框：禁用态，提示自动生成 */
+.result-row-insert .cell-editor:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+  border-color: var(--border);
+}
+
+.result-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 10px;
+  color: transparent;
+}
+
+.result-checkbox.checked {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.result-row-selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent) !important;
+}
+
+/* 功能按钮栏：单行紧凑（DataGrip 风格），SQL 输入框内嵌同行拉满 */
+.table-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: var(--bg-sidebar);
+}
+
+/* 表数据视图工具栏按钮加大（其余模块工具栏保持紧凑） */
+.table-toolbar .toolbar-btn {
+  width: 34px;
+  height: 32px;
+  font-size: 14px;
+}
+
+.table-toolbar .toolbar-group {
+  gap: 4px;
+}
+
+.table-toolbar .toolbar-sep {
+  margin: 0 6px;
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.toolbar-sep {
+  flex-shrink: 0;
+  width: 1px;
+  height: 14px;
+  margin: 0 8px;
+  background: var(--border);
+  opacity: 0.7;
+}
+
+.toolbar-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--fg-dim);
+  font-size: 12px;
+  border: none;
+  background: transparent;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.toolbar-btn:hover:not(:disabled) {
+  color: var(--fg-bright);
+  background: var(--bg-hover);
+}
+
+.toolbar-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.toolbar-btn.danger:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-dim);
+}
+
+.toolbar-btn.accent {
+  /* 强调色图标：数据库模块「打勾/保存」等主要操作图标统一显示为强调色 */
+  color: var(--accent);
+}
+
+.toolbar-btn.accent:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.toolbar-btn.accent:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.toolbar-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 筛选输入行（点「筛选」按钮展开；紧凑，与面板同底色） */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 8px;
+  background: var(--bg-sidebar);
+}
+
+.filter-bar-icon {
+  flex-shrink: 0;
+  color: var(--fg-dim);
+}
+
+/* SQL 输入框：与工具按钮同一行，flex 拉满剩余宽度 */
+.toolbar-sql {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sql-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--fg-bright);
+  font-size: 13px;
+  font-family: var(--font-mono);
+  outline: none;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.sql-input::placeholder {
+  color: var(--fg-dim);
+  opacity: 0.8;
+}
+
+.sql-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* SQL 查询结果区 */
+.sql-result-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.sql-result-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.sql-result-meta span {
+  font-family: var(--font-mono);
+}
+
+.sql-result-wrap .result-table-wrap {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 多语句结果：每条一个区块 */
+.sql-result-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  min-height: 0;
+}
+
+/* 单条查询结果：撑满整个展示区 */
+.sql-result-item.fill {
+  flex: 1;
+  min-height: 0;
+}
+
+.sql-result-item.fill .result-table-wrap {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.sql-result-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.sql-result-stmt {
+  font-family: var(--font-mono);
+  color: var(--fg);
+}
+
+/* 查询历史弹窗 */
+.sql-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.sql-history-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sql-history-item:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.sql-history-time {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+}
+
+/* API 请求历史弹窗 */
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.history-item:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.history-item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.history-item-name {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-item-url {
+  font-size: 11px;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-item-time {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+/* 移动到集合弹窗 */
+.move-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.move-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.move-option:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.move-option.active {
+  background: var(--bg-active, var(--bg-hover));
+  border-color: var(--accent);
+}
+
+/* 压测弹窗 */
+.load-test-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.load-test-progress-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.load-test-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s;
+}
+
+.load-test-progress-text {
+  font-size: 12px;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.load-test-result {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft, transparent);
+}
+
+.load-test-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.load-test-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.load-test-value {
+  font-size: 16px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+}
+
+.load-test-value.ok {
+  color: var(--success, #4caf50);
+}
+
+.load-test-value.err {
+  color: var(--danger, #e53935);
+}
+
+.load-test-value.accent {
+  color: var(--accent);
+}
+
+.load-test-label {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.load-test-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.load-test-status-chip {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--fg-dim);
+  background: var(--bg-hover);
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+/* 断言编辑器 */
+.tests-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.test-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.test-enabled {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.test-eq {
+  flex-shrink: 0;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+}
+
+/* 断言结果 */
+.assertion-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft, transparent);
+}
+
+.assertion-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+
+.assertion-row.passed {
+  color: var(--success, #4caf50);
+}
+
+.assertion-row.failed {
+  color: var(--danger, #e53935);
+}
+
+.assertion-mark {
+  flex-shrink: 0;
+  font-weight: 700;
+}
+
+.assertion-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assertion-actual {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.sql-history-conn {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.sql-history-sql {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ===== SQL 控制台（DataGrip Console） ===== */
+.sql-console {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+}
+
+/* 连接选择：SQL 控制台工具栏 */
+.sql-console-conn {
+  min-width: 180px;
+  font-size: 13px;
+}
+
+.sql-console-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 大编辑区：占主高度，结果区在其下方 */
+.sql-console-editor {
+  flex: 1.3;
+  min-height: 220px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-app);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.sql-console-editor:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.sql-console-editor .cm-editor {
+  font-size: 14px;
+  font-family: var(--font-mono);
+  height: 100%;
+}
+
+.sql-console-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.sql-console-editor .cm-placeholder {
+  color: var(--fg-dim);
+  opacity: 0.8;
+}
+
+/* 结果区：可滚动，单条结果撑满 */
+.sql-console-results {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+

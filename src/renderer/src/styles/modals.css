@@ -1,0 +1,300 @@
+/* ===== 模态对话框 ===== */
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 16, 0.62);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  animation: modal-fade-in 0.16s ease;
+}
+
+.modal {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px color-mix(in srgb, var(--accent) 7%, transparent);
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 96px);
+  display: flex;
+  flex-direction: column;
+  animation: modal-pop-in 0.18s var(--ease);
+}
+
+@keyframes modal-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modal-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--bg-elevated) 60%, var(--accent) 4%),
+    transparent
+  );
+}
+
+.modal-header h2 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-bright);
+  letter-spacing: 0.3px;
+}
+
+.modal-close {
+  color: var(--fg-dim);
+  font-size: 18px;
+  line-height: 1;
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+}
+
+.modal-close:hover {
+  color: var(--fg-bright);
+  background: var(--bg-hover);
+}
+
+.modal-body {
+  padding: 16px 18px 18px;
+  overflow-y: auto;
+}
+
+.modal-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+
+/* 新建类型选择卡片（横向滚动，支持扩展更多类型） */
+.kind-cards {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+/* 两步向导第一步：类型选择纵向大按钮，无需滚动 */
+.kind-cards--step {
+  flex-direction: column;
+  overflow: visible;
+  padding-bottom: 0;
+}
+
+.kind-cards--step .kind-card {
+  flex: 0 0 auto;
+  width: 100%;
+  font-size: 15px;
+  padding: 16px 18px;
+}
+
+.kind-card {
+  flex: 0 0 200px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-app);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.kind-card:hover {
+  border-color: var(--fg-dim);
+}
+
+.kind-card.active {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 18px color-mix(in srgb, var(--accent) 25%, transparent);
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--accent) 8%, var(--bg-app)),
+    var(--bg-app)
+  );
+}
+
+.kind-card-icon {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--bg-active);
+  color: var(--fg-dim);
+}
+
+/* 类型切换 tab：等宽 + 自动换行（每行内均分，全称显示） */
+.kind-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+/* 表单字段并排一行（如 HTTP 的「名称 + 方法」） */
+.setting-field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* 并排行里的下拉（方法选择）拉满所在列 */
+.setting-field-row .select {
+  width: 100%;
+}
+
+.kind-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1 1 0%; /* 拉满整行：均分剩余宽度 */
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.kind-tab:hover {
+  color: var(--fg);
+  border-color: var(--fg-dim);
+}
+
+.kind-tab.active {
+  background: var(--bg-active);
+  color: var(--fg-bright);
+  border-color: var(--accent);
+}
+
+.kind-card.active .kind-card-icon {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-active));
+}
+
+.kind-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kind-card-label {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg-bright);
+}
+
+.kind-card-desc {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  /* 统一三种类型（HTTP/WebSocket/curl）的表单高度，避免切换时弹窗忽大忽小 */
+  min-height: 208px;
+}
+
+/* 紧凑表单（如新建/重命名集合等单输入框弹窗）：不受 208px 最小高度约束 */
+.modal-form--compact {
+  min-height: 0;
+}
+
+.modal-error {
+  padding: 8px 12px;
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.08);
+  color: var(--danger);
+  border-radius: 4px;
+  font-size: 14px;
+  /* 错误信息允许选中复制到剪贴板 */
+  user-select: text;
+  cursor: text;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.btn-cancel {
+  padding: 6px 16px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--fg);
+  font-size: 14px;
+}
+
+.btn-cancel:hover {
+  border-color: var(--fg-dim);
+}
+
+.curl-textarea {
+  width: 100%;
+  min-height: 140px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--fg);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 10px 12px;
+  outline: none;
+  resize: vertical;
+  white-space: pre;
+}
+
+.curl-textarea:focus {
+  border-color: var(--accent);
+}
+

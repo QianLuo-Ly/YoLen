@@ -1,0 +1,102 @@
+/* ===== DataGrip 两段式筛选条（WHERE + ORDER BY） ===== */
+.sql-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.sql-filter-seg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 240px;
+  min-width: 180px;
+}
+
+.sql-filter-keyword {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--accent);
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+}
+
+.sql-filter-bar .table-filter {
+  font-size: 14px;
+}
+
+/* 生效中的筛选/排序摘要（可单独清除） */
+.sql-filter-active {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  font-size: 12px;
+}
+
+.sql-filter-active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-full);
+  color: var(--fg);
+  background: var(--bg-elevated);
+  font-family: var(--font-mono);
+}
+
+.sql-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--fg-dim);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.sql-filter-clear:hover {
+  color: var(--danger);
+  background: rgba(248, 113, 113, 0.12);
+}
+
+/* 消息队列品牌图标：等比缩放，方形 logo（ActiveMQ PNG）圆形裁切 */
+.mq-brand-img {
+  display: inline-block;
+  object-fit: contain;
+  flex-shrink: 0;
+  user-select: none;
+  vertical-align: middle;
+}
+
+.mq-brand-img--rounded {
+  border-radius: 50%;
+}
+
+/* 类型下拉中的"开发中"徽标 */
+.kind-select-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.5;
+  border-radius: 8px;
+  background: var(--warning-dim);
+  color: var(--warning);
+  vertical-align: middle;
+}
+

@@ -1,0 +1,167 @@
+/* ===== YoLen · 现代简洁主题（Linear/Notion 感） ===== */
+
+:root {
+  /* ── 背景层次（柔和暗色） ── */
+  --bg-app: #17171a;
+  --bg-content: #1e1e22;
+  --bg-card: #1e1e22;
+  --bg-sidebar: transparent;
+  --bg-hover: #26262b;
+  --bg-active: #2f2f36;
+  --bg-elevated: #26262b;
+  --bg-titlebar: #141416;
+  --border: #2a2a30;
+  --border-soft: rgba(42, 42, 48, 0.6);
+  --glass-bg: rgba(23, 23, 26, 0.72);
+
+  /* ── 文字 ── */
+  --fg: #e6e6e9;
+  --fg-dim: #9c9ca5; /* 次要文字：对比度 ≥4.5:1 */
+  /* JSON 语法高亮（深色主题） */
+  --tok-key: #7dd3fc;
+  --tok-string: #86efac;
+  --tok-number: #fbbf24;
+  --tok-bool: #c4b5fd;
+  --tok-null: #f87171;
+  --fg-bright: #ffffff;
+  --fg-strong: #ffffff;
+
+  /* ── 语义色 ── */
+  --success: #34d399;
+  --success-dim: rgba(52, 211, 153, 0.14);
+  --danger: #f87171;
+  --danger-bright: #ff8a80;
+  --danger-dim: rgba(248, 113, 113, 0.14);
+  --warning: #fbbf24;
+  --warning-dim: rgba(251, 191, 36, 0.12);
+  --syntax-keyword: #7dd3fc;
+  --syntax-string: #86efac;
+  --syntax-number: #fbbf24;
+  --syntax-type: #d8b4fe;
+
+  /* ── 主强调色：用户可在「设置 → 外观」自定义（localStorage: yolen.accent），默认冰蓝 ── */
+  --accent-base: #38bdf8;
+  --accent: var(--accent-base);
+  --accent-soft: color-mix(in srgb, var(--accent-base) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent-base) 45%, transparent);
+  --accent-fg: #06121f;
+  --status-bg: color-mix(in srgb, var(--accent-base) 72%, #000000);
+  --glow: 0 0 12px color-mix(in srgb, var(--accent-base) 40%, transparent);
+
+  /* ── 圆角（更大，柔和） ── */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  /* ── 阴影（更轻，Linear 感） ── */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.45);
+
+  /* ── 过渡动效 ── */
+  --ease: cubic-bezier(0.25, 0.8, 0.25, 1);
+  --transition-fast: 0.12s ease;
+  --transition: 0.18s var(--ease);
+
+  --font-ui: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: 'Cascadia Code', 'Consolas', 'Menlo', monospace;
+
+  /* ── 毛玻璃面板 ── */
+  --glass-panel: rgba(23, 23, 26, 0.55);
+  --glass-panel-strong: rgba(23, 23, 26, 0.78);
+}
+
+/* 亮色主题（柔和米白） */
+[data-theme='light'] {
+  --bg-app: #f6f6f4;
+  --bg-content: #ffffff;
+  --bg-card: #ffffff;
+  --bg-sidebar: transparent;
+  --bg-hover: #efeeeb;
+  --bg-active: #e8e7e3;
+  --bg-elevated: #ffffff;
+  --bg-titlebar: #f2f2f0;
+  --border: #e5e4e1;
+  --border-soft: rgba(229, 228, 225, 0.7);
+  --glass-bg: rgba(255, 255, 255, 0.82);
+
+  --fg: #1c1c1e;
+  --fg-dim: #63636a; /* 次要文字：浅色下也保持可读 */
+  /* JSON 语法高亮（浅色主题：加深保证对比度） */
+  --tok-key: #0369a1;
+  --tok-string: #15803d;
+  --tok-number: #b45309;
+  --tok-bool: #7c3aed;
+  --tok-null: #b91c1c;
+  --fg-bright: #101012;
+  --fg-strong: #0f0f11;
+
+  --success: #10b981;
+  --success-dim: rgba(16, 185, 129, 0.12);
+  --danger: #e5484d;
+  --danger-bright: #ef5f64;
+  --danger-dim: rgba(229, 72, 77, 0.1);
+  --warning: #d97706;
+  --warning-dim: rgba(217, 119, 6, 0.1);
+  /* 结果表格单元格语法色（浅色主题：加深保证白底可读，否则继承暗色值会看不清） */
+  --syntax-keyword: #0369a1;
+  --syntax-string: #15803d;
+  --syntax-number: #b45309;
+  --syntax-type: #7c3aed;
+
+  /* 亮色主题下主色自动加深一档，保证白底可读性 */
+  --accent: color-mix(in srgb, var(--accent-base) 62%, #075985);
+  --accent-soft: color-mix(in srgb, var(--accent-base) 12%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent-base) 40%, transparent);
+  --accent-fg: #ffffff;
+  --status-bg: color-mix(in srgb, var(--accent-base) 70%, #000000);
+  --glow: 0 0 10px color-mix(in srgb, var(--accent-base) 28%, transparent);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.12);
+
+  /* 毛玻璃面板（亮色：白色半透明） */
+  --glass-panel: rgba(255, 255, 255, 0.58);
+  --glass-panel-strong: rgba(255, 255, 255, 0.82);
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: var(--font-ui-size, 13px);
+  color: var(--fg);
+  /* DataGrip 风格：实色深灰背景，无光晕无渐变 */
+  background: var(--bg-app);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    opacity var(--transition-fast),
+    transform var(--transition-fast);
+}
+

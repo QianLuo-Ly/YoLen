@@ -1,0 +1,88 @@
+/* ===== 全局轻提示（toast）：顶部居中弹出，自动消失 ===== */
+.toast-container {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 9999;
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+  opacity: 0;
+  transform: translateY(-6px);
+  animation: toast-in 0.18s ease-out forwards;
+  pointer-events: auto;
+}
+
+.toast-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.toast-message {
+  white-space: nowrap;
+  /* body 全局 user-select:none，toast 需恢复文本可选（便于复制报错信息） */
+  user-select: text;
+}
+
+/* 成功：绿边框 + 绿图标 + 淡绿背景 */
+.toast-success {
+  color: var(--success);
+  background: var(--success-dim);
+  border: 1px solid var(--success);
+}
+
+/* 失败：红边框 + 红图标 + 淡红背景 */
+.toast-error {
+  color: var(--danger);
+  background: var(--danger-dim);
+  border: 1px solid var(--danger);
+}
+
+@keyframes toast-in {
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.table-filter {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--fg);
+  font-size: 13px;
+  font-family: var(--font-mono);
+  outline: none;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.table-filter::placeholder {
+  color: var(--fg-dim);
+  opacity: 0.85;
+}
+
+.table-filter:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+

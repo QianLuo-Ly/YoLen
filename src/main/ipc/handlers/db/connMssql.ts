@@ -1,0 +1,104 @@
+import { quoteIdent } from '@shared/utils';
+import type { DbConnectionConfig } from '@shared/types';
+import { loadDriver, normalizeRows, resolvePassword, type ActiveConnection } from './util';
+
+/** mssql Request 的最小链式类型（input 返回自身，支持连续绑定参数） */
+interface MssqlRequest {
+  input(name: string, value: unknown): MssqlRequest;
+  query(sqlStr: string): Promise<{
+    recordset?: Record<string, unknown>[];
+    rowsAffected?: number[];
+  }>;
+}
+
+/**
+ * 创建 SQL Server 连接（mssql 驱动）：query 为 SQL 字符串，库与表用系统表列出。
+ * 模式与 mysql/pg 一致（loadDriver + 强类型 cast 到具体 driver 形态）。
+ */
+export async function createMssqlConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
+  const driver = loadDriver('mssql') as {
+    connect: (cfg: Record<string, unknown>) => Promise<{
+      request: () => MssqlRequest;
+      on: (ev: string, fn: (e: Error) => void) => void;
+      close: () => Promise<void>;
+    }>;
+  };
+  const password = config.password ? resolvePassword(config.password) : undefined;
+  const pool = await driver.connect({
+    server: config.host,
+    port: config.port,
+    user: config.user || undefined,
+    password,
+    database: 'master',
+    // encrypt 随配置切换：云端强制加密（Azure SQL）须 encrypt:true，否则连接被拒；自签名证书一律放行
+    options: { encrypt: Boolean(config.ssl), trustServerCertificate: true },
+    connectionTimeout: 10_000,
+    requestTimeout: 30_000
+  });
+  // 监听连接池异步错误，防主进程崩溃
+  pool.on('error', (err: Error) => {
+    console.error(`[mssql] 连接池错误（${config.name ?? config.host}）:`, err?.message ?? err);
+  });
+  return {
+    kind: 'mssql',
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    // 记录加密配置：编辑连接后幂等比较发现差异 → 断开重建使新配置生效
+    ssl: Boolean(config.ssl),
+    close: () => pool.close(),
+    ping: async () => {
+      await pool.request().query('SELECT 1');
+    },
+    query: async (sqlStr, params) => {
+      let req = pool.request();
+      if (params) {
+        params.forEach((p, i) => {
+          req = req.input(`p${i}`, p);
+        });
+      }
+      const result = await req.query(sqlStr);
+      // mssql：SELECT 返回 recordset（行集），其他返回 rowsAffected
+      if (Array.isArray(result.recordset) && result.recordset.length > 0) {
+        const rows = result.recordset as Record<string, unknown>[];
+        const keys = new Set<string>();
+        rows.forEach((r) => Object.keys(r).forEach((k) => keys.add(k)));
+        return normalizeRows(rows, [...keys]);
+      }
+      return {
+        fields: [],
+        rows: [],
+        rowCount: result.rowsAffected?.[0] ?? 0
+      };
+    },
+    listDatabases: async () => {
+      const r = await pool
+        .request()
+        .query(
+          "SELECT name FROM sys.databases WHERE name NOT IN ('master','tempdb','model','msdb') ORDER BY name"
+        );
+      return ((r.recordset ?? []) as { name: string }[]).map((x) => x.name);
+    },
+    listTables: async (database) => {
+      // 不执行 USE 切换（连接池会串库）；返回 "schema|table" 格式（与 PG 一致），
+      // 前端 parseTableEntries 按 | 解析出真实 schema（默认 dbo），避免回退 public 导致表打不开
+      const dbRef = quoteIdent('mssql', database);
+      // 表 + 视图（视图用 DROP VIEW 删除，树中与表同级展示）
+      const r = await pool.request().query(
+        `SELECT s.name AS SCHEMA_NAME, t.name AS TABLE_NAME
+           FROM ${dbRef}.sys.tables t
+           JOIN ${dbRef}.sys.schemas s ON s.schema_id = t.schema_id
+           WHERE t.is_ms_shipped = 0
+         UNION ALL
+         SELECT s.name AS SCHEMA_NAME, v.name AS TABLE_NAME
+           FROM ${dbRef}.sys.views v
+           JOIN ${dbRef}.sys.schemas s ON s.schema_id = v.schema_id
+           WHERE v.is_ms_shipped = 0
+         ORDER BY SCHEMA_NAME, TABLE_NAME`
+      );
+      return ((r.recordset ?? []) as { SCHEMA_NAME: string; TABLE_NAME: string }[]).map(
+        (x) => `${x.SCHEMA_NAME}|${x.TABLE_NAME}`
+      );
+    }
+  };
+}

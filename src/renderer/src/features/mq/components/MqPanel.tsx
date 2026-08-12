@@ -3,14 +3,15 @@ import type { MqBinding, MqConnectionConfig, MqDestination, MqExchangeType, MqMe
 import { mqKindMeta } from '@shared/types';
 import { getCurrentConnectionId, setCurrentConnectionId } from '../store';
 import { showToast } from '@/utils/toast';
-import { ExchangeIcon, QueueIcon, RefreshIcon, SendIcon } from '@/components/icons';
-import { Toolbar, ToolbarButton, ToolbarGroup } from '@/components/ui/Toolbar';
 import { formatDateTime } from '@/utils/format';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
 import { MqBrandIcon } from './MqBrandIcon';
+import { MqDestList } from './MqDestList';
+import { MqSendForm } from './MqSendForm';
+
 
 interface Props {
   connection: MqConnectionConfig;
@@ -69,11 +70,6 @@ export function MqPanel({ connection }: Props) {
   const [sendPersist, setSendPersist] = useState(false);
   // 当前选中的目的地（复合键 `${type}:${name}`：队列与交换机允许同名，仅用 name 会误判类型）
   const selectedDest = destinations.find((d) => `${d.type}:${d.name}` === selected);
-  /** 复合键辅助：目的地类型 + 名称 */
-  const destKey = (d: { type: string; name: string }): string => `${d.type}:${d.name}`;
-  // 分组展示：队列/主题（消息落点）与交换机（路由节点）语义不同，分开更清晰
-  const queueDests = destinations.filter((d) => d.type !== 'exchange');
-  const exchangeDests = destinations.filter((d) => d.type === 'exchange');
   // 清空队列确认弹窗目标（非 null 时显示）
   const [purgeTarget, setPurgeTarget] = useState<string | null>(null);
   // 交换机绑定管理（选中交换机时展示）
@@ -545,152 +541,18 @@ export function MqPanel({ connection }: Props) {
 
       {/* 资源操作工具栏（与数据库表数据视图同风格：透明图标按钮 + hover 提示） */}
       {connected && (
-        <Toolbar>
-          <ToolbarGroup>
-            <ToolbarButton
-              icon={RefreshIcon}
-              title="刷新队列/主题列表"
-              disabled={loadingList}
-              onClick={() => void loadDestinations()}
-            />
-            {connection.kind === 'rabbitmq' && (
-              <>
-                <ToolbarButton
-                  icon={QueueIcon}
-                  title="新建队列"
-                  onClick={() => setShowCreateQueue(true)}
-                />
-                <ToolbarButton
-                  icon={ExchangeIcon}
-                  title="新建交换机"
-                  onClick={() => setShowCreateExchange(true)}
-                />
-              </>
-            )}
-          </ToolbarGroup>
-        </Toolbar>
-      )}
-
-      {/* 目的地列表：队列/主题与交换机分组展示 */}
-      {connected && (
-        <div className="mq-dest-list">
-          {destinations.length === 0 && !loadingList && (
-            <EmptyState variant="hint" title="暂无队列/主题，可在下方输入名称直接收发" />
-          )}
-          {exchangeDests.length > 0 && (
-            <div className="mq-dest-group">
-              <span className="mq-dest-group-title">交换机</span>
-              <div className="mq-dest-chips">
-                {exchangeDests.map((d) => (
-                  <div
-                    key={destKey(d)}
-                    role="button"
-                    tabIndex={0}
-                    className={`mq-dest-chip${selected === destKey(d) ? ' active' : ''}`}
-                    onClick={() => selectExchange(d.name)}
-                    onKeyDown={(e) => {
-                      // 内嵌按钮（删除/DLQ）自身的键盘事件不交给外层处理，避免误选中
-                      if (e.target !== e.currentTarget) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        selectExchange(d.name);
-                      }
-                    }}
-                    aria-pressed={selected === destKey(d)}
-                    title={`交换机：${d.name}（点击选中，可向交换机发送消息）`}
-                  >
-                    <span className="mq-dest-type">X</span>
-                    <span className="mq-dest-name">{d.name}</span>
-                    {d.exchangeType && (
-                      <span className="mq-dest-xtype" title={`交换机类型：${d.exchangeType}`}>
-                        {d.exchangeType}
-                      </span>
-                    )}
-                    {d.name.startsWith('amq.') && (
-                      <span className="mq-dest-builtin" title="RabbitMQ 内置交换机，不可删除">
-                        内置
-                      </span>
-                    )}
-                    {connection.kind === 'rabbitmq' && !d.name.startsWith('amq.') && (
-                      <button
-                        className="mq-dest-del"
-                        title={`删除交换机 ${d.name}（不可恢复）`}
-                        onClick={(e) => {
-                          e.stopPropagation(); // 阻止 chip 的选中行为
-                          setDeleteTarget({ type: 'exchange', name: d.name });
-                        }}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {queueDests.length > 0 && (
-            <div className="mq-dest-group">
-              <span className="mq-dest-group-title">
-                {queueDests.some((d) => d.type === 'topic')
-                  ? queueDests.some((d) => d.type === 'queue')
-                    ? '队列 / 主题'
-                    : '主题'
-                  : '队列'}
-              </span>
-              <div className="mq-dest-chips">
-                {queueDests.map((d) => (
-                  <div
-                    key={destKey(d)}
-                    role="button"
-                    tabIndex={0}
-                    className={`mq-dest-chip${selected === destKey(d) ? ' active' : ''}`}
-                    onClick={() => void handleTail(d.name, d.type)}
-                    onKeyDown={(e) => {
-                      // 内嵌按钮（删除/DLQ）自身的键盘事件不交给外层处理，避免误选中
-                      if (e.target !== e.currentTarget) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        void handleTail(d.name, d.type);
-                      }
-                    }}
-                    aria-pressed={selected === destKey(d)}
-                    title={`${d.type === 'queue' ? '队列' : '主题'}：${d.name}（点击拉取消息）`}
-                  >
-                    <span className="mq-dest-type">{d.type === 'queue' ? 'Q' : 'T'}</span>
-                    <span className="mq-dest-name">{d.name}</span>
-                    {d.messageCount !== undefined && (
-                      <span className="mq-dest-count">{d.messageCount}</span>
-                    )}
-                    {d.dlq && (
-                      <button
-                        className="mq-dest-dlq"
-                        title={`死信：被拒/过期消息转发到交换机 ${d.dlq}${d.dlqRoutingKey ? `（路由键 ${d.dlqRoutingKey}）` : ''}，点击查看死信交换机`}
-                        onClick={(e) => {
-                          e.stopPropagation(); // 阻止 chip 的拉取行为
-                          selectExchange(d.dlq!);
-                        }}
-                      >
-                        DLQ
-                      </button>
-                    )}
-                    {connection.kind === 'rabbitmq' && (
-                      <button
-                        className="mq-dest-del"
-                        title={`删除队列 ${d.name}（不可恢复）`}
-                        onClick={(e) => {
-                          e.stopPropagation(); // 阻止 chip 的拉取行为
-                          setDeleteTarget({ type: 'queue', name: d.name });
-                        }}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        <MqDestList
+          destinations={destinations}
+          loadingList={loadingList}
+          isRabbit={connection.kind === 'rabbitmq'}
+          selectedKey={selected}
+          onRefresh={() => void loadDestinations()}
+          onCreateQueue={() => setShowCreateQueue(true)}
+          onCreateExchange={() => setShowCreateExchange(true)}
+          onSelectExchange={selectExchange}
+          onTail={(name, type) => void handleTail(name, type)}
+          onDelete={setDeleteTarget}
+        />
       )}
 
       {/* 消息区 */}
@@ -815,70 +677,26 @@ export function MqPanel({ connection }: Props) {
           </div>
 
           {/* 发送区 */}
-          <div className="mq-send">
-            <div className="mq-send-row">
-              <input
-                className="text-input mq-send-target"
-                value={sendTarget}
-                placeholder="目标队列/主题名"
-                spellCheck={false}
-                onChange={(e) => setSendTarget(e.target.value)}
-              />{' '}
-              <input
-                className="text-input mq-send-key"
-                value={sendKey}
-                placeholder="key（可选）"
-                spellCheck={false}
-                onChange={(e) => setSendKey(e.target.value)}
-              />
-            </div>
-            {selectedDest?.type === 'exchange' && (
-              <div className="mq-send-hint">
-                目标为交换机：消息按 key（路由键）转发，需队列已绑定该交换机，否则会被丢弃
-              </div>
-            )}
-            <textarea
-              className="mq-send-body"
-              value={sendBody}
-              placeholder={'消息内容（JSON 或文本）'}
-              spellCheck={false}
-              onChange={(e) => setSendBody(e.target.value)}
-            />
-            <div className="mq-send-row">
-              {connection.kind === 'rabbitmq' && (
-                <label
-                  className="mq-send-persist"
-                  title="持久化消息在 broker 重启后保留（需目标队列为 durable）"
-                >
-                  <input
-                    type="checkbox"
-                    checked={sendPersist}
-                    onChange={(e) => setSendPersist(e.target.checked)}
-                  />
-                  持久化
-                </label>
-              )}
-              <input
-                className="text-input mq-send-headers"
-                value={sendHeaders}
-                placeholder="自定义头，如 priority=high,source=yolen（可选）"
-                spellCheck={false}
-                onChange={(e) => setSendHeaders(e.target.value)}
-              />
-              <button
-                className="btn-send accent"
-                disabled={sending}
-                onClick={() => void handlePublish()}
-              >
-                <SendIcon size={14} /> {sending ? '发送中…' : '发送'}
-              </button>
-            </div>
-            {sendError && <div className="db-error">{sendError}</div>}
-          </div>
+          <MqSendForm
+            isExchange={selectedDest?.type === 'exchange'}
+            isRabbit={connection.kind === 'rabbitmq'}
+            sendTarget={sendTarget}
+            sendKey={sendKey}
+            sendBody={sendBody}
+            sendHeaders={sendHeaders}
+            sendPersist={sendPersist}
+            sending={sending}
+            sendError={sendError}
+            onTargetChange={setSendTarget}
+            onKeyChange={setSendKey}
+            onBodyChange={setSendBody}
+            onHeadersChange={setSendHeaders}
+            onPersistChange={setSendPersist}
+            onPublish={() => void handlePublish()}
+          />
         </div>
       )}
 
-      {/* 清空队列确认弹窗 */}
       {purgeTarget && (
         <ConfirmActionModal
           title="清空队列"

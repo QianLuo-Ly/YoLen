@@ -24,8 +24,11 @@ const FILE_KEYS: Record<string, string> = {
   'yolen.sidebarWidth': 'sidebarWidth'
 };
 
-/** 动态 key 前缀 → 主进程文件 key 前缀（如列宽记忆 yolen.db.colwidths.<connId>） */
-const FILE_KEY_PREFIXES: [string, string][] = [['yolen.db.colwidths.', 'db.colwidths.']];
+/** 动态 key 前缀 → 主进程文件 key 前缀（如列宽/列顺序记忆 yolen.db.colwidths.<connId>） */
+const FILE_KEY_PREFIXES: [string, string][] = [
+  ['yolen.db.colwidths.', 'db.colwidths.'],
+  ['yolen.db.colorder.', 'db.colorder.']
+];
 
 /** 由 localStorage key 推导主进程文件 key（静态映射优先，其次前缀映射） */
 function fileKeyOf(localKey: string): string | null {

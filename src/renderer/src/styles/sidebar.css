@@ -1,0 +1,144 @@
+/* ===== 侧栏驱动状态区（数据库模块） ===== */
+
+.driver-section {
+  padding: 8px 14px 4px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.driver-section-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+.driver-status-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--fg);
+}
+
+.driver-status-icon {
+  display: flex;
+  align-items: center;
+}
+
+.driver-status-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.driver-status-dot {
+  font-size: 15px;
+  color: var(--fg-dim);
+}
+
+.driver-status-dot.ready {
+  color: var(--success);
+}
+
+/* ===== API 侧栏工具区（历史 / 环境变量） ===== */
+
+.sidebar-extra {
+  display: flex;
+  gap: 6px;
+  padding: 0 12px 10px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.sidebar-extra-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-active);
+  color: var(--fg-dim);
+  font-size: 12px;
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.sidebar-extra-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+/* 收藏按钮激活态（星标点亮） */
+.sidebar-item-action.active,
+.sidebar-item-action.active:hover {
+  color: var(--warning);
+}
+
+/* ===== 环境变量编辑 ===== */
+
+.modal-desc {
+  font-size: 12px;
+  color: var(--fg-dim);
+  margin-bottom: 12px;
+  line-height: 1.6;
+}
+
+.modal-desc code {
+  font-family: var(--font-mono);
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.env-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+/* 环境切换行（多环境弹窗） */
+.env-header {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.env-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.env-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 2px;
+}
+
+.env-row {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 30px;
+  gap: 8px;
+  align-items: center;
+}
+
+.env-row.env-head {
+  font-size: 11px;
+  color: var(--fg-dim);
+  padding: 0 2px;
+}
+
