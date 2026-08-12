@@ -11,6 +11,9 @@ Thumbs.db
 .vscode/
 .idea/
 
+# 本机环境偏好（npm 镜像等，不进入仓库）
+/.npmrc
+
 # Reasonix 工具数据（会话记录等，不进入仓库）
 /.reasonix/
 
