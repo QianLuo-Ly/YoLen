@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { AppInfo } from '@shared/types';
+import type { AppInfo, UpdateCheckResult } from '@shared/types';
 import { Card } from '@/components/ui/Card';
+import { DownloadIcon } from '@/components/icons';
 import appIcon from '@/assets/icon.png';
 
 const TECH_STACK = [
@@ -11,9 +12,14 @@ const TECH_STACK = [
   { name: 'electron-builder', desc: '打包分发' }
 ] as const;
 
-/** 关于页：版本信息 / 技术栈 / 许可 */
+/** 检查更新状态机：空闲 / 检查中 / 已是最新 / 有新版 / 失败 */
+type UpdateState = 'idle' | 'checking' | 'latest' | 'update' | 'error';
+
+/** 关于页：版本信息 / 更新检查 / 技术栈 / 许可 */
 export function AboutSettings() {
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const [updateState, setUpdateState] = useState<UpdateState>('idle');
+  const [update, setUpdate] = useState<UpdateCheckResult | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -29,6 +35,34 @@ export function AboutSettings() {
       cancelled = true;
     };
   }, []);
+
+  /** 手动检查更新（结果展示在当前卡片，失败显示错误与重试） */
+  const handleCheckUpdate = async () => {
+    setUpdateState('checking');
+    const result = await window.yolen.checkUpdate();
+    setUpdate(result);
+    setUpdateState(result.ok ? (result.hasUpdate ? 'update' : 'latest') : 'error');
+  };
+
+  /** 打开下载页（version.json 的 url 或 Gitee releases 页兜底） */
+  const handleDownload = () => {
+    if (update?.url) void window.yolen.openUpdatePage(update.url);
+  };
+
+  const statusText = (): string => {
+    switch (updateState) {
+      case 'checking':
+        return '正在检查更新…';
+      case 'latest':
+        return `已是最新版本 v${update?.latestVersion ?? ''}`;
+      case 'update':
+        return `发现新版本 v${update?.latestVersion ?? ''}（当前 v${info?.version ?? '—'}）`;
+      case 'error':
+        return `检查失败：${update?.error ?? '网络异常'}`;
+      default:
+        return `当前版本 v${info?.version ?? '—'}，点击按钮检查 Gitee 上的新版本`;
+    }
+  };
 
   return (
     <div className="settings-section">
@@ -63,6 +97,40 @@ export function AboutSettings() {
             <span className="about-value">{info?.versions.node ?? '—'}</span>
           </div>
         </div>
+      </Card>
+
+      <Card title="检查更新">
+        <div className="setting-row">
+          <div className="setting-row-text">
+            <span className="setting-row-title">YoLen 更新</span>
+            <span className="setting-row-desc">{statusText()}</span>
+          </div>
+          <button
+            className="update-check-btn"
+            onClick={handleCheckUpdate}
+            disabled={updateState === 'checking'}
+          >
+            {updateState === 'checking' ? '检查中…' : '检查更新'}
+          </button>
+        </div>
+        {updateState === 'update' && update?.notes && (
+          <p className="update-notes">{update.notes}</p>
+        )}
+        {updateState === 'update' && (
+          <div className="update-actions">
+            <button className="update-download-btn" onClick={handleDownload}>
+              <DownloadIcon size={14} strokeWidth={2} />
+              去下载 v{update?.latestVersion}
+            </button>
+          </div>
+        )}
+        {updateState === 'error' && (
+          <div className="update-actions">
+            <button className="update-check-btn" onClick={handleCheckUpdate}>
+              重试
+            </button>
+          </div>
+        )}
       </Card>
 
       <Card title="技术栈">

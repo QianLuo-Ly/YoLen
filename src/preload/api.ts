@@ -47,6 +47,7 @@ import {
   type SftpResult,
   type SseEvent,
   type TitleBarThemeColors,
+  type UpdateCheckResult,
   type WebSocketEvent
 } from '@shared/types';
 
@@ -66,6 +67,11 @@ export const api = {
   /** 获取更新日志（CHANGELOG.md 内容） */
   getChangelog: (): Promise<AppChangelogResult> =>
     ipcRenderer.invoke(IpcChannels.APP_GET_CHANGELOG),
+  /** 检查更新（Gitee version.json 比对版本号；失败返回 ok=false，不抛异常） */
+  checkUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke(IpcChannels.APP_CHECK_UPDATE),
+  /** 打开更新下载页（系统默认浏览器，主进程校验 http/https） */
+  openUpdatePage: (url: string): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.APP_OPEN_UPDATE_PAGE, url),
   /** 保存内容区背景图片（dataURL → userData 文件），返回可加载的协议 URL */
   saveBackground: (dataUrl: string): Promise<string> =>
     ipcRenderer.invoke(IpcChannels.BG_SAVE, dataUrl),

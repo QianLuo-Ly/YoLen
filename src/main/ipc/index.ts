@@ -18,6 +18,7 @@ import { registerStoreHandlers } from './handlers/store';
 import { registerMqHandlers } from './handlers/mq';
 import { registerK8sHandlers } from './handlers/k8s';
 import { getBackground, removeBackground, saveBackground } from './handlers/bg';
+import { checkUpdate, openUpdatePage } from './handlers/updater';
 import { installIpcTrustGuard } from './trust';
 
 /** 收集应用信息（版本 / 平台 / 运行时版本） */
@@ -89,4 +90,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IpcChannels.BG_SAVE, (_event, dataUrl: string) => saveBackground(dataUrl));
   ipcMain.handle(IpcChannels.BG_REMOVE, () => removeBackground());
   ipcMain.handle(IpcChannels.BG_GET, () => getBackground());
+  // 检查更新（Gitee version.json 比对）与打开下载页（仅 http/https）
+  ipcMain.handle(IpcChannels.APP_CHECK_UPDATE, () => checkUpdate());
+  ipcMain.handle(IpcChannels.APP_OPEN_UPDATE_PAGE, (_event, url: string) => openUpdatePage(url));
 }

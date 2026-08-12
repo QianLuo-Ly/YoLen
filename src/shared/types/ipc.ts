@@ -6,6 +6,10 @@ export const IpcChannels = {
   APP_GET_INFO: 'app:get-info',
   /** 获取更新日志（CHANGELOG.md 内容） */
   APP_GET_CHANGELOG: 'app:get-changelog',
+  /** 检查更新（拉取 Gitee 上 version.json 比对版本号） */
+  APP_CHECK_UPDATE: 'app:check-update',
+  /** 打开更新下载页（系统浏览器，主进程校验 http/https） */
+  APP_OPEN_UPDATE_PAGE: 'app:open-update-page',
   /** 更新 Windows 系统窗口按钮 overlay 配色（跟随主题切换） */
   WINDOW_SET_TITLEBAR_THEME: 'window:set-titlebar-theme',
   // 通用键值存储（主进程 userData 文件，跨端口/打包后持久）
@@ -170,5 +174,22 @@ export interface AppInfo extends RuntimeInfo {
 export interface AppChangelogResult {
   ok: boolean;
   content: string;
+  error?: string;
+}
+
+/**
+ * 检查更新结果。
+ * ok=false 表示拉取/解析 version.json 失败（网络不可达、格式错误等），
+ * hasUpdate=true 时 url 为下载页直链（version.json 提供，缺失则用默认发布页）。
+ */
+export interface UpdateCheckResult {
+  ok: boolean;
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  /** 本次更新说明（version.json 的 notes 字段，可为空） */
+  notes?: string;
+  /** 下载页地址（version.json 的 url 字段，可为空） */
+  url?: string;
   error?: string;
 }

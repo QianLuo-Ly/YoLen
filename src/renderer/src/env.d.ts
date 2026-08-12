@@ -45,6 +45,7 @@ import type {
   SftpResult,
   SseEvent,
   TitleBarThemeColors,
+  UpdateCheckResult,
   WebSocketEvent
 } from '@shared/types';
 
@@ -60,6 +61,8 @@ declare global {
       };
       getAppInfo: () => Promise<AppInfo>;
       getChangelog: () => Promise<AppChangelogResult>;
+      checkUpdate: () => Promise<UpdateCheckResult>;
+      openUpdatePage: (url: string) => Promise<void>;
       saveBackground: (dataUrl: string) => Promise<string>;
       removeBackground: () => Promise<void>;
       getBackground: () => Promise<string | null>;

@@ -5,6 +5,7 @@ import { Toasts } from './components/ui/Toasts';
 import { DriverDownloadModal } from './components/ui/DriverDownloadModal';
 import ModuleContent from './app/ModuleContent';
 import { MODULES } from './features';
+import { showToast } from './utils/toast';
 import { registerApiModuleLinks } from './features/api-client/link';
 import { loadConnection } from './features/database/store';
 import { persistLocal } from './utils/persist';
@@ -29,6 +30,30 @@ export default function App() {
 
   // 跨模块联动注册：终端日志「复现为 API 请求」→ API 模块消费
   useEffect(() => registerApiModuleLinks(), []);
+
+  // 启动静默检查更新：24h 内不重复请求；有新版本仅 toast 轻提示（不弹窗打扰）。
+  // 网络失败静默（不记录时间，下次启动重试）；完整状态展示在「设置 → 关于」页
+  useEffect(() => {
+    const LAST_CHECK_KEY = 'yolen.lastUpdateCheckAt';
+    const last = Number(localStorage.getItem(LAST_CHECK_KEY));
+    if (Number.isFinite(last) && Date.now() - last < 24 * 60 * 60 * 1000) return;
+    let cancelled = false;
+    window.yolen
+      .checkUpdate()
+      .then((result) => {
+        if (cancelled) return;
+        localStorage.setItem(LAST_CHECK_KEY, String(Date.now()));
+        if (result.ok && result.hasUpdate) {
+          showToast(`发现新版本 v${result.latestVersion}，可在「设置 → 关于」中下载`);
+        }
+      })
+      .catch(() => {
+        // 检查失败静默降级：不提示、不记录时间，下次启动再试
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 内容区背景图片：启动时读取，设置页上传/移除后（BG_CHANGED_EVENT）刷新
   const [bgUrl, setBgUrl] = useState<string | null>(null);
