@@ -3,19 +3,8 @@ import type { DbFieldInfo, DbKind, DbQueryResult } from '@shared/types';
 import { ResultTable, type RowAction } from './ResultTable';
 import { DdlModal } from './DdlModal';
 import { ExportModal } from './ExportModal';
-import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSep } from '@/components/ui/Toolbar';
-
-import {
-  CheckIcon,
-  CloseIcon,
-  CodeIcon,
-  CopyIcon,
-  DownloadIcon,
-  LinkIcon,
-  PlusIcon,
-  RefreshIcon,
-  TrashIcon
-} from '@/components/icons';
+import { TableDataViewFilter } from './TableDataViewFilter';
+import { TableDataViewToolbar } from './TableDataViewToolbar';
 import {
   buildDeleteSql,
   buildWhereClause,
@@ -711,173 +700,62 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   return (
     <div className="table-view">
       {/* 功能按钮栏：透明工具条，图标按钮，分组分隔（Toolbar 组件统一尺寸） */}
-      <Toolbar>
-        <ToolbarGroup>
-          <ToolbarButton
-            icon={RefreshIcon}
-            title="刷新数据"
-            disabled={refreshing || !ready}
-            onClick={() => void handleRefresh()}
-          />
-          <ToolbarButton
-            icon={PlusIcon}
-            title="新增数据（提交后生效）"
-            disabled={!ready}
-            onClick={() => {
-              setError(null);
-              setInsertValues({});
-              setInsertMode(true);
-            }}
-          />
-          <ToolbarButton
-            icon={TrashIcon}
-            variant="danger"
-            title="标记删除选中行（提交后生效）"
-            disabled={!ready || committing || selectedRows.size === 0}
-            onClick={handleToggleDelete}
-          />
-        </ToolbarGroup>
-        <ToolbarSep />
-        <ToolbarGroup>
-          <ToolbarButton
-            icon={CheckIcon}
-            variant="accent"
-            title="提交所有更改（写入数据库）"
-            disabled={pendingCount === 0 || committing}
-            badge={pendingCount > 0 ? pendingCount : undefined}
-            onClick={() => void handleCommit()}
-          />
-          <ToolbarButton
-            icon={CloseIcon}
-            title="回滚所有待提交更改"
-            disabled={pendingCount === 0}
-            onClick={handleRollback}
-          />
-        </ToolbarGroup>
-        <ToolbarSep />
-        <ToolbarGroup>
-          <ToolbarButton
-            icon={CodeIcon}
-            title="查看建表语句 (DDL)"
-            disabled={!ready || ddlLoading}
-            onClick={() => void handleOpenDdl()}
-          />
-          <ToolbarButton
-            icon={DownloadIcon}
-            title="导出数据"
-            disabled={!ready || !result}
-            onClick={() => setExportOpen(true)}
-          />
-          <ToolbarButton
-            icon={CopyIcon}
-            title="复制当前查询 SQL（含筛选/排序）"
-            disabled={!ready}
-            onClick={() => void handleCopySql()}
-          />
-        </ToolbarGroup>
-        <ToolbarSep />
-        <ToolbarGroup>
-          <ToolbarButton
-            icon={LinkIcon}
-            variant="accent"
-            title="生成 API 请求（跨模块联动）"
-            disabled={!ready || !result}
-            onClick={handleToApi}
-          />
-        </ToolbarGroup>
-      </Toolbar>
+      <TableDataViewToolbar
+        refreshing={refreshing}
+        ready={ready}
+        committing={committing}
+        pendingCount={pendingCount}
+        hasSelection={selectedRows.size > 0}
+        ddlLoading={ddlLoading}
+        hasResult={result !== null}
+        onRefresh={() => void handleRefresh()}
+        onInsert={() => {
+          setError(null);
+          setInsertValues({});
+          setInsertMode(true);
+        }}
+        onToggleDelete={handleToggleDelete}
+        onCommit={() => void handleCommit()}
+        onRollback={handleRollback}
+        onOpenDdl={() => void handleOpenDdl()}
+        onExport={() => setExportOpen(true)}
+        onCopySql={() => void handleCopySql()}
+        onToApi={handleToApi}
+      />
 
       {/* DataGrip 两段式筛选：WHERE + ORDER BY（回车提交生效，仅限查询当前表数据） */}
-      <div className="sql-filter-bar">
-        <div className="sql-filter-seg">
-          <span className="sql-filter-keyword">WHERE</span>
-          <input
-            className="table-filter"
-            list="sql-where-cols"
-            value={whereDraft}
-            placeholder="条件，如 id = 1 或 name LIKE '%张%'（回车生效）"
-            spellCheck={false}
-            onChange={(e) => setWhereDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') submitWhere();
-              else if (e.key === 'Escape') {
-                setWhereDraft('');
-                setFilter('');
-                setSqlError(null);
-              }
-            }}
-          />
-        </div>
-        <div className="sql-filter-seg">
-          <span className="sql-filter-keyword">ORDER BY</span>
-          <input
-            className="table-filter"
-            list="sql-order-cols"
-            value={orderByDraft}
-            placeholder="如 id DESC, created_at（回车生效）"
-            spellCheck={false}
-            onChange={(e) => setOrderByDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') submitOrderBy();
-              else if (e.key === 'Escape') {
-                setOrderByDraft('');
-                setSqlOrderBy('');
-                setSqlError(null);
-              }
-            }}
-          />
-        </div>
-        {/* 列名补全（基于当前表字段，DataGrip 风格轻提示） */}
-        <datalist id="sql-where-cols">
-          {Object.keys(fieldsInfo).map((c) => (
-            <option key={c} value={c} />
-          ))}
-        </datalist>
-        <datalist id="sql-order-cols">
-          {Object.keys(fieldsInfo).map((c) => (
-            <option key={c} value={c} />
-          ))}
-        </datalist>
-      </div>
-
-      {/* 生效中的筛选/排序摘要（可单独清除） */}
-      {(filter || sqlOrderBy) && (
-        <div className="sql-filter-active">
-          {filter && (
-            <span className="sql-filter-active-chip">
-              WHERE {filter}
-              <button
-                className="sql-filter-clear"
-                title="清除 WHERE 条件"
-                onClick={() => {
-                  setFilter('');
-                  setWhereDraft('');
-                  setSqlError(null);
-                }}
-              >
-                ×
-              </button>
-            </span>
-          )}
-          {sqlOrderBy && (
-            <span className="sql-filter-active-chip">
-              ORDER BY {sqlOrderBy}
-              <button
-                className="sql-filter-clear"
-                title="清除排序"
-                onClick={() => {
-                  setSqlOrderBy('');
-                  setOrderByDraft('');
-                  setSqlError(null);
-                }}
-              >
-                ×
-              </button>
-            </span>
-          )}
-        </div>
-      )}
-      {sqlError && <div className="db-error">{sqlError}</div>}
+      <TableDataViewFilter
+        whereDraft={whereDraft}
+        orderByDraft={orderByDraft}
+        filter={filter}
+        sqlOrderBy={sqlOrderBy}
+        sqlError={sqlError}
+        fieldsInfo={fieldsInfo}
+        onWhereChange={setWhereDraft}
+        onOrderByChange={setOrderByDraft}
+        onSubmitWhere={submitWhere}
+        onSubmitOrderBy={submitOrderBy}
+        onWhereEscape={() => {
+          setWhereDraft('');
+          setFilter('');
+          setSqlError(null);
+        }}
+        onOrderByEscape={() => {
+          setOrderByDraft('');
+          setSqlOrderBy('');
+          setSqlError(null);
+        }}
+        onClearWhere={() => {
+          setFilter('');
+          setWhereDraft('');
+          setSqlError(null);
+        }}
+        onClearOrderBy={() => {
+          setSqlOrderBy('');
+          setOrderByDraft('');
+          setSqlError(null);
+        }}
+      />
 
       {connecting && <div className="db-error info">正在连接 {connection?.name ?? '数据库'}…</div>}
       {notice && <div className="db-error ok">{notice}</div>}

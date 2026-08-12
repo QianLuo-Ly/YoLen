@@ -1,0 +1,45 @@
+/* ===== 全局错误边界（main.tsx ErrorBoundary） ===== */
+.app-crash {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  height: 100vh;
+  padding: 24px;
+  text-align: center;
+  color: var(--fg);
+}
+.app-crash h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+.app-crash-msg {
+  max-width: 560px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--danger);
+  user-select: text;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* 键盘焦点可见性：仅键盘导航显示（鼠标点击不显示，避免干扰） */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* 结果表截断提示行 */
+.result-truncated {
+  padding: 10px 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-dim);
+  background: var(--bg-app);
+  cursor: help;
+}

@@ -1,0 +1,539 @@
+/* ===== 消息队列面板 ===== */
+.mq-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.mq-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.mq-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.mq-kind {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.mq-conn {
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mq-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 队列/主题列表（纵向分组：队列与交换机分开展示） */
+.mq-dest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--bg-app);
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+/* 分组块：标题行 + 横向 chips */
+.mq-dest-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mq-dest-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-dim);
+}
+
+.mq-dest-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 交换机类型标签（direct/topic/fanout/headers） */
+.mq-dest-xtype {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--fg-dim);
+  background: var(--bg-active);
+  padding: 0 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+/* 内置交换机徽标（amq.*，broker 自带不可删除） */
+.mq-dest-builtin {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--fg-dim);
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  padding: 0 4px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+/* 队列/交换机删除按钮：hover 显示（避免误触），点击弹确认框 */
+.mq-dest-del {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.mq-dest-chip:hover .mq-dest-del,
+.mq-dest-del:focus-visible {
+  display: inline-flex;
+}
+
+.mq-dest-del:hover {
+  background: var(--danger-soft, rgba(248, 113, 113, 0.15));
+  color: var(--danger);
+}
+
+/* 创建弹窗表单：checkbox 行 + 扩展参数 textarea（.form-check 为通用名，mq 弹窗沿用） */
+.form-check,
+.mq-form-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg);
+  cursor: pointer;
+  user-select: none;
+}
+
+.mq-form-args {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
+  min-height: 56px;
+}
+
+.mq-dest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg-card);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.mq-dest-chip:hover {
+  border-color: var(--accent);
+}
+
+.mq-dest-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mq-dest-type {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--bg-active);
+  color: var(--fg-dim);
+}
+
+.mq-dest-name {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mq-dest-count {
+  font-size: 11px;
+  color: var(--fg-dim);
+  background: var(--bg-active);
+  padding: 0 6px;
+  border-radius: 8px;
+}
+
+/* 死信队列徽标：队列配置了 x-dead-letter-exchange 时展示（点击跳转死信交换机） */
+.mq-dest-dlq {
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  color: var(--danger);
+  background: rgba(248, 113, 113, 0.12);
+  padding: 1px 5px;
+  border-radius: 6px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.mq-dest-dlq:hover {
+  background: rgba(248, 113, 113, 0.25);
+  color: var(--danger);
+}
+
+/* 队列死信去向提示行（选中配置了死信的队列时展示） */
+.mq-dlq-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--warning);
+  background: var(--warning-dim);
+  padding: 6px 10px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.mq-dlq-hint code {
+  font-family: var(--font-mono);
+  color: var(--danger);
+}
+
+/* 消息区 + 发送区 */
+.mq-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 12px 16px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+/* 交换机发送提示：目标为交换机时提示按路由键转发 */
+.mq-send-hint {
+  font-size: 12px;
+  color: var(--warning);
+  background: var(--warning-dim);
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+
+/* 交换机绑定面板 */
+.mq-bindings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  flex-shrink: 0;
+}
+
+.mq-bindings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.mq-binding-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  font-size: 12px;
+}
+
+.mq-binding-queue {
+  font-family: var(--font-mono);
+  color: var(--accent);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mq-binding-rk {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.mq-binding-row .mq-msg-del {
+  position: static;
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.mq-binding-row:hover .mq-msg-del,
+.mq-binding-row .mq-msg-del:hover {
+  opacity: 1;
+}
+
+.mq-bindings-empty {
+  font-size: 12px;
+  color: var(--warning);
+  padding: 4px 8px;
+}
+
+.mq-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mq-tail-input {
+  width: 64px;
+  flex-shrink: 0;
+}
+
+.mq-selected-dest {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-dim);
+  margin-left: 4px;
+}
+
+.mq-msgs {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mq-msg {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+/* 单条消息删除按钮：悬停/聚焦时显示，相对消息行垂直居中于右侧 */
+.mq-msg-del {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.mq-msg:hover .mq-msg-del,
+.mq-msg-del:focus-visible {
+  opacity: 1;
+}
+
+.mq-msg-del:hover {
+  color: var(--danger);
+  background: rgba(248, 113, 113, 0.12);
+}
+
+/* 单条消息复制按钮：与删除按钮并排（删除在右 6px，复制在右 32px），悬停显示 */
+.mq-msg-copy {
+  position: absolute;
+  top: 50%;
+  right: 32px;
+  transform: translateY(-50%);
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-card);
+  color: var(--fg-dim);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.mq-msg:hover .mq-msg-copy,
+.mq-msg-copy:focus-visible {
+  opacity: 1;
+}
+
+.mq-msg-copy:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.mq-msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.mq-msg-key {
+  color: var(--accent);
+}
+
+.mq-msg-headers {
+  font-family: var(--font-mono);
+}
+
+.mq-msg-body {
+  margin: 0;
+  padding: 10px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--fg);
+  max-height: 240px;
+  overflow: auto;
+}
+
+.mq-msg-json {
+  color: var(--fg);
+}
+
+/* 发送区 */
+.mq-send {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.mq-send-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* 发送区持久化勾选（仅 RabbitMQ 显示） */
+.mq-send-persist {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mq-send-target {
+  flex: 2;
+  min-width: 0;
+}
+
+.mq-send-key {
+  flex: 1;
+  min-width: 0;
+}
+
+.mq-send-headers {
+  flex: 1;
+  min-width: 0;
+}
+
+.mq-send-body {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px 10px;
+  outline: none;
+  resize: vertical;
+  min-height: 56px;
+  max-height: 160px;
+}
+
+.mq-send-body:focus {
+  border-color: var(--accent);
+}
+

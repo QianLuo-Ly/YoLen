@@ -1,0 +1,83 @@
+/* ===== MongoDB 文档编辑（CodeMirror） ===== */
+
+.redis-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 0;
+}
+
+/* ===== SQL 智能编辑器（CodeMirror） ===== */
+
+.sql-editor-bar {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-content);
+}
+.sql-editor-wrap {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-content);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.sql-editor-wrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.sql-editor-wrap .cm-editor {
+  font-size: 14px;
+  font-family: var(--font-mono);
+}
+
+.sql-editor-wrap .cm-editor.cm-focused {
+  outline: none;
+}
+
+.sql-editor-wrap .cm-content {
+  padding: 8px 10px;
+}
+
+.sql-editor-wrap .cm-placeholder {
+  color: var(--fg-dim);
+  font-style: normal;
+  opacity: 0.8;
+}
+
+.mongo-doc-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+}
+
+.toolbar-btn-label {
+  margin-left: 4px;
+  font-size: 11px;
+}
+
+.mongo-doc-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-content);
+}
+
+.mongo-doc-wrap .cm-editor {
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+
+.mongo-doc-wrap .cm-editor.cm-focused {
+  outline: none;
+}
+
+/* 深色主题下 CodeMirror 光标/选区跟随主题变量（oneDark 自带深色，浅色用默认） */
+.mongo-doc-wrap .cm-editor {
+  background: transparent;
+}
+

@@ -1,0 +1,384 @@
+/* ===== 内容区 ===== */
+
+.content {
+  grid-area: content;
+  background: var(--bg-app);
+  overflow: hidden; /* 滚动由内部模块承担，此处不滚动 */
+  user-select: text;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0; /* 移除 padding，由各模块自己控制内边距 */
+  /* 与侧栏卡片对齐：上下右留白 12px（左侧由分隔条承担），圆角与侧栏面板一致 */
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  margin: 12px 12px 12px 0;
+  /* 背景图绝对定位层（.content-bg）的定位基准 */
+  position: relative;
+}
+
+/* 内容区背景图：极低透明度叠在内容下方，仅作氛围点缀 */
+.content-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  opacity: 0.16;
+  pointer-events: none;
+}
+
+/* 内容本体置于背景层之上 */
+.content > :not(.content-bg) {
+  position: relative;
+  z-index: 1;
+}
+
+.module-page {
+  /* 内容页：无卡片，自然铺开（卡片感由各模块内部自控） */
+  padding: 24px 28px;
+  max-width: none;
+  margin: 0;
+  background: transparent;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  /* 填满 .content（overflow:hidden），超高时自身滚动；同时让子级 height:100% 生效 */
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 全屏变体：树形叶子内容（如表数据视图）铺满整个右侧窗口，无卡片无内边距 */
+.module-page--full {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  min-height: 0;
+  min-width: 0; /* 关键：防止宽内容撑破 grid/flex 容器 */
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+/* 表数据视图：紧贴侧边栏，无左侧间距 */
+.table-view {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1;
+  min-height: 0;
+  min-width: 0; /* 关键：防止宽表格撑破布局 */
+  padding: 0; /* 移除左侧间距，紧贴侧边栏 */
+  /* 内部滚动由 .result-table-wrap / .sql-result-wrap 承担 */
+  overflow: hidden;
+}
+
+.module-page--full > * {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 标签栏不参与拉伸，固定自身高度 */
+.module-page--full > .tab-bar {
+  flex: 0 0 auto;
+}
+
+/* 表名标题行（薄版，最顶）：不参与拉伸 */
+.module-page--full > .table-view-header {
+  flex: 0 0 auto;
+}
+
+/* 顶部标签栏（无边框，融入面板） */
+.tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* 与顶部标题栏、下方内容区各留一点间距 */
+  padding: 6px 12px 8px;
+  background: transparent;
+  overflow-x: auto;
+  min-height: 0;
+}
+
+.tab-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: var(--radius-full);
+  background: transparent;
+  border: none;
+  color: var(--fg-dim);
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.tab-item:hover {
+  background: var(--bg-hover);
+  color: var(--fg-bright);
+}
+
+.tab-item.active {
+  background: var(--bg-active);
+  color: var(--fg-bright);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+/* 标签上的来源小图标（如数据库品牌 logo） */
+.tab-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+/* 标签上的方括号标记（连接名称）：弱化小字，直观标识来源 */
+.tab-badge {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--fg-dim);
+  opacity: 0.9;
+}
+
+.tab-item.active .tab-badge {
+  color: var(--accent);
+  opacity: 0.85;
+}
+
+.tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  border-radius: 5px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--fg-dim);
+}
+
+/* 标签上的补充说明（如表注释）：小字弱化，与表名隔开 */
+.tab-desc {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--fg-dim);
+  opacity: 0.9;
+  padding-left: 2px;
+}
+
+.tab-close:hover {
+  background: rgba(229, 83, 75, 0.15);
+  color: var(--danger-bright);
+}
+
+/* 空内容：选中无视图条目（如数据库连接）时右侧保持空白 */
+.module-page--empty {
+  height: 100%;
+  min-height: 0;
+}
+
+/* 内容面板淡入动画 */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.module-page--full > * {
+  animation: fade-in 0.16s ease;
+}
+
+/* 通用可交互元素过渡（补充未单独定义的） */
+.tab-item,
+.tab-close,
+.sidebar-arrow,
+.ctx-menu-item {
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.module-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.module-header-icon {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-active);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--accent);
+}
+
+.module-header h1 {
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--fg-bright);
+  margin-bottom: 4px;
+}
+
+.module-header p {
+  color: var(--fg-dim);
+  line-height: 1.5;
+}
+
+.module-badges {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.module-badge {
+  display: inline-block;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-active);
+  color: var(--fg);
+  border-radius: 4px;
+  font-size: 14px;
+}
+
+.module-badge.online {
+  border-color: #2b7d46;
+  background: rgba(35, 134, 54, 0.12);
+  color: #89d185;
+}
+
+.module-badge.offline {
+  border-color: #666;
+  background: rgba(138, 138, 138, 0.1);
+  color: var(--fg-dim);
+}
+
+.module-badge.dev {
+  border-color: color-mix(in srgb, var(--accent) 45%, #1e1e1e);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: color-mix(in srgb, var(--accent) 65%, #ffffff);
+}
+
+.module-desc {
+  color: var(--fg);
+  line-height: 1.7;
+}
+
+/* 空状态 */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 12px;
+  color: var(--fg-dim);
+}
+
+.empty-state-icon {
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-active);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--accent);
+}
+
+/* 空状态品牌 logo（填充容器 + 霓虹光晕） */
+.empty-state-icon img.empty-state-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 10px;
+  box-shadow:
+    0 0 26px color-mix(in srgb, var(--accent) 26%, transparent),
+    0 8px 24px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 0 28px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+.empty-state h2 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fg-bright);
+}
+
+.empty-state p {
+  font-size: 14px;
+}
+
+.module-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 20px 24px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-sm);
+  transition:
+    box-shadow var(--transition),
+    transform var(--transition);
+}
+
+.module-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.module-card h2 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg-bright);
+  margin-bottom: 14px;
+  letter-spacing: 0.4px;
+}
+
+/* ===== 滚动条（Monaco 风格） ===== */
+
+/* ===== 亮色主题下的徽章适配 ===== */
+
+[data-theme='light'] .module-badge.online {
+  color: #1a7f37;
+  background: rgba(26, 127, 55, 0.1);
+}
+
+[data-theme='light'] .module-badge.dev {
+  color: color-mix(in srgb, var(--accent) 55%, #0b3a5c);
+  border-color: color-mix(in srgb, var(--accent) 65%, #0b3a5c);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
