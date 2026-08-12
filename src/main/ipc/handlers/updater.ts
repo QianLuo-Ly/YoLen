@@ -5,12 +5,13 @@ import type { UpdateCheckResult } from '@shared/types';
 
 /**
  * 更新清单地址：Gitee 公开仓库根目录 version.json 的 raw 直链。
- * ⚠️ 发布前替换为你的仓库：
- *   https://gitee.com/{user}/{repo}/raw/master/version.json
+ * 仓库：https://gitee.com/YoLen_Ly/yolen（公开，默认分支 master）
  * version.json 格式：{ "version": "1.4.1", "notes": "更新说明", "url": "下载直链" }
- * 要求仓库公开（private 仓库 raw 下载需认证）。
+ * 每次发版：改 package.json 版本 → build:win → 更新 CHANGELOG.md →
+ * 上传安装包到 Gitee Release（tag 与版本一致）→ 更新本清单。
+ * 注意：仓库须保持公开（private 仓库 raw 下载需认证）。
  */
-const UPDATE_MANIFEST_URL = 'https://gitee.com/yolen/yolen/raw/master/version.json';
+const UPDATE_MANIFEST_URL = 'https://gitee.com/YoLen_Ly/yolen/raw/master/version.json';
 /** 默认发布页：从清单地址推导 Gitee releases 页（version.json 未提供 url 时兜底） */
 const DEFAULT_RELEASE_PAGE = UPDATE_MANIFEST_URL.replace(
   /\/raw\/[^/]+\/version\.json$/,
