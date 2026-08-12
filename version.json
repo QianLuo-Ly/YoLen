@@ -1,0 +1,5 @@
+{
+  "version": "1.4.0",
+  "notes": "v1.4.0：架构重构 + 工程规范化 + 模块懒加载（主 bundle -69%），数据库/MQ 大组件拆分，PostgreSQL 并发查询修复",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.0/YoLen-1.4.0-setup.exe"
+}
