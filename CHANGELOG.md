@@ -1,8 +1,19 @@
 # YoLen 更新日志
 
-## [1.4.0] - 2026-08-12（架构重构 + 工程规范化）🚀
+## [1.4.0] - 2026-08-12（架构重构 + 工程规范化 + 模块懒加载）🚀
 
-> 数据库/MQ 大组件拆分、主进程 handler 按职责分文件；PostgreSQL 并发查询修复
+> 数据库/MQ 大组件拆分、主进程 handler 按职责分文件、PostgreSQL 并发查询修复；渲染层六大模块重组件全部改为按需加载
+
+### ⚡ 轻量启动（低内存占用亮点）
+- 模块级懒加载：terminal / database / api-client / mq / k8s / settings 六模块的重组件
+  （会话视图、收发面板、请求编辑器、设置页、各弹窗）全部改 `React.lazy` 按需加载，
+  启动仅解析应用壳 + 当前模块代码
+- 主 bundle（index-*.js）实测 **493KB → 153KB（减 69%）**；xterm（404KB）移出启动
+  预加载，仅进入 SSH 会话时下载；启动 JS 解析量约 1.44MB → 695KB（减 52%）
+- 共享 Suspense 组件 `components/ui/ViewSuspense.tsx` 统一内容区加载占位；
+  弹窗/侧栏场景用 `fallback={null}` 静默等待，无空白闪烁
+- ESLint 对模块注册文件豁免 `react-refresh/only-export-components`
+  （注册文件混合导出 meta 与懒加载组件，fast refresh 无意义）
 
 ### 🗄️ 数据库模块重构
 - 大组件拆分：TableDataView 拆出行编辑（`useRowEditing`）/ 两段式筛选（`useTableFilter`）/

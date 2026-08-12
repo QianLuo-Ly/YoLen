@@ -72,7 +72,7 @@ src/
         ├── app/               #   布局组件：TopNav / Sidebar / ModuleContent
         ├── components/        #   通用可复用组件
         │   ├── icons/         #     SVG 图标库（Terminal / Database / Api / Settings…）
-        │   └── ui/            #     基础 UI：Card / EmptyState / Modal / Select / Switch
+        │   └── ui/            #     基础 UI：Card / EmptyState / Modal / Select / Switch / ViewSuspense（懒加载占位）
         ├── features/          #   业务模块（feature-based，一模块一目录）
         │   ├── terminal/      #     终端：SSH 远程终端 + SFTP + 日志联动（本地 shell 规划中）
         │   ├── database/      #     数据库：6 类型 + SQL 控制台 + 多视图
@@ -88,6 +88,17 @@ src/
 **新增业务模块三步**：① 在 `features/` 下建目录导出 `ModuleMeta`；② 在 `features/index.ts` 登记；
 ③ 左侧导航与内容区自动接入，无需改动应用壳代码。需要主进程能力时，handler 放
 `main/ipc/handlers/`，类型放 `shared/types/`，preload 暴露（详见 AGENTS.md）。
+
+## 轻量启动（低内存占用）
+
+开发工具是「随时要开」的场景，YoLen 在启动与常驻内存上做了针对性设计：
+
+- **模块级懒加载**：终端 / 数据库 / API / MQ / K8s / 设置六大模块的重组件（会话视图、面板、
+  编辑器、弹窗）全部按需加载，启动只解析应用壳 + 当前模块代码——主 bundle 仅约 **150KB**，
+  xterm / codemirror 等大依赖不用不下载
+- **数据防爆**：SQL 查询行数上限 1000、表格渲染上限 500 行、API 历史上限 50 条、
+  Redis SCAN 分页，杜绝大表/大响应冻结内存
+- **驱动不预装**：DB / MQ / K8s 驱动不进安装包，首次使用时按需直装（见下节）
 
 ## 驱动按需下载
 
