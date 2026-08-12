@@ -13,11 +13,11 @@
 
 | API 客户端 | 消息队列 |
 |---|---|
-| ![API 客户端](docs/screenshots/API_Test.png) | ![消息队列](docs/screenshots/MQ.png) |
+| ![API 客户端](docs/screenshots/Api_Test.png) | ![消息队列](docs/screenshots/MQ.png) |
 
 | 设置 |
 |---|
-| ![设置](docs/screenshots/setting.png) |
+| ![设置](docs/screenshots/Setting.png) |
 
 ## 技术栈
 
