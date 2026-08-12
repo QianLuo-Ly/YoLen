@@ -11,6 +11,10 @@ files:
   # 驱动不随应用打包：运行时从官方 npm registry 按需下载（见 src/main/drivers/）
   - '!drivers/**'
 asar: true
+# 直接复用本机 node_modules/electron/dist，跳过 electron zip 下载（首次打包需下载，之后不再重复下载）
+# 各平台各自使用本机对应平台的 electron 构建
+# 注意：升级 electron 版本后需重新 npm install，否则此处会复制旧版
+electronDist: node_modules/electron/dist
 # 应用图标（scripts/generate-icon.py 生成；mac/linux 自动使用 build/icon.png）
 win:
   icon: build/icon.ico

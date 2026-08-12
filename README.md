@@ -43,7 +43,7 @@ npm run dev        # 启动开发模式（自动打开应用窗口）
 | `npm run typecheck` | TypeScript 类型检查 |
 | `npm run lint` | ESLint 代码规范检查（flat config） |
 | `npm run format` | Prettier 统一代码格式 |
-| `npm run build:win` | 打包 Windows 安装包（.exe，含 NSIS 安装版 + 便携版） |
+| `npm run build:win` | 打包 Windows 安装包（.exe，NSIS 安装版） |
 | `npm run build:mac` | 打包 macOS（.dmg，x64 + arm64） |
 | `npm run build:linux` | 打包 Linux（AppImage） |
 | `npm run pack` | 仅生成未打包的目录（快速验证） |
@@ -124,9 +124,37 @@ Elasticsearch / SQL Server / RabbitMQ / Kafka / ActiveMQ / K8s 客户端。
 - npm ≥ 10（npm 26 需先 `npm approve-scripts esbuild electron-winstaller` 放行构建脚本）
 - Windows 打包：Windows 10+；macOS 打包需在 Mac 上执行（或 CI）
 
-## 打包产物位置
+## 打包发布
 
-`dist/` 目录下：`YoLen-<版本>-setup.exe`（NSIS 安装包）、`YoLen-<版本>-portable.exe`（免安装便携版，双击即用）、`YoLen-<版本>.dmg`（macOS）。
+### 快速打包（Windows 为例）
+
+```bash
+npm run clean       # 清理 out/ 与 dist/ 旧产物
+npm run typecheck   # 质量门禁：TypeScript 类型检查
+npm run lint        # 质量门禁：ESLint
+npm run build:win   # 构建并打包 Windows 安装包（NSIS）
+```
+
+### 各平台命令与产物
+
+| 命令 | 执行环境 | 产物（`dist/` 下） |
+|---|---|---|
+| `npm run build:win` | Windows 10+ | `YoLen-<版本>-setup.exe`（NSIS 安装版） |
+| `npm run build:mac` | 仅限 macOS | `YoLen-<版本>-<x64/arm64>.dmg` |
+| `npm run build:linux` | Linux | `YoLen-<版本>-<arch>.AppImage` |
+| `npm run pack` | 任意 | `win-unpacked/`（免安装目录，快速验证） |
+
+### 注意事项
+
+- **macOS 打包必须在 Mac 上执行**（electron-builder 不支持跨平台交叉打包）
+- **Electron 复用本地构建**：已配置 `electronDist: node_modules/electron/dist`，打包直接复制本机 Electron，无需联网下载（升级 electron 版本后需重新 `npm install`）
+- **重装依赖时**：`npm install` 下载 Electron 二进制走 `.npmrc` 配置的 npmmirror 镜像（本机配置，不入库）：
+  ```
+  electron_mirror=https://npmmirror.com/mirrors/electron/
+  electron_builder_binaries_mirror=https://npmmirror.com/mirrors/electron-builder-binaries/
+  ```
+- **驱动不进安装包**：DB / MQ / K8s 驱动首次使用时按需下载，安装包保持轻量
+- 构建中间产物在 `out/`，安装包在 `dist/`，两者均已 git 忽略
 
 ## 更新日志
 
