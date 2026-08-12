@@ -11,6 +11,14 @@ files:
   # 驱动不随应用打包：运行时从官方 npm registry 按需下载（见 src/main/drivers/）
   - '!drivers/**'
 asar: true
+# 安装包压缩级别：maximum（7z）——NSIS 包可压掉 20~30% 体积，
+# 使 setup.exe 低于 Gitee 免费版发行版附件 100MB 上限
+compression: maximum
+# 只打包中英两种 Chromium 语言文件（默认几十种语言 .pak 约 46MB，
+# 精简后安装包可缩小 ~45MB，跌破 Gitee 附件 100MB 上限）
+electronLanguages:
+  - zh-CN
+  - en
 # 直接复用本机 node_modules/electron/dist，跳过 electron zip 下载（首次打包需下载，之后不再重复下载）
 # 各平台各自使用本机对应平台的 electron 构建
 # 注意：升级 electron 版本后需重新 npm install，否则此处会复制旧版
