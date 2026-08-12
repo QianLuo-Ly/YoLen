@@ -17,9 +17,6 @@ win:
   target:
     - target: nsis
       arch: [x64]
-    - target: portable
-      arch: [x64]
-  # 注意：不同 target 必须使用不同 artifactName，避免互相覆盖
 # 图标作为运行时资源注入（主进程窗口图标读取）
 extraResources:
   - from: build/icon.png
@@ -32,8 +29,6 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: YoLen
-portable:
-  artifactName: ${productName}-${version}-portable.${ext}
 mac:
   target:
     - target: dmg
