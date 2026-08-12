@@ -1,4 +1,5 @@
 import type { ModuleMeta } from '../types';
+import type { SshConnectionConfig } from '@shared/types';
 import { TerminalIcon } from '@/components/icons';
 import { formatConnAddress } from '@/utils/connectionString';
 import { NewSshConnectionModal } from './components/NewSshConnectionModal';
@@ -7,7 +8,7 @@ import {
   deleteSshConnection,
   getCurrentSshId,
   loadSshConnection,
-  loadSshConnections,
+  loadSshConnections as loadSshConnectionsFromStore,
   setCurrentSshId,
   subscribeSshConnections,
   subscribeSshState
@@ -26,7 +27,7 @@ export const terminalModule: ModuleMeta = {
   items: [],
   getDynamicItems: () => {
     const currentId = getCurrentSshId();
-    return loadSshConnections().map((c) => ({
+    return loadSshConnectionsFromStore().map((c) => ({
       id: c.id,
       name: c.name,
       status: c.id === currentId ? ('online' as const) : ('offline' as const),
@@ -76,3 +77,11 @@ export const terminalModule: ModuleMeta = {
     return connection ? <NewSshConnectionModal initial={connection} onClose={onClose} /> : null;
   }
 };
+
+/**
+ * 跨模块公共入口：已保存的 SSH 连接列表（供 settings「数据清理」等模块统计与断开使用）。
+ * 其他模块如需终端能力，一律走本入口，禁止直接 import 本模块内部 store。
+ */
+export function loadSshConnections(): SshConnectionConfig[] {
+  return loadSshConnectionsFromStore();
+}

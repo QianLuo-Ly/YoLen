@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MqBinding, MqConnectionConfig, MqDestination, MqExchangeType, MqMessage } from '@shared/types';
+import type { MqConnectionConfig, MqDestination, MqMessage } from '@shared/types';
 import { mqKindMeta } from '@shared/types';
 import { getCurrentConnectionId, setCurrentConnectionId } from '../store';
 import { showToast } from '@/utils/toast';
 import { formatDateTime } from '@/utils/format';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
-import { FormModal } from '@/components/ui/FormModal';
-import { FormField } from '@/components/ui/FormField';
-import { MqBrandIcon } from './MqBrandIcon';
+import { MqBrandIcon } from '@/components/ui/MqBrandIcon';
 import { MqDestList } from './MqDestList';
 import { MqSendForm } from './MqSendForm';
+import { MqBindingsPanel } from './MqBindingsPanel';
+import { MqCreateDestModals } from './MqCreateDestModals';
 
 
 interface Props {
@@ -72,24 +72,8 @@ export function MqPanel({ connection }: Props) {
   const selectedDest = destinations.find((d) => `${d.type}:${d.name}` === selected);
   // 清空队列确认弹窗目标（非 null 时显示）
   const [purgeTarget, setPurgeTarget] = useState<string | null>(null);
-  // 交换机绑定管理（选中交换机时展示）
-  const [bindings, setBindings] = useState<MqBinding[]>([]);
-  const [bindError, setBindError] = useState<string | null>(null);
-  const [showBindModal, setShowBindModal] = useState(false);
-  const [bindQueueName, setBindQueueName] = useState('');
-  const [bindRoutingKey, setBindRoutingKey] = useState('');
-  const [binding, setBinding] = useState(false);
   // 队列/交换机生命周期管理（仅 RabbitMQ 支持：创建弹窗 + 删除确认）
-  const [showCreateQueue, setShowCreateQueue] = useState(false);
-  const [showCreateExchange, setShowCreateExchange] = useState(false);
-  const [newQueueName, setNewQueueName] = useState('');
-  const [newQueueDurable, setNewQueueDurable] = useState(false);
-  const [newQueueArgs, setNewQueueArgs] = useState('');
-  const [newExchangeName, setNewExchangeName] = useState('');
-  const [newExchangeType, setNewExchangeType] = useState<MqExchangeType>('direct');
-  const [newExchangeDurable, setNewExchangeDurable] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [createDialog, setCreateDialog] = useState<'queue' | 'exchange' | null>(null);
   // 删除确认目标（队列/交换机，非 null 时显示确认弹窗）
   const [deleteTarget, setDeleteTarget] = useState<{
     type: 'queue' | 'exchange';
@@ -313,160 +297,16 @@ export function MqPanel({ connection }: Props) {
     }
   };
 
-  /** 加载选中交换机的绑定列表 */
-  const loadBindings = useCallback(
-    async (exchange: string) => {
-      setBindError(null);
-      try {
-        const res = await window.yolen.listMqBindings(connection.id, exchange);
-        if (res.ok && res.bindings) setBindings(res.bindings);
-        else setBindError(res.error ?? '读取绑定失败');
-      } catch (e) {
-        setBindError(String(e));
-      }
-    },
-    [connection.id]
-  );
-
-  /** 选中交换机（自动填入发送目标 + 加载绑定关系） */
+  /** 选中交换机（自动填入发送目标；绑定关系由 MqBindingsPanel 自行加载） */
   const selectExchange = useCallback(
     (exchange: string) => {
       setSelected(`exchange:${exchange}`);
       setSendTarget(exchange);
       setTailError(null);
       setSendError(null);
-      void loadBindings(exchange);
     },
-    [loadBindings]
+    []
   );
-
-  /** 执行绑定（表单弹窗确认） */
-  const handleBind = async (): Promise<void> => {
-    if (!selectedDest || !bindQueueName) return;
-    setBinding(true);
-    setBindError(null);
-    try {
-      const key = bindRoutingKey.trim() || bindQueueName; // 路由键缺省用队列名（direct 语义）
-      const res = await window.yolen.bindMqQueue(
-        connection.id,
-        selectedDest.name,
-        bindQueueName,
-        key
-      );
-      if (!res.ok) {
-        setBindError(res.error ?? '绑定失败');
-        return;
-      }
-      setShowBindModal(false);
-      setBindRoutingKey('');
-      showToast(`已绑定 ${bindQueueName} → ${selectedDest.name}`);
-      await loadBindings(selectedDest.name);
-    } catch (e) {
-      setBindError(String(e));
-    } finally {
-      setBinding(false);
-    }
-  };
-
-  /** 解除绑定 */
-  const handleUnbind = async (b: MqBinding): Promise<void> => {
-    setBindError(null);
-    try {
-      const res = await window.yolen.unbindMqQueue(
-        connection.id,
-        b.exchange,
-        b.queue,
-        b.routingKey
-      );
-      if (!res.ok) {
-        setBindError(res.error ?? '解除绑定失败');
-        return;
-      }
-      setBindings((prev) =>
-        prev.filter((x) => !(x.queue === b.queue && x.routingKey === b.routingKey))
-      );
-      showToast(`已解除 ${b.queue} 的绑定`);
-    } catch (e) {
-      setBindError(String(e));
-    }
-  };
-
-  /** 创建队列（durable + 扩展参数 arguments，支持 x-message-ttl / x-dead-letter-* 等） */
-  const handleCreateQueue = async (): Promise<void> => {
-    const name = newQueueName.trim();
-    if (!name) {
-      setCreateError('请输入队列名称');
-      return;
-    }
-    // 扩展参数为可选 JSON 对象（留空不传）；解析失败时阻止提交
-    let args: Record<string, unknown> | undefined;
-    const argsText = newQueueArgs.trim();
-    if (argsText) {
-      try {
-        const parsed: unknown = JSON.parse(argsText);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          args = parsed as Record<string, unknown>;
-        } else {
-          setCreateError('扩展参数需为 JSON 对象，如 {"x-message-ttl": 60000}');
-          return;
-        }
-      } catch {
-        setCreateError('扩展参数 JSON 解析失败，请检查格式');
-        return;
-      }
-    }
-    setCreating(true);
-    setCreateError(null);
-    try {
-      const res = await window.yolen.createMqQueue(connection.id, name, {
-        durable: newQueueDurable,
-        ...(args ? { args } : {})
-      });
-      if (!res.ok) {
-        setCreateError(res.error ?? '创建队列失败');
-        return;
-      }
-      setShowCreateQueue(false);
-      setNewQueueName('');
-      setNewQueueArgs('');
-      setNewQueueDurable(false);
-      showToast(`已创建队列 ${name}`);
-      void loadDestinations();
-    } catch (e) {
-      setCreateError(String(e));
-    } finally {
-      setCreating(false);
-    }
-  };
-
-  /** 创建交换机（类型 direct/fanout/topic/headers + durable） */
-  const handleCreateExchange = async (): Promise<void> => {
-    const name = newExchangeName.trim();
-    if (!name) {
-      setCreateError('请输入交换机名称');
-      return;
-    }
-    setCreating(true);
-    setCreateError(null);
-    try {
-      const res = await window.yolen.createMqExchange(connection.id, name, newExchangeType, {
-        durable: newExchangeDurable
-      });
-      if (!res.ok) {
-        setCreateError(res.error ?? '创建交换机失败');
-        return;
-      }
-      setShowCreateExchange(false);
-      setNewExchangeName('');
-      setNewExchangeDurable(false);
-      showToast(`已创建交换机 ${name}`);
-      void loadDestinations();
-    } catch (e) {
-      setCreateError(String(e));
-    } finally {
-      setCreating(false);
-    }
-  };
 
   /** 删除队列/交换机（确认后执行，成功后刷新列表并清除选中态） */
   const handleDeleteDest = async (): Promise<void> => {
@@ -481,7 +321,6 @@ export function MqPanel({ connection }: Props) {
     if (selected === `${target.type}:${target.name}`) {
       setSelected(null);
       setMessages([]);
-      setBindings([]);
     }
     setDeleteTarget(null);
     showToast(`已删除${target.type === 'queue' ? '队列' : '交换机'} ${target.name}`);
@@ -547,8 +386,8 @@ export function MqPanel({ connection }: Props) {
           isRabbit={connection.kind === 'rabbitmq'}
           selectedKey={selected}
           onRefresh={() => void loadDestinations()}
-          onCreateQueue={() => setShowCreateQueue(true)}
-          onCreateExchange={() => setShowCreateExchange(true)}
+          onCreateQueue={() => setCreateDialog('queue')}
+          onCreateExchange={() => setCreateDialog('exchange')}
           onSelectExchange={selectExchange}
           onTail={(name, type) => void handleTail(name, type)}
           onDelete={setDeleteTarget}
@@ -609,34 +448,11 @@ export function MqPanel({ connection }: Props) {
 
           {/* 交换机绑定面板：选中交换机时展示路由关系，可绑定/解除队列 */}
           {selectedDest?.type === 'exchange' && (
-            <div className="mq-bindings">
-              <div className="mq-bindings-header">
-                <span>交换机绑定（消息按路由键转发到这些队列）</span>
-                <button className="btn-send" onClick={() => setShowBindModal(true)}>
-                  绑定队列
-                </button>
-              </div>
-              {bindError && <div className="db-error">{bindError}</div>}
-              {bindings.length === 0 ? (
-                <div className="mq-bindings-empty">
-                  暂无绑定：发到该交换机的消息不会被路由（将被丢弃）
-                </div>
-              ) : (
-                bindings.map((b, i) => (
-                  <div key={`${b.queue}|${b.routingKey}|${i}`} className="mq-binding-row">
-                    <span className="mq-binding-queue">{b.queue}</span>
-                    <span className="mq-binding-rk">key: {b.routingKey || '(空)'}</span>
-                    <button
-                      className="mq-msg-del"
-                      title="解除绑定"
-                      onClick={() => void handleUnbind(b)}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
+            <MqBindingsPanel
+              connectionId={connection.id}
+              exchange={selectedDest}
+              queues={destinations.filter((d) => d.type === 'queue')}
+            />
           )}
           <div className="mq-msgs">
             {messages.length === 0 && !loadingTail ? (
@@ -711,143 +527,13 @@ export function MqPanel({ connection }: Props) {
         />
       )}
 
-      {/* 绑定队列表单弹窗 */}
-      {showBindModal && selectedDest && (
-        <FormModal
-          title={`绑定队列到 ${selectedDest.name}`}
-          submitLabel="绑定"
-          busy={binding}
-          error={bindError}
-          submitDisabled={!bindQueueName}
-          onSubmit={() => void handleBind()}
-          onClose={() => setShowBindModal(false)}
-          compact
-        >
-          <FormField label="队列">
-            <select
-              className="text-input"
-              value={bindQueueName}
-              onChange={(e) => setBindQueueName(e.target.value)}
-            >
-              <option value="">请选择队列</option>
-              {destinations
-                .filter((d) => d.type === 'queue')
-                .map((q) => (
-                  <option key={q.name} value={q.name}>
-                    {q.name}
-                  </option>
-                ))}
-            </select>
-          </FormField>
-          <FormField label="路由键（缺省用队列名）">
-            <input
-              className="text-input"
-              value={bindRoutingKey}
-              placeholder="例如 test"
-              spellCheck={false}
-              onChange={(e) => setBindRoutingKey(e.target.value)}
-            />
-          </FormField>
-        </FormModal>
-      )}
-
-      {/* 创建队列表单弹窗（仅 RabbitMQ） */}
-      {showCreateQueue && (
-        <FormModal
-          title="创建队列"
-          submitLabel="创建"
-          busy={creating}
-          error={createError}
-          submitDisabled={!newQueueName.trim()}
-          onSubmit={() => void handleCreateQueue()}
-          onClose={() => {
-            setShowCreateQueue(false);
-            setCreateError(null);
-          }}
-          compact
-        >
-          <FormField label="队列名称">
-            <input
-              className="text-input"
-              value={newQueueName}
-              placeholder="例如 order.queue"
-              spellCheck={false}
-              autoFocus
-              onChange={(e) => setNewQueueName(e.target.value)}
-            />
-          </FormField>
-          <FormField label="持久化（durable）">
-            <label className="mq-form-check">
-              <input
-                type="checkbox"
-                checked={newQueueDurable}
-                onChange={(e) => setNewQueueDurable(e.target.checked)}
-              />
-              <span>broker 重启后队列保留（消息持久化需发布时配合）</span>
-            </label>
-          </FormField>
-          <FormField label="扩展参数（可选，JSON 对象）">
-            <textarea
-              className="text-input mq-form-args"
-              value={newQueueArgs}
-              placeholder={'{"x-message-ttl": 60000, "x-dead-letter-exchange": "dlx"}'}
-              spellCheck={false}
-              rows={3}
-              onChange={(e) => setNewQueueArgs(e.target.value)}
-            />
-          </FormField>
-        </FormModal>
-      )}
-
-      {/* 创建交换机表单弹窗（仅 RabbitMQ） */}
-      {showCreateExchange && (
-        <FormModal
-          title="创建交换机"
-          submitLabel="创建"
-          busy={creating}
-          error={createError}
-          submitDisabled={!newExchangeName.trim()}
-          onSubmit={() => void handleCreateExchange()}
-          onClose={() => {
-            setShowCreateExchange(false);
-            setCreateError(null);
-          }}
-          compact
-        >
-          <FormField label="交换机名称">
-            <input
-              className="text-input"
-              value={newExchangeName}
-              placeholder="例如 order.exchange"
-              spellCheck={false}
-              autoFocus
-              onChange={(e) => setNewExchangeName(e.target.value)}
-            />
-          </FormField>
-          <FormField label="类型">
-            <select
-              className="text-input"
-              value={newExchangeType}
-              onChange={(e) => setNewExchangeType(e.target.value as MqExchangeType)}
-            >
-              <option value="direct">direct（按完整路由键精确匹配）</option>
-              <option value="fanout">fanout（广播给全部绑定队列）</option>
-              <option value="topic">topic（按路由键模式匹配，如 a.*.b）</option>
-              <option value="headers">headers（按消息头匹配）</option>
-            </select>
-          </FormField>
-          <FormField label="持久化（durable）">
-            <label className="mq-form-check">
-              <input
-                type="checkbox"
-                checked={newExchangeDurable}
-                onChange={(e) => setNewExchangeDurable(e.target.checked)}
-              />
-              <span>broker 重启后交换机保留</span>
-            </label>
-          </FormField>
-        </FormModal>
-      )}
+      {/* 队列/交换机创建弹窗（仅 RabbitMQ；创建成功后刷新目的地列表） */}
+      <MqCreateDestModals
+        connectionId={connection.id}
+        dialog={createDialog}
+        onClose={() => setCreateDialog(null)}
+        onCreated={() => void loadDestinations()}
+      />
 
       {/* 删除队列/交换机确认弹窗（不可恢复） */}
       {deleteTarget && (

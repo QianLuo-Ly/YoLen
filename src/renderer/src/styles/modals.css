@@ -183,7 +183,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  flex: 1 1 0%; /* 拉满整行：均分剩余宽度 */
+  flex: 1 1 0; /* 拉满整行：均分剩余宽度 */
   min-width: 0;
   padding: 6px 8px;
   border: 1px solid var(--border);
@@ -281,7 +281,7 @@
 .curl-textarea {
   width: 100%;
   min-height: 140px;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   font-size: 14px;
   line-height: 1.6;
   color: var(--fg);

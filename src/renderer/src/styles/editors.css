@@ -32,7 +32,7 @@
 
 .sql-editor-wrap .cm-editor {
   font-size: 14px;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
 }
 
 .sql-editor-wrap .cm-editor.cm-focused {
@@ -69,7 +69,7 @@
 
 .mongo-doc-wrap .cm-editor {
   font-size: 12px;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
 }
 
 .mongo-doc-wrap .cm-editor.cm-focused {

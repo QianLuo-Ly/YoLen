@@ -89,6 +89,4 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IpcChannels.BG_SAVE, (_event, dataUrl: string) => saveBackground(dataUrl));
   ipcMain.handle(IpcChannels.BG_REMOVE, () => removeBackground());
   ipcMain.handle(IpcChannels.BG_GET, () => getBackground());
-
-  // TODO: 按模块注册更多 ipcMain.handle(...)
 }

@@ -4,9 +4,9 @@ import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import { SettingsHeader } from './SettingsHeader';
 import { removePersisted, removePersistedByPrefix } from '@/utils/persist';
 import { secureGet, secureRemove } from '@/utils/secureStore';
-import { loadConnections as loadDbConnections } from '@/features/database/store';
-import { loadConnections as loadMqConnections } from '@/features/mq/store';
-import { loadSshConnections } from '@/features/terminal/store';
+import { loadDbConnections } from '@/features/database';
+import { loadMqConnections } from '@/features/mq';
+import { loadSshConnections } from '@/features/terminal';
 import { showToast } from '@/utils/toast';
 
 /** 清理项分组：连接数据 / 历史缓存 / 界面偏好 */

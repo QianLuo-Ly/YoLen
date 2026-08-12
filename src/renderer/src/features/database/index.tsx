@@ -7,13 +7,14 @@ import {
   parseTableTab
 } from '../types';
 import { dbKindMeta } from '@shared/types';
+import type { DbConnectionConfig } from '@shared/types';
 import { DatabaseIcon, TableIcon, TerminalIcon } from '@/components/icons';
 import { showToast } from '@/utils/toast';
 import {
   notifyDriverDownloadDone,
   notifyDriverDownloading
 } from '@/components/ui/driverDownloadEvents';
-import { DbBrandIcon } from './components/DbBrandIcon';
+import { DbBrandIcon } from '@/components/ui/DbBrandIcon';
 import { ReconnectButton } from './components/ReconnectButton';
 import { NewConnectionModal } from './components/NewConnectionModal';
 import { PickDbButton } from './components/PickDbButton';
@@ -327,3 +328,19 @@ export const databaseModule: ModuleMeta = {
     })();
   }
 };
+
+/**
+ * 跨模块公共入口：已保存的数据库连接列表（供 settings「数据清理」等模块统计与断开使用）。
+ * 其他模块如需数据库能力，一律走本入口，禁止直接 import 本模块内部 store。
+ */
+export function loadDbConnections(): DbConnectionConfig[] {
+  return loadConnections();
+}
+
+/**
+ * 跨模块公共入口：按 id 查询数据库连接（供 app 壳标签页标题等显示使用）。
+ * 其他模块如需数据库能力，一律走本入口，禁止直接 import 本模块内部 store。
+ */
+export function loadConnectionById(id: string): DbConnectionConfig | undefined {
+  return loadConnection(id);
+}

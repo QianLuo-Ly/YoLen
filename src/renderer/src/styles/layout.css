@@ -1,3 +1,4 @@
+/* 本文件含 Electron 私有属性 app-region（标题栏拖拽区域，无前缀标准属性，Chromium 117+ / Electron 43 支持） */
 /* ===== 整体布局 ===== */
 
 .app {
@@ -31,7 +32,8 @@
   padding: 0 14px;
   background: var(--bg-titlebar);
   border-bottom: 1px solid var(--border);
-  -webkit-app-region: drag;
+  /* Electron 私有属性 app-region：标题栏拖拽区域 */
+  app-region: drag;
   user-select: none;
 }
 
@@ -55,7 +57,8 @@
 /* 标题栏内可交互元素取消拖拽 */
 .titlebar button,
 .titlebar input {
-  -webkit-app-region: no-drag;
+  /* Electron 私有属性 app-region：可交互区取消拖拽 */
+  app-region: no-drag;
 }
 
 /* ===== 顶部导航栏（模块切换，替代 ActivityBar） ===== */
@@ -68,12 +71,14 @@
   padding: 0 14px;
   background: var(--bg-titlebar);
   border-bottom: 1px solid var(--border);
-  -webkit-app-region: drag;
+  /* Electron 私有属性 app-region：标题栏拖拽区域 */
+  app-region: drag;
 }
 
 .topnav button,
 .topnav input {
-  -webkit-app-region: no-drag;
+  /* Electron 私有属性 app-region：可交互区取消拖拽 */
+  app-region: no-drag;
 }
 
 /* 模块导航：胶囊式 segmented；窗口窄时内部滚动，设置按钮始终可见 */
@@ -298,7 +303,7 @@ body.resizing {
 /* HTTP 方法彩色徽标（侧栏条目 / 方法选择） */
 .method-tag {
   display: inline-block;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   font-size: 10px;
   font-weight: 700;
   line-height: 16px;

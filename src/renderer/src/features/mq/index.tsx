@@ -1,7 +1,8 @@
 import type { ModuleMeta } from '@/features/types';
+import type { MqConnectionConfig } from '@shared/types';
 import { MqIcon } from '@/components/icons';
 import { formatConnAddress } from '@/utils/connectionString';
-import { MqBrandIcon } from './components/MqBrandIcon';
+import { MqBrandIcon } from '@/components/ui/MqBrandIcon';
 import { MqPanel } from './components/MqPanel';
 import { NewConnectionModal } from './components/NewConnectionModal';
 import {
@@ -83,3 +84,11 @@ export const mqModule: ModuleMeta = {
     }
   ]
 };
+
+/**
+ * 跨模块公共入口：已保存的 MQ 连接列表（供 settings「数据清理」等模块统计与断开使用）。
+ * 其他模块如需 MQ 能力，一律走本入口，禁止直接 import 本模块内部 store。
+ */
+export function loadMqConnections(): MqConnectionConfig[] {
+  return loadConnections();
+}

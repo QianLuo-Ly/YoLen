@@ -149,7 +149,7 @@
 
 .accent-custom-value {
   font-size: 14px;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   color: var(--fg-dim);
 }
 
@@ -509,7 +509,7 @@
 
 .about-value {
   font-size: 15px;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   color: var(--fg-bright);
 }
 

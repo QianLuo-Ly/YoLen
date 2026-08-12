@@ -3,8 +3,8 @@ import type { ModuleMeta } from '@/features';
 import type { TableTab } from '@/features/types';
 import type { ModuleItem } from '@shared/types';
 import { TabBar } from '@/components/ui/TabBar';
-import { loadConnection } from '@/features/database/store';
-import { DbBrandIcon } from '@/features/database/components/DbBrandIcon';
+import { loadConnectionById } from '@/features/database';
+import { DbBrandIcon } from '@/components/ui/DbBrandIcon';
 import { TableIcon } from '@/components/icons';
 
 // 数据库视图组件按需加载（打开表标签/控制台时才下载对应代码）
@@ -98,7 +98,7 @@ export default function ModuleContent({
   }
 
   if (activeTab) {
-    const conn = loadConnection(activeTab.connId);
+    const conn = loadConnectionById(activeTab.connId);
     const connName = conn?.name ?? '';
     const kind = conn?.kind;
     return (

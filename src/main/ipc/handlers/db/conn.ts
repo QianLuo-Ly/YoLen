@@ -120,6 +120,14 @@ export async function createConnection(config: DbConnectionConfig): Promise<Acti
   } catch {
     // 设置失败不阻断（部分环境不允许 SET）
   }
+  // 查询串行队列：pg Client 单连接并发 query 会触发弃用警告（pg@9 起抛错），
+  // 前一个查询失败不阻断队列（错误由调用方捕获），保证后续任务照常执行
+  let queryChain: Promise<unknown> = Promise.resolve();
+  const runSerial = <T>(task: () => Promise<T>): Promise<T> => {
+    const next = queryChain.then(task);
+    queryChain = next.catch(() => undefined);
+    return next;
+  };
   return {
     kind: 'postgres',
     host: config.host,
@@ -130,11 +138,12 @@ export async function createConnection(config: DbConnectionConfig): Promise<Acti
     // 记录 SSL 配置：编辑连接后幂等比较发现差异 → 断开重建使新配置生效
     ssl: Boolean(config.ssl),
     close: () => client.end(),
+    // pg Client 单连接不支持并发 query（pg@8 弃用警告、pg@9 起抛错）：串行化保证同一连接上一次一个查询
     ping: async () => {
-      await client.query('SELECT 1');
+      await runSerial(() => client.query('SELECT 1'));
     },
     query: async (sql, params) => {
-      const res = await client.query(sql, params);
+      const res = await runSerial(() => client.query(sql, params));
       return normalizeRows(
         res.rows,
         res.fields.map((f) => f.name)

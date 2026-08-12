@@ -59,8 +59,8 @@ const ALLOWED_KEYS = new Set([
   'accent',
   'sidebarWidth'
 ]);
-/** 动态 key 前缀白名单（与 FILE_KEY_PREFIXES 对齐，如列宽记忆 db.colwidths.<connId>） */
-const ALLOWED_KEY_PREFIXES = ['db.colwidths.'];
+/** 动态 key 前缀白名单（与 FILE_KEY_PREFIXES 对齐，如列宽/列顺序记忆 db.colwidths.<connId>） */
+const ALLOWED_KEY_PREFIXES = ['db.colwidths.', 'db.colorder.'];
 
 function isAllowedKey(key: string): boolean {
   if (ALLOWED_KEYS.has(key)) return true;

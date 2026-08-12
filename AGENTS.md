@@ -63,7 +63,8 @@ src/
    类型放 `src/shared/types/`，`src/preload/api.ts` 暴露，渲染层通过 `window.yolen` 调用
 4. **驱动**：模块依赖 npm 驱动包时（DB/MQ/K8s），在 `src/main/drivers/registry.ts` 登记
    「驱动→官方包+版本范围」映射，运行时 `ensureDriver()` 按需直装到 `userData/drivers/`，
-   **禁止把驱动打进安装包**（electron-builder.yml 已 `!drivers/**`）
+   **禁止把驱动打进安装包**（electron-builder.yml 已 `!drivers/**`）；
+   版本范围维护策略见第 3 节「驱动运行时直装」
 5. **验证门禁**（必须全绿才能算完成）：
    ```
    npm run typecheck   # TypeScript 类型检查，零错误
@@ -78,7 +79,14 @@ src/
 - **共享类型单一来源**：跨进程类型必须定义在 `shared/types`，禁止两端各写一份
 - **不重复造轮子**：能用成熟库（xterm.js / ssh2 / 官方驱动包 / electron 内置）就用，不手写轮子
 - **驱动运行时直装**：驱动一律运行时按需从官方 npm 安装（`main/drivers/install.ts`，含 sha512 校验），
-  不预打包、不引入体积；驱动版本用 `registry.ts` 的 semver 范围锁定，只升不降
+  不预打包、不引入体积；驱动版本用 `registry.ts` 的 semver 范围锁定，只升不降。
+  版本策略细则：
+  - **单一事实源**：`registry.ts` 的 semver 范围必须与 `package.json` 的
+    devDependencies / optionalDependencies 同步维护——本地开发用的类型/版本与运行时
+    直装的驱动保持同一版本族，避免"本地类型是 A 版本、运行时装的是 B 版本"错位
+  - **只升不降**：范围只允许升级（新驱动能力 / 上游安全与兼容性修复需要时），禁止回退；
+    下载时取满足范围的官方最高版本（`install.ts` 行为）
+  - **只用官方包**：禁止锁定精确版本号、禁止 fork / 魔改官方包——驱动质量与更新跟随上游
 - **模块化内聚**：模块间不得互相 import 内部实现；跨模块能力通过注册表 / shared 类型 / IPC 交互
   （已有范例：terminal 的 parseLog 联动 api-client 复现请求，走共享类型 + 模块事件）
 - **类型安全**：严格模式（strict）已开启，禁止 `any` 绕过；IPC 通道要有类型定义

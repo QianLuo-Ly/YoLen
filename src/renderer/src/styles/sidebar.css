@@ -95,7 +95,7 @@
 }
 
 .modal-desc code {
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   color: var(--accent);
   background: var(--accent-soft);
   padding: 1px 5px;

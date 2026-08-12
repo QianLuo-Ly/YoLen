@@ -1,0 +1,205 @@
+import { useState } from 'react';
+import type { MqExchangeType } from '@shared/types';
+import { FormModal } from '@/components/ui/FormModal';
+import { FormField } from '@/components/ui/FormField';
+import { showToast } from '@/utils/toast';
+
+interface Props {
+  connectionId: string;
+  /** 当前打开的创建弹窗类型；null 表示全部关闭 */
+  dialog: 'queue' | 'exchange' | null;
+  onClose: () => void;
+  /** 创建成功后回调（父组件刷新目的地列表） */
+  onCreated: () => void;
+}
+
+/** 队列/交换机创建弹窗（仅 RabbitMQ 支持） */
+export function MqCreateDestModals({ connectionId, dialog, onClose, onCreated }: Props) {
+  const [newQueueName, setNewQueueName] = useState('');
+  const [newQueueDurable, setNewQueueDurable] = useState(false);
+  const [newQueueArgs, setNewQueueArgs] = useState('');
+  const [newExchangeName, setNewExchangeName] = useState('');
+  const [newExchangeType, setNewExchangeType] = useState<MqExchangeType>('direct');
+  const [newExchangeDurable, setNewExchangeDurable] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  /** 创建队列（durable + 扩展参数 arguments，支持 x-message-ttl / x-dead-letter-* 等） */
+  const handleCreateQueue = async (): Promise<void> => {
+    const name = newQueueName.trim();
+    if (!name) {
+      setCreateError('请输入队列名称');
+      return;
+    }
+    // 扩展参数为可选 JSON 对象（留空不传）；解析失败时阻止提交
+    let args: Record<string, unknown> | undefined;
+    const argsText = newQueueArgs.trim();
+    if (argsText) {
+      try {
+        const parsed: unknown = JSON.parse(argsText);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          args = parsed as Record<string, unknown>;
+        } else {
+          setCreateError('扩展参数需为 JSON 对象，如 {"x-message-ttl": 60000}');
+          return;
+        }
+      } catch {
+        setCreateError('扩展参数 JSON 解析失败，请检查格式');
+        return;
+      }
+    }
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const res = await window.yolen.createMqQueue(connectionId, name, {
+        durable: newQueueDurable,
+        ...(args ? { args } : {})
+      });
+      if (!res.ok) {
+        setCreateError(res.error ?? '创建队列失败');
+        return;
+      }
+      onClose();
+      setNewQueueName('');
+      setNewQueueArgs('');
+      setNewQueueDurable(false);
+      showToast(`已创建队列 ${name}`);
+      onCreated();
+    } catch (e) {
+      setCreateError(String(e));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  /** 创建交换机（类型 direct/fanout/topic/headers + durable） */
+  const handleCreateExchange = async (): Promise<void> => {
+    const name = newExchangeName.trim();
+    if (!name) {
+      setCreateError('请输入交换机名称');
+      return;
+    }
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const res = await window.yolen.createMqExchange(connectionId, name, newExchangeType, {
+        durable: newExchangeDurable
+      });
+      if (!res.ok) {
+        setCreateError(res.error ?? '创建交换机失败');
+        return;
+      }
+      onClose();
+      setNewExchangeName('');
+      setNewExchangeDurable(false);
+      showToast(`已创建交换机 ${name}`);
+      onCreated();
+    } catch (e) {
+      setCreateError(String(e));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <>
+      {/* 创建队列表单弹窗（仅 RabbitMQ） */}
+      {dialog === 'queue' && (
+        <FormModal
+          title="创建队列"
+          submitLabel="创建"
+          busy={creating}
+          error={createError}
+          submitDisabled={!newQueueName.trim()}
+          onSubmit={() => void handleCreateQueue()}
+          onClose={() => {
+            onClose();
+            setCreateError(null);
+          }}
+          compact
+        >
+          <FormField label="队列名称">
+            <input
+              className="text-input"
+              value={newQueueName}
+              placeholder="例如 order.queue"
+              spellCheck={false}
+              autoFocus
+              onChange={(e) => setNewQueueName(e.target.value)}
+            />
+          </FormField>
+          <FormField label="持久化（durable）">
+            <label className="mq-form-check">
+              <input
+                type="checkbox"
+                checked={newQueueDurable}
+                onChange={(e) => setNewQueueDurable(e.target.checked)}
+              />
+              <span>broker 重启后队列保留（消息持久化需发布时配合）</span>
+            </label>
+          </FormField>
+          <FormField label="扩展参数（可选，JSON 对象）">
+            <textarea
+              className="text-input mq-form-args"
+              value={newQueueArgs}
+              placeholder={'{"x-message-ttl": 60000, "x-dead-letter-exchange": "dlx"}'}
+              spellCheck={false}
+              rows={3}
+              onChange={(e) => setNewQueueArgs(e.target.value)}
+            />
+          </FormField>
+        </FormModal>
+      )}
+
+      {/* 创建交换机表单弹窗（仅 RabbitMQ） */}
+      {dialog === 'exchange' && (
+        <FormModal
+          title="创建交换机"
+          submitLabel="创建"
+          busy={creating}
+          error={createError}
+          submitDisabled={!newExchangeName.trim()}
+          onSubmit={() => void handleCreateExchange()}
+          onClose={() => {
+            onClose();
+            setCreateError(null);
+          }}
+          compact
+        >
+          <FormField label="交换机名称">
+            <input
+              className="text-input"
+              value={newExchangeName}
+              placeholder="例如 order.exchange"
+              spellCheck={false}
+              autoFocus
+              onChange={(e) => setNewExchangeName(e.target.value)}
+            />
+          </FormField>
+          <FormField label="类型">
+            <select
+              className="text-input"
+              value={newExchangeType}
+              onChange={(e) => setNewExchangeType(e.target.value as MqExchangeType)}
+            >
+              <option value="direct">direct（按完整路由键精确匹配）</option>
+              <option value="fanout">fanout（广播给全部绑定队列）</option>
+              <option value="topic">topic（按路由键模式匹配，如 a.*.b）</option>
+              <option value="headers">headers（按消息头匹配）</option>
+            </select>
+          </FormField>
+          <FormField label="持久化（durable）">
+            <label className="mq-form-check">
+              <input
+                type="checkbox"
+                checked={newExchangeDurable}
+                onChange={(e) => setNewExchangeDurable(e.target.checked)}
+              />
+              <span>broker 重启后交换机保留</span>
+            </label>
+          </FormField>
+        </FormModal>
+      )}
+    </>
+  );
+}

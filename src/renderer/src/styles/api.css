@@ -114,7 +114,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-app);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   font-size: 13px;
   line-height: 1.6;
   color: var(--fg);
@@ -135,7 +135,7 @@
 .request-url {
   flex: 1;
   min-width: 0;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   font-size: 14px;
   color: var(--fg);
   background: var(--bg-app);
@@ -353,7 +353,7 @@
   margin: 0;
   white-space: pre-wrap;
   word-break: break-all;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   font-size: 13px;
 }
 
@@ -451,7 +451,7 @@
 }
 
 .kv-input {
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   font-size: 14px;
   color: var(--fg);
   background: var(--bg-app);
@@ -530,7 +530,7 @@
 .body-textarea {
   width: 100%;
   min-height: 160px;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   font-size: 14px;
   line-height: 1.6;
   color: var(--fg);
@@ -579,7 +579,7 @@
 
 .response-status {
   font-weight: 700;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   padding: 2px 8px;
   border-radius: 4px;
 }
@@ -609,7 +609,7 @@
 .response-detail {
   margin-left: auto;
   color: var(--fg-dim);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   flex-shrink: 0;
 }
 
@@ -622,7 +622,7 @@
   flex: 1;
   overflow: auto;
   padding: 12px 14px;
-  font-family: var(--font-mono);
+  font-family: var(--font-mono, monospace), monospace;
   font-size: 14px;
   line-height: 1.6;
   color: var(--fg);
