@@ -118,7 +118,7 @@ export function K8sPanel() {
     setLoading(true);
     setError(null);
     try {
-      let rows: K8sPodSummary[] | K8sDeploymentSummary[] | K8sServiceSummary[] = [];
+      let rows: K8sPodSummary[] | K8sDeploymentSummary[] | K8sServiceSummary[];
       if (tab === 'pods') rows = await window.yolen.listK8sPods(namespace);
       else if (tab === 'deployments') rows = await window.yolen.listK8sDeployments(namespace);
       else rows = await window.yolen.listK8sServices(namespace);
