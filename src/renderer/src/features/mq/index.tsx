@@ -1,10 +1,10 @@
+import { lazy } from 'react';
 import type { ModuleMeta } from '@/features/types';
 import type { MqConnectionConfig } from '@shared/types';
 import { MqIcon } from '@/components/icons';
+import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { formatConnAddress } from '@/utils/connectionString';
 import { MqBrandIcon } from '@/components/ui/MqBrandIcon';
-import { MqPanel } from './components/MqPanel';
-import { NewConnectionModal } from './components/NewConnectionModal';
 import {
   deleteConnection,
   getCurrentConnectionId,
@@ -14,6 +14,12 @@ import {
   subscribeConnections,
   subscribeMqState
 } from './store';
+
+// 重组件懒加载：收发面板与新建连接弹窗仅在用到时下载代码
+const MqPanel = lazy(() => import('./components/MqPanel').then((m) => ({ default: m.MqPanel })));
+const NewConnectionModal = lazy(() =>
+  import('./components/NewConnectionModal').then((m) => ({ default: m.NewConnectionModal }))
+);
 
 /** 断开连接并清除当前连接标记 */
 async function disconnectConn(id: string): Promise<void> {
@@ -65,7 +71,11 @@ export const mqModule: ModuleMeta = {
     if (!item) return null;
     const conn = loadConnection(item.id);
     if (!conn) return null;
-    return <MqPanel key={conn.id} connection={conn} />;
+    return (
+      <ViewSuspense>
+        <MqPanel key={conn.id} connection={conn} />
+      </ViewSuspense>
+    );
   },
   // 右键菜单：断开 / 删除连接
   contextMenuItems: (item) => [

@@ -1,11 +1,8 @@
+import { lazy, Suspense } from 'react';
 import type { ModuleItem, ApiRequestItem } from '@shared/types';
 import type { ModuleMeta } from '../types';
 import { ApiIcon, StarIcon } from '@/components/icons';
-import { NewRequestModal } from './components/NewRequestModal';
-import { ApiSidebarExtra } from './components/ApiSidebarExtra';
-import { ApiTabsView } from './components/ApiTabsView';
-import { CollectionModal } from './components/CollectionModal';
-import { MoveToCollectionModal } from './components/MoveToCollectionModal';
+import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { OPEN_API_REQUEST_EVENT } from '../types';
 import { kindBadge } from './methodColor';
 import {
@@ -18,6 +15,23 @@ import {
   toggleFavorite,
   UNGROUPED_ID
 } from './store';
+
+// 重组件懒加载：请求编辑器/新建弹窗/侧栏工具区/分组弹窗仅在用到时下载代码
+const NewRequestModal = lazy(() =>
+  import('./components/NewRequestModal').then((m) => ({ default: m.NewRequestModal }))
+);
+const ApiSidebarExtra = lazy(() =>
+  import('./components/ApiSidebarExtra').then((m) => ({ default: m.ApiSidebarExtra }))
+);
+const ApiTabsView = lazy(() =>
+  import('./components/ApiTabsView').then((m) => ({ default: m.ApiTabsView }))
+);
+const CollectionModal = lazy(() =>
+  import('./components/CollectionModal').then((m) => ({ default: m.CollectionModal }))
+);
+const MoveToCollectionModal = lazy(() =>
+  import('./components/MoveToCollectionModal').then((m) => ({ default: m.MoveToCollectionModal }))
+);
 
 /**
  * 跨模块公共入口：创建并打开一个 API 请求（供 database 等模块联动调用）。
@@ -116,12 +130,20 @@ export const apiClientModule: ModuleMeta = {
   },
   subscribeItems: (listener) => subscribeRequests(listener),
   NewDialog: NewRequestModal,
-  renderItem: (item: ModuleItem) => <ApiTabsView item={item} />,
+  renderItem: (item: ModuleItem) => (
+    <ViewSuspense>
+      <ApiTabsView item={item} />
+    </ViewSuspense>
+  ),
   // 树形叶子节点（分组下的请求）选中后渲染：分组后请求不在顶层 items，需经 renderSelected 打开
   renderSelected: (id: string) => {
     const req = loadRequest(id);
     if (!req) return null;
-    return <ApiTabsView item={toItem(req)} />;
+    return (
+      <ViewSuspense>
+        <ApiTabsView item={toItem(req)} />
+      </ViewSuspense>
+    );
   },
   // 侧栏条目右侧的「收藏」按钮（收藏的请求置顶显示）
   renderItemAction: (item) => {
@@ -140,8 +162,12 @@ export const apiClientModule: ModuleMeta = {
       </button>
     );
   },
-  // 侧栏头部下方的工具区：历史 / 环境变量 / 新建分组入口
-  renderSidebarExtra: () => <ApiSidebarExtra />,
+  // 侧栏头部下方的工具区：历史 / 环境变量 / 新建分组入口（挂起时静默等待）
+  renderSidebarExtra: () => (
+    <Suspense fallback={null}>
+      <ApiSidebarExtra />
+    </Suspense>
+  ),
   // 右键菜单：请求 → 移动到分组；分组 → 重命名 / 删除
   contextMenuItems: (item) => {
     // 分组节点
@@ -157,14 +183,27 @@ export const apiClientModule: ModuleMeta = {
     return [{ label: '移动到分组', kind: 'dialog', dialogKey: 'move' }];
   },
   renderContextDialog: (item, onClose, dialogKey) => {
+    // 懒加载组件挂起时静默等待，不闪空白弹窗
     if (dialogKey === 'rename' && item.id.startsWith('col_')) {
-      return <CollectionModal collectionId={item.id} onClose={onClose} />;
+      return (
+        <Suspense fallback={null}>
+          <CollectionModal collectionId={item.id} onClose={onClose} />
+        </Suspense>
+      );
     }
     if (dialogKey === 'delete' && item.id.startsWith('col_')) {
-      return <CollectionModal collectionId={item.id} deleteMode onClose={onClose} />;
+      return (
+        <Suspense fallback={null}>
+          <CollectionModal collectionId={item.id} deleteMode onClose={onClose} />
+        </Suspense>
+      );
     }
     if (dialogKey === 'move') {
-      return <MoveToCollectionModal requestId={item.id} onClose={onClose} />;
+      return (
+        <Suspense fallback={null}>
+          <MoveToCollectionModal requestId={item.id} onClose={onClose} />
+        </Suspense>
+      );
     }
     return null;
   }

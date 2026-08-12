@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import type { ModuleMeta } from '../types';
 import {
   SIDEBAR_RELOAD_EVENT,
@@ -16,11 +17,9 @@ import {
 } from '@/components/ui/driverDownloadEvents';
 import { DbBrandIcon } from '@/components/ui/DbBrandIcon';
 import { ReconnectButton } from './components/ReconnectButton';
-import { NewConnectionModal } from './components/NewConnectionModal';
 import { PickDbButton } from './components/PickDbButton';
 import { PickSchemaButton } from './components/PickSchemaButton';
 import { dbNodeId, listDatabasesOf, loadTablesOf } from './dbTree';
-import { renderDbContextDialog } from './renderDialogs';
 import {
   deleteConnection,
   getCurrentConnectionId,
@@ -34,6 +33,14 @@ import {
   subscribeConnections,
   subscribeDbState
 } from './store';
+
+// 重组件懒加载：新建连接弹窗（NewDialog + 右键编辑共用）与右键弹窗集仅在用到时下载代码
+const NewConnectionModal = lazy(() =>
+  import('./components/NewConnectionModal').then((m) => ({ default: m.NewConnectionModal }))
+);
+const DbContextDialog = lazy(() =>
+  import('./renderDialogs').then((m) => ({ default: m.DbContextDialog }))
+);
 
 /**
  * 数据库模块注册。
@@ -266,9 +273,13 @@ export const databaseModule: ModuleMeta = {
     }
     return null;
   },
-  // 右键菜单 dialog 弹窗渲染（拆分至 renderDialogs.tsx，保持注册文件聚焦）
-  renderContextDialog: (item, onClose, dialogKey) =>
-    renderDbContextDialog(item, onClose, dialogKey),
+  // 右键菜单 dialog 弹窗渲染（拆分至 renderDialogs.tsx，保持注册文件聚焦；
+  // 懒加载组件挂起时静默等待，不闪空白弹窗）
+  renderContextDialog: (item, onClose, dialogKey) => (
+    <Suspense fallback={null}>
+      <DbContextDialog item={item} onClose={onClose} dialogKey={dialogKey} />
+    </Suspense>
+  ),
   // 侧栏节点右侧操作按钮：连接节点 = 选库；PG/mssql 库节点 = 选 schema（其余节点不显示）
   renderItemAction: (item) => {
     if (loadConnection(item.id)) return <PickDbButton connId={item.id} />;

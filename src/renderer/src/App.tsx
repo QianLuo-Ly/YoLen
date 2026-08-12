@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
 import TopNav from './app/TopNav';
 import Sidebar from './app/Sidebar';
 import { Toasts } from './components/ui/Toasts';
@@ -286,7 +286,12 @@ export default function App() {
           />
         </main>
       </div>
-      {active.NewDialog && newDialogOpen && <active.NewDialog onClose={handleDialogClose} />}
+      {/* 新建对话框：模块组件为懒加载，挂起时静默等待（不闪空白弹窗） */}
+      {active.NewDialog && newDialogOpen && (
+        <Suspense fallback={null}>
+          <active.NewDialog onClose={handleDialogClose} />
+        </Suspense>
+      )}
       <Toasts />
       <DriverDownloadModal />
     </div>

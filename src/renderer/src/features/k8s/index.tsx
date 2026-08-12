@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { ModuleMeta } from '@/features/types';
 import { K8sIcon } from '@/components/icons';
-import { K8sPanel } from './components/K8sPanel';
+import { ViewSuspense } from '@/components/ui/ViewSuspense';
+
+// 重组件懒加载：集群面板仅在进入模块时下载代码
+const K8sPanel = lazy(() => import('./components/K8sPanel').then((m) => ({ default: m.K8sPanel })));
 
 /**
  * Kubernetes 模块注册（静态单条目，面板内做 context / namespace 选择与资源浏览）。
@@ -14,7 +18,11 @@ export const k8sModule: ModuleMeta = {
   items: [{ id: 'k8s-cluster', name: 'Kubernetes', description: '集群资源浏览' }],
   renderItem: (item) => {
     if (!item) return null;
-    return <K8sPanel key="k8s-panel" />;
+    return (
+      <ViewSuspense>
+        <K8sPanel key="k8s-panel" />
+      </ViewSuspense>
+    );
   },
   contextMenuItems: () => []
 };

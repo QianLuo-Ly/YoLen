@@ -15,6 +15,16 @@ import { loadConnection } from './store';
  * 右键菜单 dialog 弹窗渲染：新建数据库 / 新建集合 / 新建 Key / 删除集合 / 删除索引 / 删除库 / 编辑连接。
  * 从 database/index.tsx 拆出，保持模块注册文件聚焦于注册本身。
  */
+
+/** 弹窗组件包装（懒加载入口）：database/index.tsx 经 React.lazy 按需加载本文件 */
+export function DbContextDialog(props: {
+  item: ModuleItem;
+  onClose: () => void;
+  dialogKey?: string;
+}) {
+  return <>{renderDbContextDialog(props.item, props.onClose, props.dialogKey)}</>;
+}
+
 export function renderDbContextDialog(
   item: ModuleItem,
   onClose: () => void,

@@ -1,3 +1,4 @@
+import { lazy } from 'react';
 import type { ModuleMeta } from '../types';
 import {
   SettingsIcon,
@@ -8,12 +9,27 @@ import {
   ClockIcon,
   TrashIcon
 } from '@/components/icons';
-import { AppearanceSettings } from './components/AppearanceSettings';
-import { ProxySettings } from './components/ProxySettings';
-import { FontSettings } from './components/FontSettings';
-import { DataCleanupSettings } from './components/DataCleanupSettings';
-import { AboutSettings } from './components/AboutSettings';
-import { ChangelogView } from './components/ChangelogView';
+import { ViewSuspense } from '@/components/ui/ViewSuspense';
+
+// 设置面板按需加载：进入对应设置页时才下载代码
+const AppearanceSettings = lazy(() =>
+  import('./components/AppearanceSettings').then((m) => ({ default: m.AppearanceSettings }))
+);
+const ProxySettings = lazy(() =>
+  import('./components/ProxySettings').then((m) => ({ default: m.ProxySettings }))
+);
+const FontSettings = lazy(() =>
+  import('./components/FontSettings').then((m) => ({ default: m.FontSettings }))
+);
+const DataCleanupSettings = lazy(() =>
+  import('./components/DataCleanupSettings').then((m) => ({ default: m.DataCleanupSettings }))
+);
+const AboutSettings = lazy(() =>
+  import('./components/AboutSettings').then((m) => ({ default: m.AboutSettings }))
+);
+const ChangelogView = lazy(() =>
+  import('./components/ChangelogView').then((m) => ({ default: m.ChangelogView }))
+);
 
 /**
  * 设置模块注册。
@@ -46,17 +62,41 @@ export const settingsModule: ModuleMeta = {
   renderItem: (item) => {
     switch (item.id) {
       case 's-appearance':
-        return <AppearanceSettings />;
+        return (
+          <ViewSuspense>
+            <AppearanceSettings />
+          </ViewSuspense>
+        );
       case 's-proxy':
-        return <ProxySettings />;
+        return (
+          <ViewSuspense>
+            <ProxySettings />
+          </ViewSuspense>
+        );
       case 's-font':
-        return <FontSettings />;
+        return (
+          <ViewSuspense>
+            <FontSettings />
+          </ViewSuspense>
+        );
       case 's-data':
-        return <DataCleanupSettings />;
+        return (
+          <ViewSuspense>
+            <DataCleanupSettings />
+          </ViewSuspense>
+        );
       case 's-about':
-        return <AboutSettings />;
+        return (
+          <ViewSuspense>
+            <AboutSettings />
+          </ViewSuspense>
+        );
       case 's-changelog':
-        return <ChangelogView />;
+        return (
+          <ViewSuspense>
+            <ChangelogView />
+          </ViewSuspense>
+        );
       default:
         return null;
     }

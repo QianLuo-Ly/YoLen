@@ -46,6 +46,18 @@ export default tseslint.config(
     }
   },
 
+  // 模块注册文件 / 弹窗渲染器：同时导出 meta 对象、公共入口函数与懒加载组件（lazy 变量），
+  // 不可能「只导出组件」，fast refresh 对其无意义，豁免 only-export-components
+  {
+    files: [
+      'src/renderer/src/features/*/index.tsx',
+      'src/renderer/src/features/database/renderDialogs.tsx'
+    ],
+    rules: {
+      'react-refresh/only-export-components': 'off'
+    }
+  },
+
   // Prettier 规则兜底，关闭与格式化冲突的 ESLint 规则
   prettier
 )

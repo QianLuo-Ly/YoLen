@@ -1,9 +1,9 @@
+import { lazy, Suspense } from 'react';
 import type { ModuleMeta } from '../types';
 import type { SshConnectionConfig } from '@shared/types';
 import { TerminalIcon } from '@/components/icons';
+import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { formatConnAddress } from '@/utils/connectionString';
-import { NewSshConnectionModal } from './components/NewSshConnectionModal';
-import { SshSessionView } from './components/SshSessionView';
 import {
   deleteSshConnection,
   getCurrentSshId,
@@ -13,6 +13,14 @@ import {
   subscribeSshConnections,
   subscribeSshState
 } from './store';
+
+// 重组件懒加载：会话视图（含 xterm）与新建/编辑弹窗仅在用到时下载代码
+const SshSessionView = lazy(() =>
+  import('./components/SshSessionView').then((m) => ({ default: m.SshSessionView }))
+);
+const NewSshConnectionModal = lazy(() =>
+  import('./components/NewSshConnectionModal').then((m) => ({ default: m.NewSshConnectionModal }))
+);
 
 /**
  * 终端模块注册。
@@ -48,7 +56,11 @@ export const terminalModule: ModuleMeta = {
   // 侧栏连接条目图标：终端 logo（SSH 无品牌图形，用模块图标替代状态点）
   renderItemIcon: () => <TerminalIcon size={16} />,
   // 点击连接条目 → 会话视图（自动连接 + 终端/SFTP 面板）
-  renderItem: (item) => <SshSessionView key={item.id} connId={item.id} />,
+  renderItem: (item) => (
+    <ViewSuspense>
+      <SshSessionView key={item.id} connId={item.id} />
+    </ViewSuspense>
+  ),
   // 右键菜单：编辑 / 断开 / 删除连接
   contextMenuItems: (item) => {
     if (!loadSshConnection(item.id)) return null;
@@ -71,10 +83,14 @@ export const terminalModule: ModuleMeta = {
       }
     ];
   },
-  // 右键「编辑连接」弹窗（预填连接配置）
+  // 右键「编辑连接」弹窗（预填连接配置；懒加载组件挂起时静默等待，不闪空白弹窗）
   renderContextDialog: (item, onClose) => {
     const connection = loadSshConnection(item.id);
-    return connection ? <NewSshConnectionModal initial={connection} onClose={onClose} /> : null;
+    return connection ? (
+      <Suspense fallback={null}>
+        <NewSshConnectionModal initial={connection} onClose={onClose} />
+      </Suspense>
+    ) : null;
   }
 };
 

@@ -1,8 +1,9 @@
-import { lazy, Suspense } from 'react';
+import { lazy } from 'react';
 import type { ModuleMeta } from '@/features';
 import type { TableTab } from '@/features/types';
 import type { ModuleItem } from '@shared/types';
 import { TabBar } from '@/components/ui/TabBar';
+import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { loadConnectionById } from '@/features/database';
 import { DbBrandIcon } from '@/components/ui/DbBrandIcon';
 import { TableIcon } from '@/components/icons';
@@ -24,21 +25,6 @@ const SqlConsoleView = lazy(() =>
     default: m.SqlConsoleView
   }))
 );
-
-/** 懒加载视图的加载占位 */
-function ViewSuspense({ children }: { children: React.ReactNode }) {
-  return (
-    <Suspense
-      fallback={
-        <div className="module-page module-page--full">
-          <div className="k8s-loading">加载中…</div>
-        </div>
-      }
-    >
-      {children}
-    </Suspense>
-  );
-}
 
 interface Props {
   module: ModuleMeta;
