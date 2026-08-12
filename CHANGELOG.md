@@ -1,5 +1,30 @@
 # YoLen 更新日志
 
+## [1.4.0] - 2026-08-12（架构重构 + 工程规范化）🚀
+
+> 数据库/MQ 大组件拆分、主进程 handler 按职责分文件；PostgreSQL 并发查询修复
+
+### 🗄️ 数据库模块重构
+- 大组件拆分：TableDataView 拆出行编辑（`useRowEditing`）/ 两段式筛选（`useTableFilter`）/
+  列管理（`useTableColumns`）三个 hooks，ResultTable 列宽/列序逻辑下沉 `components/`
+- 主进程 handler 按职责拆分：`db/index.ts`（698 行）→ `meta.ts`（元数据：库/表/schema/字段/注释/DDL/建库）
+  + `ops.ts`（SQL 查询 / Mongo / ES 写）+ `index.ts`（连接生命周期 / 驱动 / 加解密）
+- 组件化清理：移除冗余 UI 组件，旧版快照归档 `backup/`
+- 🐛 **PostgreSQL 并发查询修复**：pg Client 单连接并发 `query` 会触发弃用警告（pg@9 起抛错），
+  同一连接上的查询改串行队列执行
+- 列顺序记忆：列宽 / 列序按表维度持久化（`db.colorder.*`），拖拽重排后重开保持
+
+### 📨 MQ 面板拆分
+- MqPanel（818 行）拆为 `MqBindingsPanel`（交换机绑定展示 / 绑定 / 解除）
+  + `MqCreateDestModals`（队列 / 交换机创建弹窗）
+
+### 🔧 工程规范化
+- 品牌图标 DbBrandIcon / MqBrandIcon 下沉 `components/ui/`（消除跨模块组件引用）
+- 共享类型导入路径统一 + IPC 可信来源校验优化
+- 驱动状态存储 / 共享工具 / 连接存储收尾
+- `.gitattributes` 统一 LF 换行符、`.npmrc` 进入忽略列表
+- AGENTS.md 补充驱动版本策略（`registry.ts` 与 `package.json` 同步维护、只升不降、只用官方包）
+
 ## [1.3.0] - 2026-08-08（K8s + 驱动统一）🚀
 
 > 六大模块全部可用；所有运行时驱动统一走官方 npm 直装
