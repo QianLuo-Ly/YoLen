@@ -31,12 +31,13 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      // effect 内同步初始化 UI 状态（如自动连接开始态、配置缺失提示）是合法模式，
-      // 该规则（react-hooks v6 新增）误报率过高：降为警告，保留可见性但不阻塞门禁
-      'react-hooks/set-state-in-effect': 'warn',
-      // 只允许导出组件与常量；Provider 同时导出 hook / 工具函数（context 惯用模式）
+      // 零警告策略：effect 内同步初始化 UI 状态（如自动连接开始态、配置缺失提示）若触发
+      // 该规则（react-hooks v6 新增，误报率较高）将直接失败，须显式处理而非降级容忍
+      'react-hooks/set-state-in-effect': 'error',
+      // 零警告策略：只允许导出组件与常量；Provider 同时导出 hook / 工具函数
+      // （context 惯用模式，白名单内名称豁免）
       'react-refresh/only-export-components': [
-        'warn',
+        'error',
         {
           allowConstantExport: true,
           allowExportNames: ['useTheme', 'useSettings', 'getStoredSettings', 'useItem']
