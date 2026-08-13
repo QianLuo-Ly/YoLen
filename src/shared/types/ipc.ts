@@ -10,6 +10,12 @@ export const IpcChannels = {
   APP_CHECK_UPDATE: 'app:check-update',
   /** 打开更新下载页（系统浏览器，主进程校验 http/https） */
   APP_OPEN_UPDATE_PAGE: 'app:open-update-page',
+  /** 内置下载新版本安装包（流式下载到系统下载目录，进度走 UPDATE_DOWNLOAD_PROGRESS 事件） */
+  APP_DOWNLOAD_UPDATE: 'app:download-update',
+  /** 安装更新：打开已下载的安装包并退出应用（安装器装完自动运行新版，实现更新后自动重启） */
+  APP_INSTALL_UPDATE: 'app:install-update',
+  /** 主进程 → 渲染进程：更新安装包下载进度推送 */
+  UPDATE_DOWNLOAD_PROGRESS: 'update:download-progress',
   /** 更新 Windows 系统窗口按钮 overlay 配色（跟随主题切换） */
   WINDOW_SET_TITLEBAR_THEME: 'window:set-titlebar-theme',
   // 通用键值存储（主进程 userData 文件，跨端口/打包后持久）
@@ -191,5 +197,25 @@ export interface UpdateCheckResult {
   notes?: string;
   /** 下载页地址（version.json 的 url 字段，可为空） */
   url?: string;
+  error?: string;
+}
+
+/** 更新安装包下载进度（主进程 → 渲染进程事件负载） */
+export type UpdateDownloadProgress = {
+  status: 'downloading' | 'done' | 'error';
+  /** 已下载字节数 */
+  received: number;
+  /** 总字节数（服务器未给 Content-Length 时为 0） */
+  total: number;
+  /** 百分比 0-100 */
+  percent: number;
+  /** 下载完成后的安装包路径 */
+  path?: string;
+  error?: string;
+};
+
+/** 内置下载启动结果 */
+export interface UpdateDownloadResult {
+  ok: boolean;
   error?: string;
 }

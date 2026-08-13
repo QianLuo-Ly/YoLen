@@ -599,3 +599,37 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ── 更新安装包下载进度（关于页） ── */
+.update-progress {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.update-progress-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--fg-dim) 18%, transparent);
+  overflow: hidden;
+}
+
+.update-progress-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.update-progress-text {
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.update-hint {
+  font-size: 12px;
+  color: var(--fg-dim);
+  line-height: 1.5;
+  word-break: break-all;
+}

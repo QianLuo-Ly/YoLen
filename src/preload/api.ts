@@ -48,6 +48,8 @@ import {
   type SseEvent,
   type TitleBarThemeColors,
   type UpdateCheckResult,
+  type UpdateDownloadProgress,
+  type UpdateDownloadResult,
   type WebSocketEvent
 } from '@shared/types';
 
@@ -72,6 +74,20 @@ export const api = {
   /** 打开更新下载页（系统默认浏览器，主进程校验 http/https） */
   openUpdatePage: (url: string): Promise<void> =>
     ipcRenderer.invoke(IpcChannels.APP_OPEN_UPDATE_PAGE, url),
+  /** 内置下载新版本安装包（流式下载，进度经 onUpdateDownloadProgress 推送） */
+  downloadUpdate: (url: string): Promise<UpdateDownloadResult> =>
+    ipcRenderer.invoke(IpcChannels.APP_DOWNLOAD_UPDATE, url),
+  /** 安装更新：打开已下载的安装包并退出应用（装完自动运行新版） */
+  installUpdate: (): Promise<UpdateDownloadResult> =>
+    ipcRenderer.invoke(IpcChannels.APP_INSTALL_UPDATE),
+  /** 订阅更新安装包下载进度，返回取消订阅函数 */
+  onUpdateDownloadProgress: (
+    listener: (progress: UpdateDownloadProgress) => void
+  ): (() => void) => {
+    const handler = (_event: unknown, payload: UpdateDownloadProgress) => listener(payload);
+    ipcRenderer.on(IpcChannels.UPDATE_DOWNLOAD_PROGRESS, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.UPDATE_DOWNLOAD_PROGRESS, handler);
+  },
   /** 保存内容区背景图片（dataURL → userData 文件），返回可加载的协议 URL */
   saveBackground: (dataUrl: string): Promise<string> =>
     ipcRenderer.invoke(IpcChannels.BG_SAVE, dataUrl),

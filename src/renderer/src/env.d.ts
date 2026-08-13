@@ -46,6 +46,8 @@ import type {
   SseEvent,
   TitleBarThemeColors,
   UpdateCheckResult,
+  UpdateDownloadProgress,
+  UpdateDownloadResult,
   WebSocketEvent
 } from '@shared/types';
 
@@ -63,6 +65,11 @@ declare global {
       getChangelog: () => Promise<AppChangelogResult>;
       checkUpdate: () => Promise<UpdateCheckResult>;
       openUpdatePage: (url: string) => Promise<void>;
+      downloadUpdate: (url: string) => Promise<UpdateDownloadResult>;
+      installUpdate: () => Promise<UpdateDownloadResult>;
+      onUpdateDownloadProgress: (
+        listener: (progress: UpdateDownloadProgress) => void
+      ) => () => void;
       saveBackground: (dataUrl: string) => Promise<string>;
       removeBackground: () => Promise<void>;
       getBackground: () => Promise<string | null>;

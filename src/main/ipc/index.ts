@@ -18,7 +18,7 @@ import { registerStoreHandlers } from './handlers/store';
 import { registerMqHandlers } from './handlers/mq';
 import { registerK8sHandlers } from './handlers/k8s';
 import { getBackground, removeBackground, saveBackground } from './handlers/bg';
-import { checkUpdate, openUpdatePage } from './handlers/updater';
+import { checkUpdate, downloadUpdate, installUpdate, openUpdatePage } from './handlers/updater';
 import { installIpcTrustGuard } from './trust';
 
 /** 收集应用信息（版本 / 平台 / 运行时版本） */
@@ -93,4 +93,10 @@ export function registerIpcHandlers(): void {
   // 检查更新（Gitee version.json 比对）与打开下载页（仅 http/https）
   ipcMain.handle(IpcChannels.APP_CHECK_UPDATE, () => checkUpdate());
   ipcMain.handle(IpcChannels.APP_OPEN_UPDATE_PAGE, (_event, url: string) => openUpdatePage(url));
+  // 内置下载更新安装包（进度经 UPDATE_DOWNLOAD_PROGRESS 推送给发起窗口）
+  ipcMain.handle(IpcChannels.APP_DOWNLOAD_UPDATE, (event, url: string) =>
+    downloadUpdate(url, BrowserWindow.fromWebContents(event.sender)!)
+  );
+  // 安装更新：打开安装包并退出应用（装完自动运行新版）
+  ipcMain.handle(IpcChannels.APP_INSTALL_UPDATE, () => installUpdate());
 }

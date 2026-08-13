@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { AppInfo, UpdateCheckResult } from '@shared/types';
+import type { AppInfo, UpdateCheckResult, UpdateDownloadProgress } from '@shared/types';
 import { Card } from '@/components/ui/Card';
 import { DownloadIcon } from '@/components/icons';
 import appIcon from '@/assets/icon.png';
@@ -14,12 +14,16 @@ const TECH_STACK = [
 
 /** 检查更新状态机：空闲 / 检查中 / 已是最新 / 有新版 / 失败 */
 type UpdateState = 'idle' | 'checking' | 'latest' | 'update' | 'error';
+/** 内置下载状态机：空闲 / 下载中 / 下载完成 / 下载失败 */
+type DownloadState = 'idle' | 'downloading' | 'downloaded' | 'error';
 
-/** 关于页：版本信息 / 更新检查 / 技术栈 / 许可 */
+/** 关于页：版本信息 / 更新检查（内置下载 + 自动重启）/ 技术栈 / 许可 */
 export function AboutSettings() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState>('idle');
   const [update, setUpdate] = useState<UpdateCheckResult | null>(null);
+  const [downloadState, setDownloadState] = useState<DownloadState>('idle');
+  const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -36,6 +40,15 @@ export function AboutSettings() {
     };
   }, []);
 
+  // 订阅安装包下载进度：主进程流式推送，实时更新进度条
+  useEffect(() => {
+    return window.yolen.onUpdateDownloadProgress((p) => {
+      setProgress(p);
+      if (p.status === 'done') setDownloadState('downloaded');
+      else if (p.status === 'error') setDownloadState('error');
+    });
+  }, []);
+
   /** 手动检查更新（结果展示在当前卡片，失败显示错误与重试） */
   const handleCheckUpdate = async () => {
     setUpdateState('checking');
@@ -44,9 +57,20 @@ export function AboutSettings() {
     setUpdateState(result.ok ? (result.hasUpdate ? 'update' : 'latest') : 'error');
   };
 
-  /** 打开下载页（version.json 的 url 或 Gitee releases 页兜底） */
-  const handleDownload = () => {
-    if (update?.url) void window.yolen.openUpdatePage(update.url);
+  /** 内置下载新版本安装包（进度事件实时更新，完成后可一键安装并重启） */
+  const handleDownload = async () => {
+    if (!update?.url) return;
+    setDownloadState('downloading');
+    setProgress({ status: 'downloading', received: 0, total: 0, percent: 0 });
+    const result = await window.yolen.downloadUpdate(update.url);
+    // 主进程失败时会推送 error 事件，这里兜底（防止事件与 invoke 竞态遗漏）
+    if (!result.ok) setDownloadState('error');
+  };
+
+  /** 安装更新：打开安装包并退出应用，安装器装完自动运行新版 */
+  const handleInstall = async () => {
+    const result = await window.yolen.installUpdate();
+    if (!result.ok) setDownloadState('error');
   };
 
   const statusText = (): string => {
@@ -63,6 +87,8 @@ export function AboutSettings() {
         return `当前版本 v${info?.version ?? '—'}，点击按钮检查 Gitee 上的新版本`;
     }
   };
+
+  const formatMB = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
   return (
     <div className="settings-section">
@@ -116,11 +142,50 @@ export function AboutSettings() {
         {updateState === 'update' && update?.notes && (
           <p className="update-notes">{update.notes}</p>
         )}
-        {updateState === 'update' && (
+
+        {/* 下载进度 / 完成 / 失败 */}
+        {downloadState === 'downloading' && (
+          <div className="update-progress">
+            <div className="update-progress-bar">
+              <div
+                className="update-progress-fill"
+                style={{ width: `${progress?.percent ?? 0}%` }}
+              />
+            </div>
+            <span className="update-progress-text">
+              正在下载 v{update?.latestVersion}… {progress?.percent ?? 0}%
+              {progress?.total
+                ? `（${formatMB(progress.received)} / ${formatMB(progress.total)}）`
+                : ''}
+            </span>
+          </div>
+        )}
+        {downloadState === 'downloaded' && (
+          <div className="update-actions">
+            <button className="update-download-btn" onClick={handleInstall}>
+              <DownloadIcon size={14} strokeWidth={2} />
+              安装并重启（v{update?.latestVersion}）
+            </button>
+            <span className="update-hint">
+              已下载到 {progress?.path ?? '下载目录'}，安装完成后将自动重启 YoLen
+            </span>
+          </div>
+        )}
+        {downloadState === 'error' && (
+          <div className="update-actions">
+            <span className="update-hint">下载失败:{progress?.error ?? '网络异常'}</span>
+            <button className="update-check-btn" onClick={handleDownload}>
+              重试下载
+            </button>
+          </div>
+        )}
+
+        {/* 发现新版本：内置下载（替代跳转浏览器） */}
+        {updateState === 'update' && downloadState === 'idle' && (
           <div className="update-actions">
             <button className="update-download-btn" onClick={handleDownload}>
               <DownloadIcon size={14} strokeWidth={2} />
-              去下载 v{update?.latestVersion}
+              下载更新 v{update?.latestVersion}
             </button>
           </div>
         )}
