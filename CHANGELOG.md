@@ -1,5 +1,30 @@
 # YoLen 更新日志
 
+## [Unreleased]（ActiveMQ 功能复盘补齐）📨
+
+> ActiveMQ 模块全面复盘：对照 RabbitMQ 补齐队列管理能力、修复连接健壮性与协议兼容问题
+
+### ✨ 新增
+- **删除队列**：管理 API（Jolokia exec）删除队列（Artemis `destroyQueue` / Classic `removeQueue`），
+  队列列表 chip 展示删除按钮（RabbitMQ / ActiveMQ 均支持）
+- **清空队列**：管理 API 清空队列消息（Artemis `removeAllMessages` / Classic `purgeQueue`），
+  ActiveMQ 面板「清空队列」按钮可用（此前点击报「仅 RabbitMQ 支持」）
+- **创建主题**：创建弹窗支持选择类型（队列 ANYCAST / 主题 MULTICAST），
+  Artemis 走 `createQueue` + routingType，Classic 走 `addTopic`
+- **Classic 兼容**：STOMP 主题前缀按 broker 类型自动选择（Artemis `jms.topic.` / Classic `/topic/`），
+  列表探测成功后自动识别；此前 Classic 上主题收发会失败
+
+### 🐛 修复
+- **连接健壮性**：stompit 连接（主连接 + 临时连接）补挂 `error` 监听，
+  此前 broker 断开/心跳超时会 emit('error') 无人处理（靠全局 uncaughtException 兜底，日志噪音）；
+  主连接断开现在会通知渲染层刷新「已连接」状态，杜绝连接池假活
+- **超时选项修正**：stompit 有效连接超时选项是 `timeout`，原 `connectTimeout` 被静默忽略
+- **UI 能力位**：ActiveMQ 面板隐藏「删除单条消息」按钮（内容匹配删除仅 RabbitMQ 支持），
+  「清空队列」按能力显示（此前点了报错）
+- **发送头防护**：过滤 STOMP 保留字 `destination` / `content-length`，
+  防止自定义头覆盖目标或破坏帧结构
+- **消息时间**：解析 Artemis STOMP `timestamp` 头，消息列表展示时间
+
 ## [1.4.0] - 2026-08-12（架构重构 + 工程规范化 + 模块懒加载）🚀
 
 > 数据库/MQ 大组件拆分、主进程 handler 按职责分文件、PostgreSQL 并发查询修复；渲染层六大模块重组件全部改为按需加载

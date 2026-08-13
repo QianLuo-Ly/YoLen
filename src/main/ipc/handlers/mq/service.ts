@@ -13,7 +13,7 @@ export async function buildDriver(cfg: MqConnectionConfig, onClose?: () => void)
     case 'kafka':
       return connectKafka(cfg);
     case 'activemq':
-      return connectActiveMq(cfg);
+      return connectActiveMq(cfg, onClose);
     case 'rocketmq':
       throw new Error('RocketMQ 暂无可用纯 JS 驱动，开发中。');
     default:

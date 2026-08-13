@@ -94,7 +94,7 @@ export function registerMqHandlers(): void {
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.purge) {
-        return { ok: false, error: '当前消息队列类型不支持清空消息（仅 RabbitMQ 支持 purge）' };
+        return { ok: false, error: '当前消息队列类型不支持清空消息（支持 RabbitMQ / ActiveMQ）' };
       }
       try {
         await withMqTimeout(
@@ -240,7 +240,7 @@ export function registerMqHandlers(): void {
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.deleteQueue)
-        return { ok: false, error: '当前消息队列类型不支持删除队列（仅 RabbitMQ 支持）' };
+        return { ok: false, error: '当前消息队列类型不支持删除队列（支持 RabbitMQ / ActiveMQ）' };
       const nameErr = validateDestName(name);
       if (nameErr) return { ok: false, error: nameErr };
       try {

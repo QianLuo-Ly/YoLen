@@ -8,6 +8,8 @@ interface Props {
   loadingList: boolean;
   /** 支持新建队列（RabbitMQ / ActiveMQ 展示「新建队列」按钮） */
   canCreateQueue: boolean;
+  /** 支持删除队列（RabbitMQ / ActiveMQ 展示队列删除按钮） */
+  canDeleteQueue: boolean;
   /** 支持交换机管理（新建交换机 + 删除按钮；仅 RabbitMQ） */
   canManageExchange: boolean;
   /** 当前选中目的地（复合键 `${type}:${name}`） */
@@ -33,6 +35,7 @@ export function MqDestList({
   destinations,
   loadingList,
   canCreateQueue,
+  canDeleteQueue,
   canManageExchange,
   selectedKey,
   onRefresh,
@@ -185,7 +188,7 @@ export function MqDestList({
                       DLQ
                     </button>
                   )}
-                  {canManageExchange && (
+                  {canDeleteQueue && (
                     <button
                       className="mq-dest-del"
                       title={`删除队列 ${d.name}（不可恢复）`}

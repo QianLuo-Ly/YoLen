@@ -328,7 +328,7 @@ export const api = {
   createMqQueue: (
     id: string,
     name: string,
-    opts?: { durable?: boolean; args?: Record<string, unknown> }
+    opts?: { durable?: boolean; args?: Record<string, unknown>; destType?: 'queue' | 'topic' }
   ): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IpcChannels.MQ_CREATE_QUEUE, id, name, opts),
   /** 删除队列（仅 RabbitMQ 支持） */

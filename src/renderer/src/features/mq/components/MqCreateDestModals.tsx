@@ -20,6 +20,8 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
   const [newQueueName, setNewQueueName] = useState('');
   const [newQueueDurable, setNewQueueDurable] = useState(false);
   const [newQueueArgs, setNewQueueArgs] = useState('');
+  // ActiveMQ 目的地类型：队列（ANYCAST 点对点）/ 主题（MULTICAST 广播）
+  const [newDestType, setNewDestType] = useState<'queue' | 'topic'>('queue');
   const [newExchangeName, setNewExchangeName] = useState('');
   const [newExchangeType, setNewExchangeType] = useState<MqExchangeType>('direct');
   const [newExchangeDurable, setNewExchangeDurable] = useState(false);
@@ -53,7 +55,7 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
     setCreating(true);
     setCreateError(null);
     try {
-      // ActiveMQ 走管理 API（ANYCAST 队列），不支持 durable/扩展参数；RabbitMQ 传完整选项
+      // ActiveMQ 走管理 API（ANYCAST 队列 / MULTICAST 主题），不支持 durable/扩展参数；RabbitMQ 传完整选项
       const res = await window.yolen.createMqQueue(
         connectionId,
         name,
@@ -62,17 +64,20 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
               durable: newQueueDurable,
               ...(args ? { args } : {})
             }
-          : undefined
+          : kind === 'activemq'
+            ? { destType: newDestType }
+            : undefined
       );
       if (!res.ok) {
-        setCreateError(res.error ?? '创建队列失败');
+        setCreateError(res.error ?? '创建失败');
         return;
       }
       onClose();
       setNewQueueName('');
       setNewQueueArgs('');
       setNewQueueDurable(false);
-      showToast(`已创建队列 ${name}`);
+      setNewDestType('queue');
+      showToast(`已创建${newDestType === 'topic' ? '主题' : '队列'} ${name}`);
       onCreated();
     } catch (e) {
       setCreateError(String(e));
@@ -162,9 +167,22 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
             </>
           )}
           {kind === 'activemq' && (
-            <span className="settings-hint">
-              将创建 ANYCAST 点对点队列（通过 /queue/ 队列名 收发）；需在连接配置中填写管理端口。
-            </span>
+            <>
+              <FormField label="类型">
+                <select
+                  className="text-input"
+                  value={newDestType}
+                  onChange={(e) => setNewDestType(e.target.value as 'queue' | 'topic')}
+                >
+                  <option value="queue">队列（ANYCAST 点对点）</option>
+                  <option value="topic">主题（MULTICAST 广播）</option>
+                </select>
+              </FormField>
+              <span className="settings-hint">
+                通过管理 API 创建（Artemis createQueue；Classic addQueue/addTopic），需在连接配置中填写管理端口。
+                主题收发用专属前缀：Artemis 为 jms.topic. 前缀、Classic 为 /topic/（列表探测后自动识别）。
+              </span>
+            </>
           )}
         </FormModal>
       )}

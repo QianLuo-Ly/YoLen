@@ -39,7 +39,7 @@ export interface MqDriver {
     /** 持久化消息（deliveryMode=2，broker 重启后保留；仅 RabbitMQ 生效，其余类型忽略） */
     persist?: boolean
   ): Promise<void>;
-  /** 清空队列消息（purge；仅 RabbitMQ 实现，其余类型提示不支持） */
+  /** 清空队列消息（purge；RabbitMQ / ActiveMQ 实现，其余类型提示不支持） */
   purge?: (destination: string) => Promise<void>;
   /** 删除单条消息（内容匹配，滚动遍历；仅 RabbitMQ 实现，其余类型提示不支持） */
   deleteMessage?: (destination: string, body: string) => Promise<boolean>;
@@ -47,12 +47,16 @@ export interface MqDriver {
   listBindings?: (exchange: string) => Promise<MqBinding[]>;
   bindQueue?: (exchange: string, queue: string, routingKey: string) => Promise<void>;
   unbindQueue?: (exchange: string, queue: string, routingKey: string) => Promise<void>;
-  /** 创建队列（仅 RabbitMQ 实现，其余类型提示不支持） */
+  /** 创建队列/主题（RabbitMQ / ActiveMQ 实现；ActiveMQ destType 区分队列（ANYCAST）与主题（MULTICAST）） */
   createQueue?: (
     name: string,
-    opts?: { durable?: boolean; args?: Record<string, unknown> }
+    opts?: {
+      durable?: boolean;
+      args?: Record<string, unknown>;
+      destType?: 'queue' | 'topic';
+    }
   ) => Promise<void>;
-  /** 删除队列（仅 RabbitMQ 实现，其余类型提示不支持） */
+  /** 删除队列（RabbitMQ / ActiveMQ 实现，其余类型提示不支持） */
   deleteQueue?: (name: string) => Promise<void>;
   /** 创建交换机（仅 RabbitMQ 实现，其余类型提示不支持） */
   createExchange?: (

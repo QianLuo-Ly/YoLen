@@ -4,7 +4,6 @@ import * as https from 'node:https';
 import {
   detectFormat,
   loadMqDriver,
-  MQ_OP_TIMEOUT_MS,
   resolveSecret,
   TAIL_TIMEOUT_MS,
   type MqDriver
@@ -28,6 +27,9 @@ interface StompitClient {
     callback?: (err: Error | null) => void
   ): void;
   disconnect(callback?: (err: Error | null) => void): void;
+  /** 事件注册（broker 断开/心跳超时时 stompit 会 emit('error')，必须监听避免 uncaughtException） */
+  on(event: 'error', listener: (err: Error) => void): this;
+  removeListener(event: 'error', listener: (err: Error) => void): this;
 }
 interface StompitModule {
   connect(
@@ -36,8 +38,8 @@ interface StompitModule {
       port: number;
       connectHeaders: Record<string, string>;
       ssl?: unknown;
-      /** 连接/握手超时（stompit 默认无超时，网络黑洞会永久挂起） */
-      connectTimeout?: number;
+      /** TCP 连接阶段超时（stompit 有效选项，默认 3000ms；网络黑洞时避免永久挂起） */
+      timeout?: number;
     },
     callback: (err: Error | null, client?: StompitClient) => void
   ): void;
@@ -234,7 +236,7 @@ async function probeJolokia(
   pass: string,
   customPath?: string,
   adminSsl?: boolean
-): Promise<{ destinations: MqDestination[]; reason: string }> {
+): Promise<{ destinations: MqDestination[]; reason: string; brokerType?: AmqBrokerType }> {
   // https 管理 API（adminSsl 配置）：凭据不再明文传输
   const base = `${adminSsl ? 'https' : 'http'}://${host}:${port}`;
   // Artemis mbean 变体（Jolokia 内部查询，HTTP 恒 200、错误在 JSON.status 里表达）：
@@ -251,6 +253,8 @@ async function probeJolokia(
     'org.apache.activemq:type=Broker,brokerName=*,destinationType=Queue,destinationName=*',
     'org.apache.activemq:type=Broker,brokerName=*'
   ];
+  const artemisSet = new Set(artemisMbeans);
+  const classicSet = new Set(classicMbeans);
   // 候选端点按部署形态覆盖：Artemis 新版 /console/jolokia → 旧版 /jolokia →
   // Classic /api/jolokia → Hawtio 嵌入式 /hawtio/jolokia
   const probes: Array<{ endpoint: string; mbeans: string[] }> = customPath
@@ -267,6 +271,9 @@ async function probeJolokia(
   let lastError = '未探测到可用的管理 API';
   // 记录每个端点/ mbean 的实际结果：仅保留最后一个失败会掩盖「401 认证失败 / Jolokia 内部错误」等关键信息
   const results: string[] = [];
+  // 命中的 broker 类型：read 返回 value 即确认 mbean 存在，无论队列是否为空都记录
+  // （空 broker 场景下 topic 前缀也能正确选择 Artemis jms.topic. / Classic /topic/）
+  let hitBrokerType: AmqBrokerType | undefined;
   // 单请求超时 0.8s：10 个探测（3+3+2+2）最坏 8s，留足余量不触发 10s 外层兜底
   for (const { endpoint, mbeans } of probes) {
     for (const mbean of mbeans) {
@@ -299,8 +306,18 @@ async function probeJolokia(
         continue;
       }
       const dests: MqDestination[] = [];
+      // 记录命中的 broker 类型：tail/publish 的 STOMP topic 前缀按此选择
+      if (!hitBrokerType) {
+        hitBrokerType = artemisSet.has(mbean)
+          ? 'artemis'
+          : classicSet.has(mbean)
+            ? 'classic'
+            : undefined;
+      }
       collectJolokiaValue(value, dests);
-      if (dests.length > 0) return { destinations: dedupeDests(dests), reason: '' };
+      if (dests.length > 0) {
+        return { destinations: dedupeDests(dests), reason: '', brokerType: hitBrokerType };
+      }
       lastError = '管理 API 可用但未返回任何队列';
       results.push(`${endpoint.replace(base, '')}=无队列`);
     }
@@ -312,7 +329,7 @@ async function probeJolokia(
     ? `管理 API 需要认证（${authHit}）：请确认连接账号有管理权限（Artemis 需授予管理角色）${detail}`
     : `${lastError}${detail}`;
   console.warn(`[mq] ActiveMQ 管理 API 探测失败（${host}:${port}）：${reason}`);
-  return { destinations: [], reason };
+  return { destinations: [], reason, brokerType: hitBrokerType };
 }
 
 /** Jolokia search：解析匹配 pattern 的 MBean 精确对象名数组。
@@ -385,24 +402,13 @@ async function jolokiaExecOnce(
   return false;
 }
 
-/**
- * 通过管理 API（Jolokia）创建队列：Artemis createQueue / Classic addQueue。
- * Jolokia exec 必须用精确 broker MBean 名（通配符会 InstanceNotFoundException）：
- * 先 search 解析实际对象名，再按端点/签名依次尝试，全部失败抛人性化错误。
- */
-async function jolokiaCreateQueue(cfg: MqConnectionConfig, name: string): Promise<void> {
+/** 管理 API 端点列表（customPath 提供时只探测该路径，否则按部署形态自动探测常见端点） */
+function adminEndpoints(cfg: MqConnectionConfig): { base: string; endpoints: string[] } {
   const adminPort = cfg.adminPort;
   if (!adminPort || adminPort <= 0) {
-    throw new Error(
-      '未配置管理端口，无法直接创建队列：可在连接配置中填写管理端口（默认 8161），或直接向该队列名发送一条消息自动创建'
-    );
+    throw new Error('未配置管理端口：可在连接配置中填写管理端口（默认 8161）');
   }
   const base = `${cfg.adminSsl ? 'https' : 'http'}://${cfg.host}:${adminPort}`;
-  const user = cfg.user;
-  const pass = resolveSecret(cfg.password || '');
-  const artemisPattern = 'org.apache.activemq.artemis:broker=*';
-  const classicPattern = 'org.apache.activemq:type=Broker,brokerName=*';
-  // 端点顺序同列表探测；customPath 提供时只探测该路径（自定义部署兜底，与列表探测保持一致）
   const customPath = cfg.adminPath?.trim();
   const endpoints = customPath
     ? [`${base}${customPath.startsWith('/') ? customPath : `/${customPath}`}`]
@@ -412,34 +418,65 @@ async function jolokiaCreateQueue(cfg: MqConnectionConfig, name: string): Promis
         `${base}/api/jolokia`,
         `${base}/hawtio/jolokia`
       ];
+  return { base, endpoints };
+}
+
+/** search 解析 broker 精确对象名（Artemis 优先，Classic 兜底）；未命中时返回错误原因 */
+async function searchBroker(
+  endpoint: string,
+  cfg: MqConnectionConfig
+): Promise<{ broker: string | undefined; isArtemis: boolean; error?: string }> {
+  const user = cfg.user;
+  const pass = resolveSecret(cfg.password || '');
+  let found = await jolokiaSearch(endpoint, 'org.apache.activemq.artemis:broker=*', user, pass, 1_500);
+  if (found.names.length > 0) return { broker: found.names[0], isArtemis: true };
+  found = await jolokiaSearch(
+    endpoint,
+    'org.apache.activemq:type=Broker,brokerName=*',
+    user,
+    pass,
+    1_500
+  );
+  if (found.names.length > 0) return { broker: found.names[0], isArtemis: false };
+  return { broker: undefined, isArtemis: false, error: found.error ?? 'Jolokia 未找到 broker MBean' };
+}
+
+/**
+ * 通过管理 API（Jolokia）创建队列/主题：Artemis createQueue / Classic addQueue|addTopic。
+ * Jolokia exec 必须用精确 broker MBean 名（通配符会 InstanceNotFoundException）：
+ * 先 search 解析实际对象名，再按端点/签名依次尝试，全部失败抛人性化错误。
+ */
+async function jolokiaCreateQueue(
+  cfg: MqConnectionConfig,
+  name: string,
+  destType: 'queue' | 'topic'
+): Promise<void> {
+  const { base, endpoints } = adminEndpoints(cfg);
+  const user = cfg.user;
+  const pass = resolveSecret(cfg.password || '');
   // 记录每个端点的实际结果（含 search/exec 的 Jolokia 内部错误）：HTTP 404 可能只是候选端点
   // 不存在，真正失败原因（认证 / MBean 未注册 / 签名不匹配）必须透出才能定位
   const results: string[] = [];
   for (const endpoint of endpoints) {
     const label = endpoint.replace(base, '');
-    // 1) 解析 broker 精确对象名（Artemis 优先，Classic 兜底）
-    let found = await jolokiaSearch(endpoint, artemisPattern, user, pass, 1_500);
-    const isArtemis = found.names.length > 0;
-    if (!isArtemis) {
-      found = await jolokiaSearch(endpoint, classicPattern, user, pass, 1_500);
-    }
-    if (found.names.length === 0) {
-      results.push(`${label}=${found.error ?? 'Jolokia 未找到 broker MBean'}`);
+    const brokerInfo = await searchBroker(endpoint, cfg);
+    if (!brokerInfo.broker) {
+      results.push(`${label}=${brokerInfo.error}`);
       continue;
     }
-    const broker = found.names[0]; // 单 broker 部署取第一个
+    const { broker, isArtemis } = brokerInfo;
     if (isArtemis) {
+      // 主题（MULTICAST）与队列（ANYCAST）由 routingType 区分
+      const routingType = destType === 'topic' ? 'MULTICAST' : 'ANYCAST';
       // Artemis 2.44+/3.x 的 3 参签名为 createQueue(address, name, routingType)
       // （本机 2.44 实测：routingType 在第 3 位；传 [name, ANYCAST, name] 会报
       // "No enum constant RoutingType.<name>" 参数错位）。2.x 旧版为 (address, routingType, name)。
-      // 新版顺序优先，旧版顺序兜底；2 参最后兜底且传 [name, name]：
-      // 该重载语义在不同版本可能是 (address, queueName) 或 (address, routingType)，
-      // 传 [name, name] 两种语义下都不会把队列建错名（routingType 语义下会报错而非静默建错）。
+      // 新版顺序优先，旧版顺序兜底（两种顺序下 routingType 都正确，不会建错类型）。
       const done = await jolokiaExecOnce(
         endpoint,
         broker,
         'createQueue(java.lang.String,java.lang.String,java.lang.String)',
-        [name, name, 'ANYCAST'],
+        [name, name, routingType],
         user,
         pass,
         results,
@@ -453,7 +490,7 @@ async function jolokiaCreateQueue(cfg: MqConnectionConfig, name: string): Promis
           endpoint,
           broker,
           'createQueue(java.lang.String,java.lang.String,java.lang.String)',
-          [name, 'ANYCAST', name],
+          [name, routingType, name],
           user,
           pass,
           results,
@@ -463,8 +500,10 @@ async function jolokiaCreateQueue(cfg: MqConnectionConfig, name: string): Promis
       ) {
         return;
       }
+      // 2 参签名仅队列语义明确（(address, queueName) 或 (address, routingType)），主题下跳过
       if (
-        await jolokiaExecOnce(
+        destType === 'queue' &&
+        (await jolokiaExecOnce(
           endpoint,
           broker,
           'createQueue(java.lang.String,java.lang.String)',
@@ -474,15 +513,60 @@ async function jolokiaCreateQueue(cfg: MqConnectionConfig, name: string): Promis
           results,
           label,
           name
+        ))
+      ) {
+        return;
+      }
+    } else {
+      // Classic：队列 addQueue / 主题 addTopic（BrokerMBean 提供）
+      const operation = destType === 'topic' ? 'addTopic' : 'addQueue';
+      if (
+        await jolokiaExecOnce(
+          endpoint,
+          broker,
+          `${operation}(java.lang.String)`,
+          [name],
+          user,
+          pass,
+          results,
+          label,
+          name
         )
       ) {
         return;
       }
-    } else if (
+    }
+  }
+  throw new Error(
+    `创建${destType === 'topic' ? '主题' : '队列'}失败（${results.join('；')}）：请确认管理端口可达且连接账号有管理权限`
+  );
+}
+
+/**
+ * 通过管理 API（Jolokia）删除队列：Artemis ActiveMQServerControl.destroyQueue /
+ * Classic BrokerViewMBean.removeQueue。
+ */
+async function jolokiaDeleteQueue(cfg: MqConnectionConfig, name: string): Promise<void> {
+  const { base, endpoints } = adminEndpoints(cfg);
+  const user = cfg.user;
+  const pass = resolveSecret(cfg.password || '');
+  const results: string[] = [];
+  for (const endpoint of endpoints) {
+    const label = endpoint.replace(base, '');
+    const brokerInfo = await searchBroker(endpoint, cfg);
+    if (!brokerInfo.broker) {
+      results.push(`${label}=${brokerInfo.error}`);
+      continue;
+    }
+    const { broker, isArtemis } = brokerInfo;
+    // Artemis destroyQueue(String) 为 1 参全版本签名（2.18+ 另有 2 参重载，1 参兼容性最广）；
+    // Classic removeQueue(String)
+    const operation = isArtemis ? 'destroyQueue' : 'removeQueue';
+    if (
       await jolokiaExecOnce(
         endpoint,
         broker,
-        'addQueue(java.lang.String)',
+        `${operation}(java.lang.String)`,
         [name],
         user,
         pass,
@@ -494,15 +578,95 @@ async function jolokiaCreateQueue(cfg: MqConnectionConfig, name: string): Promis
       return;
     }
   }
-  throw new Error(`创建队列失败（${results.join('；')}）：请确认管理端口可达且连接账号有管理权限`);
+  throw new Error(
+    `删除队列失败（${results.join('；')}）：请确认队列存在（Artemis 队列需先停止消费者）且连接账号有管理权限`
+  );
+}
+
+/**
+ * 通过管理 API（Jolokia）清空队列消息：Artemis QueueControl.removeAllMessages /
+ * Classic BrokerViewMBean.purgeQueue。Artemis 需先 search 解析队列精确 MBean 名
+ * （exec 不支持通配符对象名）。
+ */
+async function jolokiaPurgeQueue(cfg: MqConnectionConfig, name: string): Promise<void> {
+  const { base, endpoints } = adminEndpoints(cfg);
+  const user = cfg.user;
+  const pass = resolveSecret(cfg.password || '');
+  const results: string[] = [];
+  for (const endpoint of endpoints) {
+    const label = endpoint.replace(base, '');
+    // Artemis：search 队列 MBean（queue 名精确匹配——同 address 可挂多个队列，
+    // 用通配符会取到首个 MBean 造成清错队列；JMX ObjectName 引号内对 " 转义）
+    const escName = name.replace(/"/g, '\\"');
+    const queueFound = await jolokiaSearch(
+      endpoint,
+      `org.apache.activemq.artemis:broker="*",component=addresses,queue="${escName}",subcomponent=queues`,
+      user,
+      pass,
+      1_500
+    );
+    if (queueFound.names.length === 1) {
+      if (
+        await jolokiaExecOnce(
+          endpoint,
+          queueFound.names[0],
+          'removeAllMessages()',
+          [],
+          user,
+          pass,
+          results,
+          label,
+          name
+        )
+      ) {
+        return;
+      }
+    } else if (queueFound.names.length > 1) {
+      // 队列名含 JMX 通配符字符（* ?）时 pattern 会匹配多个 MBean：拒绝执行，防误清其他队列
+      results.push(`${label}=队列名匹配到 ${queueFound.names.length} 个 MBean，已取消清空（队列名含通配符字符？）`);
+    } else {
+      results.push(`${label}=Artemis 未找到队列 ${name} 的 MBean`);
+    }
+    // Classic：Broker.purgeQueue(name)
+    const brokerInfo = await searchBroker(endpoint, cfg);
+    if (brokerInfo.broker && !brokerInfo.isArtemis) {
+      if (
+        await jolokiaExecOnce(
+          endpoint,
+          brokerInfo.broker,
+          'purgeQueue(java.lang.String)',
+          [name],
+          user,
+          pass,
+          results,
+          label,
+          name
+        )
+      ) {
+        return;
+      }
+    }
+  }
+  throw new Error(
+    `清空队列失败（${results.join('；')}）：请确认队列存在且连接账号有管理权限`
+  );
 }
 
 // ── ActiveMQ Artemis（STOMP over TCP，stompit） ───────────────────────
 
-/** Artemis STOMP destination 解析：topic（MULTICAST 队列）需 `jms.topic.` 前缀，队列（ANYCAST）用裸名。
- *  STOMP 裸名默认 ANYCAST 语义，订阅/投递到 multicast 队列必须用 jms.topic. 前缀（已实测确认）。 */
-function stompDest(name: string, type?: string): string {
-  return type === 'topic' ? `jms.topic.${name}` : name;
+/** ActiveMQ broker 类型（管理 API 探测识别，决定 STOMP topic 前缀） */
+type AmqBrokerType = 'artemis' | 'classic';
+
+/**
+ * STOMP destination 解析：topic 需要 broker 专属前缀，队列两端均用裸名
+ * （Artemis 裸名默认 ANYCAST 队列；Classic 无前缀 destination 默认创建/匹配为 queue）。
+ * - Artemis：topic（MULTICAST 队列）需 `jms.topic.` 前缀，裸名默认 ANYCAST（已实测确认）
+ * - Classic：topic 需 `/topic/` 前缀
+ * brokerType 未知时按 Artemis 处理（连接类型默认目标为 Artemis）。
+ */
+function stompDest(name: string, type?: string, brokerType?: AmqBrokerType): string {
+  if (type !== 'topic') return name;
+  return brokerType === 'classic' ? `/topic/${name}` : `jms.topic.${name}`;
 }
 
 /**
@@ -523,15 +687,21 @@ function connectTempStomp(cfg: MqConnectionConfig): Promise<StompitClient> {
           login: cfg.user || 'artemis',
           passcode: resolveSecret(cfg.password || '') || 'artemis'
         },
-        // 连接/握手超时：stompit 默认无超时，网络黑洞时永久挂起（配合 withMqTimeout 双保险）
-        connectTimeout: MQ_OP_TIMEOUT_MS
+        // TCP 连接阶段超时：stompit 的有效选项是 timeout（connectTimeout 会被静默忽略），
+        // 网络黑洞时不再依赖默认 3s，给足余量；STOMP 握手阶段该选项不生效，
+        // 由调用方 withMqTimeout（10s）统一兜底
+        timeout: 5_000
       },
       (err, cl) => {
         if (err) {
           console.error(`[mq:amq] 临时连接失败（${cfg.host}:${cfg.port}）：${err.message}`);
           reject(new Error(`连接失败：${err.message}`));
         } else if (cl) {
-          console.error(`[mq:amq] 临时连接成功（${cfg.host}:${cfg.port}）`);
+          // broker 强制断开/心跳超时：stompit 会 emit('error')，必须监听避免 uncaughtException；
+          // 临时连接生命周期短，只记录不触发断线通知（主连接才负责通知渲染层）
+          cl.on('error', (e: Error) => {
+            console.error(`[mq:amq] 临时连接异常（${cfg.host}:${cfg.port}）：${e.message}`);
+          });
           resolve(cl);
         } else {
           reject(new Error('连接失败：未返回客户端'));
@@ -541,7 +711,10 @@ function connectTempStomp(cfg: MqConnectionConfig): Promise<StompitClient> {
   });
 }
 
-export async function connectActiveMq(cfg: MqConnectionConfig): Promise<MqDriver> {
+export async function connectActiveMq(
+  cfg: MqConnectionConfig,
+  onClose?: () => void
+): Promise<MqDriver> {
   const stompit = loadMqDriver('activemq') as StompitModule;
   const client = await new Promise<StompitClient>((resolve, reject) => {
     stompit.connect(
@@ -553,8 +726,8 @@ export async function connectActiveMq(cfg: MqConnectionConfig): Promise<MqDriver
           login: cfg.user || 'artemis',
           passcode: resolveSecret(cfg.password || '') || 'artemis'
         },
-        // 连接/握手超时：stompit 默认无超时，网络黑洞时永久挂起（配合 withMqTimeout 双保险）
-        connectTimeout: MQ_OP_TIMEOUT_MS
+        // TCP 连接阶段超时：stompit 的有效选项是 timeout（connectTimeout 会被静默忽略）
+        timeout: 5_000
       },
       (err, cl) => {
         if (err) reject(new Error(`连接失败：${err.message}`));
@@ -563,6 +736,15 @@ export async function connectActiveMq(cfg: MqConnectionConfig): Promise<MqDriver
       }
     );
   });
+  // broker 强制断开/心跳超时：stompit 会 emit('error')，必须监听避免 uncaughtException；
+  // 同时通知 service 层从连接池移除并推送渲染层刷新「已连接」状态，杜绝连接池假活
+  client.on('error', (err: Error) => {
+    console.error(`[mq:amq] 连接已断开（${cfg.host}:${cfg.port}）：${err?.message ?? err}`);
+    onClose?.();
+  });
+  // broker 类型：管理 API 探测成功后记录，用于 STOMP topic 前缀（Artemis jms.topic. / Classic /topic/）；
+  // 未配置管理端口或探测失败时保持 undefined，stompDest 按 Artemis 默认策略处理
+  let brokerType: AmqBrokerType | undefined;
 
   return {
     async close() {
@@ -593,7 +775,12 @@ export async function connectActiveMq(cfg: MqConnectionConfig): Promise<MqDriver
         customPath,
         cfg.adminSsl
       );
-      if (probe.destinations.length > 0) return { destinations: probe.destinations };
+      // 记录 broker 类型：tail/publish 的 STOMP topic 前缀按此选择（探测命中即记录，
+      // 即使队列列表为空——空 broker 手输 topic 名时前缀也必须正确）
+      if (probe.brokerType) brokerType = probe.brokerType;
+      if (probe.destinations.length > 0) {
+        return { destinations: probe.destinations };
+      }
       return {
         destinations: [],
         error: `STOMP 无法列出队列，请直接输入队列名进行收发（管理 API 探测失败：${probe.reason}）`
@@ -603,17 +790,28 @@ export async function connectActiveMq(cfg: MqConnectionConfig): Promise<MqDriver
       // Artemis 的 unacked 消息只在会话（连接）关闭时 requeue（NACK 不触发 requeue，已实测）：
       // 共享长连接下「预览」会把消息占住，同一连接再次拉取不会重复投递，表现为消息消失。
       // 每次拉取用独立临时连接，收完即断开 → unacked 消息自动回队列，实现预览不消费且可反复拉取。
-      // topic（MULTICAST）订阅需 jms.topic. 前缀（裸名默认 ANYCAST，收不到 multicast 队列）。
-      const dest = stompDest(destination, destType);
+      // topic 需 broker 专属前缀（Artemis jms.topic. / Classic /topic/；裸名默认 ANYCAST，收不到 topic）。
+      const dest = stompDest(destination, destType, brokerType);
       const temp = await connectTempStomp(cfg);
       const messages: MqMessage[] = [];
       try {
-        return await new Promise<MqMessage[]>((resolve) => {
+        return await new Promise<MqMessage[]>((resolve, reject) => {
+          // 统一结算：订阅失败 / 收满 / 超时三者互斥（stompit 在连接被 destroy 时
+          // 会给订阅回调传 err——此前只 log 不结束，用户会等满 8s 才得到空列表且无错误提示）
+          let settled = false;
+          const finish = (done: () => void): void => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            sub.unsubscribe();
+            done();
+          };
           const sub = temp.subscribe(
             { destination: dest, ack: 'client-individual' },
             (err, message) => {
               if (err) {
                 console.error(`[mq:amq] tail 订阅失败（${dest}）：${err.message}`);
+                finish(() => reject(new Error(`订阅失败：${err.message}`)));
                 return;
               }
               if (!message) return;
@@ -626,23 +824,27 @@ export async function connectActiveMq(cfg: MqConnectionConfig): Promise<MqDriver
                   if (k === 'destination' || k === 'message-id' || k === 'content-length') continue;
                   headers[k] = String(v);
                 }
+                // Artemis STOMP 消息带 timestamp header（毫秒），填充展示时间
+                let timestamp: number | undefined;
+                if (headers['timestamp'] !== undefined) {
+                  const ts = Number(headers['timestamp']);
+                  if (Number.isFinite(ts)) timestamp = ts;
+                }
                 messages.push({
                   body,
                   format: detectFormat(body),
-                  headers: Object.keys(headers).length > 0 ? headers : undefined
+                  headers: Object.keys(headers).length > 0 ? headers : undefined,
+                  timestamp
                 });
                 if (messages.length >= count) {
-                  clearTimeout(timer);
-                  sub.unsubscribe();
-                  resolve(messages);
+                  finish(() => resolve(messages));
                 }
               });
             }
           );
           // 超时兜底：无新消息时结束等待
           const timer = setTimeout(() => {
-            sub.unsubscribe();
-            resolve(messages);
+            finish(() => resolve(messages));
           }, TAIL_TIMEOUT_MS);
         });
       } finally {
@@ -658,13 +860,23 @@ export async function connectActiveMq(cfg: MqConnectionConfig): Promise<MqDriver
       // （第二参 body 被当作 streamOptions）——必须 sendString(headers, body) 才会真正发送。
       // 每次发送用独立临时连接：规避 stompit 1.0 心跳缺陷导致共享长连接被 broker 按 TTL 断开后
       // 写入失败；sendString 回调确认帧已写出再断开（DISCONNECT 帧排队在 SEND 之后，顺序不丢）。
-      // topic（MULTICAST）投递需 jms.topic. 前缀（裸名默认 ANYCAST）。
-      const dest = stompDest(destination, destType);
+      // topic 需 broker 专属前缀（Artemis jms.topic. / Classic /topic/）。
+      const dest = stompDest(destination, destType, brokerType);
       const temp = await connectTempStomp(cfg);
       try {
         const sendHeaders: Record<string, string> = { destination: dest };
         if (headers) {
-          for (const [k, v] of Object.entries(headers)) sendHeaders[k] = String(v);
+          for (const [k, v] of Object.entries(headers)) {
+            // STOMP 保留字防护：自定义头覆盖 destination 会把消息发到错误目标，
+            // 覆盖 content-length 会破坏帧结构（按小写比较，统一防御大小写变体）；
+            // content-type 允许透传（消费端识别用）
+            const lower = k.toLowerCase();
+            if (lower === 'destination' || lower === 'content-length') continue;
+            // header 名合法性：仅字母数字与 - _ .（冒号/空格/换行等会破坏 STOMP 帧结构，
+            // 导致 broker 拒绝或连接断开）
+            if (!/^[a-zA-Z0-9-_.]+$/.test(k)) continue;
+            sendHeaders[k] = String(v);
+          }
         }
         await new Promise<void>((resolve, reject) => {
           temp.sendString(sendHeaders, body, {}, (err) => {
@@ -676,15 +888,44 @@ export async function connectActiveMq(cfg: MqConnectionConfig): Promise<MqDriver
         await new Promise<void>((res) => temp.disconnect(() => res()));
       }
     },
-    /** 新建队列：走管理 API（Jolokia exec）；未配置管理端口时提示用发送消息自动创建 */
-    async createQueue(name) {
-      console.error(`[mq:amq] createQueue 开始（${name}，管理端口 ${cfg.adminPort}）`);
+    /** 新建队列/主题：走管理 API（Jolokia exec）；未配置管理端口时提示用发送消息自动创建 */
+    async createQueue(name, opts) {
+      const destType = opts?.destType === 'topic' ? 'topic' : 'queue';
+      console.error(
+        `[mq:amq] createQueue 开始（${name}，${destType}，管理端口 ${cfg.adminPort}）`
+      );
       try {
-        await jolokiaCreateQueue(cfg, name);
+        await jolokiaCreateQueue(cfg, name, destType);
         console.error(`[mq:amq] createQueue 成功（${name}）`);
       } catch (error) {
         console.error(
           `[mq:amq] createQueue 失败（${name}）：${error instanceof Error ? error.message : String(error)}`
+        );
+        throw error;
+      }
+    },
+    /** 删除队列：走管理 API（Jolokia exec destroyQueue / removeQueue） */
+    async deleteQueue(name) {
+      console.error(`[mq:amq] deleteQueue 开始（${name}，管理端口 ${cfg.adminPort}）`);
+      try {
+        await jolokiaDeleteQueue(cfg, name);
+        console.error(`[mq:amq] deleteQueue 成功（${name}）`);
+      } catch (error) {
+        console.error(
+          `[mq:amq] deleteQueue 失败（${name}）：${error instanceof Error ? error.message : String(error)}`
+        );
+        throw error;
+      }
+    },
+    /** 清空队列消息：走管理 API（Jolokia exec removeAllMessages / purgeQueue） */
+    async purge(name) {
+      console.error(`[mq:amq] purge 开始（${name}，管理端口 ${cfg.adminPort}）`);
+      try {
+        await jolokiaPurgeQueue(cfg, name);
+        console.error(`[mq:amq] purge 成功（${name}）`);
+      } catch (error) {
+        console.error(
+          `[mq:amq] purge 失败（${name}）：${error instanceof Error ? error.message : String(error)}`
         );
         throw error;
       }

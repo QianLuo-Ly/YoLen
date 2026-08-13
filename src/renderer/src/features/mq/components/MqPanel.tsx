@@ -376,8 +376,9 @@ export function MqPanel({ connection }: Props) {
         <MqDestList
           destinations={destinations}
           loadingList={loadingList}
-          // 新建队列：RabbitMQ / ActiveMQ 支持；交换机管理与删除仅 RabbitMQ
+          // 新建队列/删除队列：RabbitMQ / ActiveMQ 支持；交换机管理与删除仅 RabbitMQ
           canCreateQueue={connection.kind === 'rabbitmq' || connection.kind === 'activemq'}
+          canDeleteQueue={connection.kind === 'rabbitmq' || connection.kind === 'activemq'}
           canManageExchange={connection.kind === 'rabbitmq'}
           selectedKey={selected}
           onRefresh={() => void loadDestinations()}
@@ -412,18 +413,21 @@ export function MqPanel({ connection }: Props) {
             >
               {loadingTail ? '拉取中…' : '拉取消息'}
             </button>
-            <button
-              className="btn-danger"
-              disabled={!selected || selectedDest?.type === 'exchange' || loadingTail}
-              title={
-                selectedDest?.type === 'exchange'
-                  ? '交换机不能清空'
-                  : '清空队列中的全部消息（不可恢复）'
-              }
-              onClick={() => selectedDest && setPurgeTarget(selectedDest.name)}
-            >
-              清空队列
-            </button>
+            {/* 清空队列：仅 RabbitMQ / ActiveMQ 支持（Kafka 无此概念） */}
+            {(connection.kind === 'rabbitmq' || connection.kind === 'activemq') && (
+              <button
+                className="btn-danger"
+                disabled={!selected || selectedDest?.type === 'exchange' || loadingTail}
+                title={
+                  selectedDest?.type === 'exchange'
+                    ? '交换机不能清空'
+                    : '清空队列中的全部消息（不可恢复）'
+                }
+                onClick={() => selectedDest && setPurgeTarget(selectedDest.name)}
+              >
+                清空队列
+              </button>
+            )}
             {selectedDest && <span className="mq-selected-dest">当前：{selectedDest.name}</span>}
           </div>
           {tailError && <div className="db-error">{tailError}</div>}
@@ -493,13 +497,16 @@ export function MqPanel({ connection }: Props) {
                   >
                     复制
                   </button>
-                  <button
-                    className="mq-msg-del"
-                    title="删除这条消息（从队列中移除）"
-                    onClick={() => void handleDeleteMessage(i, m)}
-                  >
-                    ×
-                  </button>
+                  {/* 删除单条消息：内容匹配删除仅 RabbitMQ 支持（ActiveMQ/Kafka 消息无位置 ID） */}
+                  {connection.kind === 'rabbitmq' && (
+                    <button
+                      className="mq-msg-del"
+                      title="删除这条消息（从队列中移除）"
+                      onClick={() => void handleDeleteMessage(i, m)}
+                    >
+                      ×
+                    </button>
+                  )}
                 </div>
               ))
             )}
