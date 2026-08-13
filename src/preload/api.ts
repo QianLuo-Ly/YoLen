@@ -268,17 +268,22 @@ export const api = {
   /** 列出连接下的队列/主题/交换机 */
   listMqDestinations: (id: string): Promise<{ destinations: MqDestination[]; error?: string }> =>
     ipcRenderer.invoke(IpcChannels.MQ_LIST_DESTINATIONS, id),
-  /** 拉取最近 N 条消息 */
-  tailMq: (id: string, destination: string, count: number): Promise<MqTailResult> =>
-    ipcRenderer.invoke(IpcChannels.MQ_TAIL, id, destination, count),
-  /** 发送消息（destType 用于 RabbitMQ 区分交换机/队列目标；persist 持久化消息，仅 RabbitMQ 生效） */
+  /** 拉取最近 N 条消息（destType 用于 ActiveMQ 区分 topic/MULTICAST 与队列） */
+  tailMq: (
+    id: string,
+    destination: string,
+    count: number,
+    destType?: 'queue' | 'topic' | 'exchange'
+  ): Promise<MqTailResult> =>
+    ipcRenderer.invoke(IpcChannels.MQ_TAIL, id, destination, count, destType),
+  /** 发送消息（destType 用于 RabbitMQ 区分交换机/队列、ActiveMQ 区分 topic/队列；persist 持久化消息，仅 RabbitMQ 生效） */
   publishMq: (
     id: string,
     destination: string,
     body: string,
     headers?: Record<string, string>,
     key?: string,
-    destType?: 'queue' | 'exchange',
+    destType?: 'queue' | 'topic' | 'exchange',
     persist?: boolean
   ): Promise<MqPublishResult> =>
     ipcRenderer.invoke(

@@ -6,8 +6,10 @@ import { Toolbar, ToolbarButton, ToolbarGroup } from '@/components/ui/Toolbar';
 interface Props {
   destinations: MqDestination[];
   loadingList: boolean;
-  /** RabbitMQ 才展示新建队列/交换机按钮与删除按钮 */
-  isRabbit: boolean;
+  /** 支持新建队列（RabbitMQ / ActiveMQ 展示「新建队列」按钮） */
+  canCreateQueue: boolean;
+  /** 支持交换机管理（新建交换机 + 删除按钮；仅 RabbitMQ） */
+  canManageExchange: boolean;
   /** 当前选中目的地（复合键 `${type}:${name}`） */
   selectedKey: string | null;
   onRefresh: () => void;
@@ -30,7 +32,8 @@ function destKey(d: { type: string; name: string }): string {
 export function MqDestList({
   destinations,
   loadingList,
-  isRabbit,
+  canCreateQueue,
+  canManageExchange,
   selectedKey,
   onRefresh,
   onCreateQueue,
@@ -54,19 +57,11 @@ export function MqDestList({
             disabled={loadingList}
             onClick={onRefresh}
           />
-          {isRabbit && (
-            <>
-              <ToolbarButton
-                icon={QueueIcon}
-                title="新建队列"
-                onClick={onCreateQueue}
-              />
-              <ToolbarButton
-                icon={ExchangeIcon}
-                title="新建交换机"
-                onClick={onCreateExchange}
-              />
-            </>
+          {canCreateQueue && (
+            <ToolbarButton icon={QueueIcon} title="新建队列" onClick={onCreateQueue} />
+          )}
+          {canManageExchange && (
+            <ToolbarButton icon={ExchangeIcon} title="新建交换机" onClick={onCreateExchange} />
           )}
         </ToolbarGroup>
       </Toolbar>
@@ -109,7 +104,7 @@ export function MqDestList({
                       内置
                     </span>
                   )}
-                  {isRabbit && !d.name.startsWith('amq.') && (
+                  {canManageExchange && !d.name.startsWith('amq.') && (
                     <button
                       className="mq-dest-del"
                       title={`删除交换机 ${d.name}（不可恢复）`}
@@ -159,6 +154,25 @@ export function MqDestList({
                   {d.messageCount !== undefined && (
                     <span className="mq-dest-count">{d.messageCount}</span>
                   )}
+                  {d.dlqFrom && d.dlqFrom.length > 0 && (
+                    <button
+                      className="mq-dest-dlq-target"
+                      title={`死信队列：接收来自交换机 ${d.dlqFrom.join('、')} 转发的死信，点击查看来源交换机`}
+                      onClick={(e) => {
+                        e.stopPropagation(); // 阻止 chip 的拉取行为
+                        onSelectExchange(d.dlqFrom![0]);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onSelectExchange(d.dlqFrom![0]);
+                        }
+                      }}
+                    >
+                      死信
+                    </button>
+                  )}
                   {d.dlq && (
                     <button
                       className="mq-dest-dlq"
@@ -171,7 +185,7 @@ export function MqDestList({
                       DLQ
                     </button>
                   )}
-                  {isRabbit && (
+                  {canManageExchange && (
                     <button
                       className="mq-dest-del"
                       title={`删除队列 ${d.name}（不可恢复）`}

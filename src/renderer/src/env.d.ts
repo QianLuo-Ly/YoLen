@@ -157,14 +157,19 @@ declare global {
       listMqDestinations: (
         id: string
       ) => Promise<{ destinations: MqDestination[]; error?: string }>;
-      tailMq: (id: string, destination: string, count: number) => Promise<MqTailResult>;
+      tailMq: (
+        id: string,
+        destination: string,
+        count: number,
+        destType?: 'queue' | 'topic' | 'exchange'
+      ) => Promise<MqTailResult>;
       publishMq: (
         id: string,
         destination: string,
         body: string,
         headers?: Record<string, string>,
         key?: string,
-        destType?: 'queue' | 'exchange',
+        destType?: 'queue' | 'topic' | 'exchange',
         persist?: boolean
       ) => Promise<MqPublishResult>;
       purgeMq: (id: string, destination: string) => Promise<MqPublishResult>;

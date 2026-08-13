@@ -98,6 +98,14 @@ export interface MqConnectionConfig {
   vhost?: string;
   /** 启用 TLS：RabbitMQ 走 amqps + Management https（默认 5671→15671）；其余类型忽略 */
   ssl?: boolean;
+  /** ActiveMQ 管理 API（Jolokia，HTTP 控制台）端口，用于自动列出队列；
+   *  STOMP 协议本身无列表能力，未配置/留空时降级为手工输入队列名；仅 activemq 类型生效 */
+  adminPort?: number;
+  /** ActiveMQ Jolokia 完整路径（可选，如 /console/jolokia 或 /jolokia）。
+   *  留空时按部署形态自动探测常见端点；自定义部署（context path 非默认）时可手工指定 */
+  adminPath?: string;
+  /** ActiveMQ 管理 API 使用 HTTPS（Jolokia 控制台启用 TLS 时勾选，默认 HTTP） */
+  adminSsl?: boolean;
 }
 
 /** 连接测试 / 建立连接的结果 */
@@ -125,6 +133,8 @@ export interface MqDestination {
   dlq?: string;
   /** 死信路由键（队列的 x-dead-letter-routing-key 参数） */
   dlqRoutingKey?: string;
+  /** 死信来源交换机列表（绑定到这些交换机接收死信；有值时该队列为死信队列） */
+  dlqFrom?: string[];
 }
 
 /** 单条消息（拉取 / 发送共用） */

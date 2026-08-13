@@ -93,7 +93,19 @@ export function ResultTable({
   const [ctxCell, setCtxCell] = useState<CtxCellState | null>(null);
   const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
   // 列宽/列序/拖拽排序：useTableColumns 管理（hooks/useTableColumns.ts，按表维度持久化）
-  const columns = useTableColumns({ fields: result.fields, widthKey });
+  // DOM refs 在组件内声明并传入 hook（拖拽幽灵/指示线由 ref 直写样式，不触发重渲染）
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const ghostLabelRef = useRef<HTMLSpanElement | null>(null);
+  const dropLineRef = useRef<HTMLDivElement | null>(null);
+  const columns = useTableColumns({
+    fields: result.fields,
+    widthKey,
+    wrapRef,
+    ghostRef,
+    ghostLabelRef,
+    dropLineRef
+  });
   const timerRef = useRef<number | null>(null);
   // 字段提示浮层 DOM（位置由 mousemove 直写，避免每帧 setState 重渲染大表）
   const tipRef = useRef<HTMLDivElement | null>(null);
@@ -193,7 +205,7 @@ export function ResultTable({
   const primaryCount = fieldsInfo ? Object.values(fieldsInfo).filter((f) => f.isPrimary).length : 0;
 
   return (
-    <div className="result-table-wrap" onDragOver={columns.allowColDrop}>
+    <div className="result-table-wrap" ref={wrapRef}>
       <table className="result-table">
         <thead>
           <tr>
@@ -203,42 +215,31 @@ export function ResultTable({
               const info = fieldsInfo?.[f];
               const active = sort?.col === f;
               const draggableCol = columns.displayOrder.length > 1;
-              const isDropTarget =
-                columns.dropTarget === f && columns.dragField !== null && columns.dragField !== f;
               const cls =
                 `${onSort ? 'result-th-sortable' : ''}` +
                 `${draggableCol ? ' result-th-draggable' : ''}` +
-                `${columns.dragField === f ? ' result-th-dragging' : ''}` +
-                `${isDropTarget ? ' result-th-drop-target' : ''}`;
+                `${columns.dragField === f ? ' result-th-dragging' : ''}`;
               return (
                 <th
                   key={f}
+                  data-field={f}
                   className={cls.trim() || undefined}
                   style={columns.colWidths[f] ? { width: columns.colWidths[f] } : undefined}
                   tabIndex={onSort ? 0 : undefined}
                   role={onSort ? 'button' : undefined}
                   aria-sort={active ? (sort.dir === 'ASC' ? 'ascending' : 'descending') : 'none'}
-                  draggable={draggableCol}
-                  onDragStart={(e) => columns.startColDrag(e, f)}
-                  onDragOver={(e) => {
-                    if (columns.dragFieldRef.current == null) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = 'move';
-                    if (columns.dropTarget !== f) columns.setDropTarget(f);
-                  }}
-                  onDragLeave={(e) => {
-                    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-                    if (columns.dropTarget === f) columns.setDropTarget(null);
-                  }}
-                  onDrop={(e) => columns.dropColDrag(e, f)}
-                  onDragEnd={columns.endColDrag}
+                  onPointerDown={(e) => columns.onHeaderPointerDown(e, f)}
                   onMouseEnter={(e) => {
                     const text = fieldTip(info, primaryCount);
                     if (text) showTip(e, text);
                   }}
                   onMouseMove={moveTip}
                   onMouseLeave={hideTip}
-                  onClick={() => onSort?.(f)}
+                  onClick={() => {
+                    // 拖拽排序结束时紧随的 click 不算排序点击
+                    if (columns.wasDraggingRef.current) return;
+                    onSort?.(f);
+                  }}
                   onKeyDown={(e) => {
                     if (onSort && (e.key === 'Enter' || e.key === ' ')) {
                       e.preventDefault();
@@ -263,12 +264,8 @@ export function ResultTable({
                   <span
                     className="col-resizer"
                     onMouseDown={(e) => columns.startResize(e, f)}
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}
-                    onDragStart={(e) => {
-                      // 调整列宽时不触发列拖拽排序
-                      e.stopPropagation();
-                      e.preventDefault();
-                    }}
                   />
                 </th>
               );
@@ -387,8 +384,7 @@ export function ResultTable({
                         setEditing({
                           row: i,
                           field: f,
-                          value:
-                            row[f] === null || row[f] === undefined ? '' : formatText(row[f])
+                          value: row[f] === null || row[f] === undefined ? '' : formatText(row[f])
                         });
                       }}
                       onContextMenu={(e) => {
@@ -420,6 +416,12 @@ export function ResultTable({
       <div className="db-affected">
         共 {result.rowCount} 行（{result.durationMs} ms）
       </div>
+
+      {/* 列拖拽排序：幽灵列头 + 插入指示线（fixed 定位跟随鼠标，位置由 ref 直写，不触发重渲染） */}
+      <div ref={ghostRef} className="result-col-ghost" style={{ display: 'none' }}>
+        <span ref={ghostLabelRef} className="result-col-ghost-label" />
+      </div>
+      <div ref={dropLineRef} className="result-col-drop-line" />
 
       {/* 自定义字段提示：品牌风格浮层（位置由 ref 直写，不触发重渲染） */}
       {tip && (

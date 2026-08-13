@@ -12,7 +12,6 @@ import { MqSendForm } from './MqSendForm';
 import { MqBindingsPanel } from './MqBindingsPanel';
 import { MqCreateDestModals } from './MqCreateDestModals';
 
-
 interface Props {
   connection: MqConnectionConfig;
 }
@@ -80,31 +79,18 @@ export function MqPanel({ connection }: Props) {
     name: string;
   } | null>(null);
 
-  /** 自动连接（进入面板时；已连接则跳过）。依赖用 connection.id 而非整个对象，避免父级每次渲染新建引用导致 effect 重跑/重复连接 */
+  /** 进入面板时仅同步已有连接状态，不自动发起连接：需用户手动点击「连接」按钮（避免误连/无效探测） */
   useEffect(() => {
     let cancelled = false;
-    // cancelled 标志：StrictMode 下 effect 执行两次时，第一次的异步结果会被丢弃，不会重复 connectMq
-    void window.yolen.isMqConnected(connection.id).then(async (is) => {
-      if (cancelled) return;
-      if (is) {
-        setConnected(true);
-        return;
-      }
-      setConnecting(true);
-      const res = await window.yolen.connectMq(connection);
-      if (cancelled) return;
-      setConnecting(false);
-      if (res.ok) {
-        setConnected(true);
-        setCurrentConnectionId(connection.id);
-      } else {
-        setListError(`连接失败：${res.error ?? '未知错误'}`);
-      }
+    // 若该连接在主进程已建立（如先前手动连接过），进入时直接显示已连接；否则停在未连接态等用户操作
+    void window.yolen.isMqConnected(connection.id).then((is) => {
+      if (cancelled || !is) return;
+      setConnected(true);
+      setCurrentConnectionId(connection.id);
     });
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅依赖 id：connection 对象仅首次进入面板时读取
   }, [connection.id]);
 
   // 订阅主进程断线推送：服务端关闭/心跳超时后连接已死，同步刷新 UI（此前“假活”导致发送无反应）
@@ -156,15 +142,29 @@ export function MqPanel({ connection }: Props) {
     setSendError(null); // 拉取后旧的发送错误提示失效，一并清除
     try {
       const count = Math.max(1, Math.min(200, Number(tailCount) || 20));
-      const res = await window.yolen.tailMq(connection.id, destination, count);
+      // destType 传给主进程（ActiveMQ 用它区分 topic（MULTICAST）与队列的 STOMP destination）
+      const res = await window.yolen.tailMq(
+        connection.id,
+        destination,
+        count,
+        type === 'queue' || type === 'topic' ? type : undefined
+      );
       if (seq !== tailSeqRef.current) return; // 已有更新的拉取，丢弃过期响应
       if (res.ok) {
         setMessages(res.messages);
         if (res.messages.length === 0) {
-          // RabbitMQ 为立即拉取（basic.get），不会等待新消息；Kafka/ActiveMQ 为订阅等待（最多 8s）
-          setTailError(
-            connection.kind === 'rabbitmq' ? '暂无消息' : '暂无消息（等待新消息，最多 8s）'
-          );
+          // RabbitMQ 为立即拉取（basic.get），不会等待新消息；Kafka/ActiveMQ 为订阅等待（最多 8s）。
+          // ActiveMQ 主题（MULTICAST）消息广播后即被消费、不保留：投递后再次拉取必然为空，
+          // 明确提示避免误解为 bug（如需消息保留请使用 ANYCAST 队列）。
+          if (connection.kind === 'activemq' && type === 'topic') {
+            setTailError(
+              '主题（MULTICAST）消息广播后即被消费，无法重复拉取；如需消息保留请使用队列（ANYCAST）'
+            );
+          } else {
+            setTailError(
+              connection.kind === 'rabbitmq' ? '暂无消息' : '暂无消息（等待新消息，最多 8s）'
+            );
+          }
         }
       } else {
         setTailError(res.error ?? '拉取失败');
@@ -201,15 +201,11 @@ export function MqPanel({ connection }: Props) {
     setSendError(null);
     setTailError(null); // 发送后旧的拉取提示（如“暂无消息”）失效，一并清除
     try {
-      // 目标类型：从已加载的 destination 列表推断（RabbitMQ 区分交换机/队列）；
+      // 目标类型：从已加载的 destination 列表推断（RabbitMQ 区分交换机/队列；
+      // ActiveMQ 区分 topic（MULTICAST）/队列，topic 投递走 jms.topic. 前缀）；
       // 手动输入 amq.* 保留前缀时按交换机处理（内置交换机，声明为队列会 403 断连）
       const destMeta = destinations.find((d) => d.name === dest);
-      const destType =
-        destMeta && destMeta.type !== 'topic'
-          ? destMeta.type
-          : dest.startsWith('amq.')
-            ? 'exchange'
-            : undefined;
+      const destType = destMeta ? destMeta.type : dest.startsWith('amq.') ? 'exchange' : undefined;
       const res = await window.yolen.publishMq(
         connection.id,
         dest,
@@ -298,15 +294,12 @@ export function MqPanel({ connection }: Props) {
   };
 
   /** 选中交换机（自动填入发送目标；绑定关系由 MqBindingsPanel 自行加载） */
-  const selectExchange = useCallback(
-    (exchange: string) => {
-      setSelected(`exchange:${exchange}`);
-      setSendTarget(exchange);
-      setTailError(null);
-      setSendError(null);
-    },
-    []
-  );
+  const selectExchange = useCallback((exchange: string) => {
+    setSelected(`exchange:${exchange}`);
+    setSendTarget(exchange);
+    setTailError(null);
+    setSendError(null);
+  }, []);
 
   /** 删除队列/交换机（确认后执行，成功后刷新列表并清除选中态） */
   const handleDeleteDest = async (): Promise<void> => {
@@ -335,8 +328,8 @@ export function MqPanel({ connection }: Props) {
     setMessages([]);
   };
 
-  /** 断线后手动重连（连接被服务端关闭时面板停留在未连接态） */
-  const handleReconnect = async () => {
+  /** 手动连接（首次进入 / 断线重连共用：不自动连接，由用户点击触发） */
+  const handleConnect = async () => {
     setConnecting(true);
     setListError(null);
     const res = await window.yolen.connectMq(connection);
@@ -365,8 +358,8 @@ export function MqPanel({ connection }: Props) {
         </div>
         <div className="mq-header-actions">
           {!connected && !connecting && (
-            <button className="btn-send" onClick={() => void handleReconnect()}>
-              重新连接
+            <button className="btn-send" onClick={() => void handleConnect()}>
+              连接
             </button>
           )}
           <button className="btn-cancel" onClick={() => void handleDisconnect()}>
@@ -383,7 +376,9 @@ export function MqPanel({ connection }: Props) {
         <MqDestList
           destinations={destinations}
           loadingList={loadingList}
-          isRabbit={connection.kind === 'rabbitmq'}
+          // 新建队列：RabbitMQ / ActiveMQ 支持；交换机管理与删除仅 RabbitMQ
+          canCreateQueue={connection.kind === 'rabbitmq' || connection.kind === 'activemq'}
+          canManageExchange={connection.kind === 'rabbitmq'}
           selectedKey={selected}
           onRefresh={() => void loadDestinations()}
           onCreateQueue={() => setCreateDialog('queue')}
@@ -445,6 +440,24 @@ export function MqPanel({ connection }: Props) {
               </button>
             </div>
           )}
+
+          {/* 死信队列提示：选中队列是死信落点（绑定到某死信交换机接收死信）时展示来源 */}
+          {selectedDest?.type === 'queue' &&
+            selectedDest.dlqFrom &&
+            selectedDest.dlqFrom.length > 0 && (
+              <div className="mq-dlq-target-hint">
+                <span>
+                  该队列是死信队列：接收来自交换机 <code>{selectedDest.dlqFrom.join('、')}</code>{' '}
+                  转发的死信
+                </span>
+                <button
+                  className="btn-send"
+                  onClick={() => selectExchange(selectedDest.dlqFrom![0])}
+                >
+                  查看来源交换机
+                </button>
+              </div>
+            )}
 
           {/* 交换机绑定面板：选中交换机时展示路由关系，可绑定/解除队列 */}
           {selectedDest?.type === 'exchange' && (
@@ -527,9 +540,10 @@ export function MqPanel({ connection }: Props) {
         />
       )}
 
-      {/* 队列/交换机创建弹窗（仅 RabbitMQ；创建成功后刷新目的地列表） */}
+      {/* 队列/交换机创建弹窗（RabbitMQ 完整表单；ActiveMQ 简化仅队列名；创建成功后刷新目的地列表） */}
       <MqCreateDestModals
         connectionId={connection.id}
+        kind={connection.kind}
         dialog={createDialog}
         onClose={() => setCreateDialog(null)}
         onCreated={() => void loadDestinations()}

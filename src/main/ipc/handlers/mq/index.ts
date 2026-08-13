@@ -39,14 +39,20 @@ export function registerMqHandlers(): void {
   });
   ipcMain.handle(
     IpcChannels.MQ_TAIL,
-    async (_e, id: string, destination: string, count: number): Promise<MqTailResult> => {
+    async (
+      _e,
+      id: string,
+      destination: string,
+      count: number,
+      destType?: 'queue' | 'topic' | 'exchange'
+    ): Promise<MqTailResult> => {
       const driver = connections.get(id);
       if (!driver) return { ok: false, messages: [], error: '连接未建立' };
       // count 边界钳制：负数/NaN/超大值会导致死循环或长时间等待（1~500）
       const safeCount = Math.min(Math.max(Math.floor(Number(count) || 1), 1), 500);
       try {
         const messages = await withMqTimeout(
-          () => driver.tail(destination, safeCount),
+          () => driver.tail(destination, safeCount, destType),
           '拉取超时：连接可能已断开，请重新连接'
         );
         return { ok: true, messages };
@@ -212,7 +218,7 @@ export function registerMqHandlers(): void {
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.createQueue)
-        return { ok: false, error: '当前消息队列类型不支持创建队列（仅 RabbitMQ 支持）' };
+        return { ok: false, error: '当前消息队列类型不支持创建队列（支持 RabbitMQ / ActiveMQ）' };
       // 名称校验（非空/长度上限）在服务端调用前拦截，防止空名误操作 vhost 根路径
       const nameErr = validateDestName(name);
       if (nameErr) return { ok: false, error: nameErr };

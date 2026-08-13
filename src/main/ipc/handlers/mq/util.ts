@@ -13,7 +13,6 @@ import {
   type MqMessage
 } from '@shared/types';
 
-
 /**
  * 消息队列连接驱动（统一契约，主进程常驻）。
  * 驱动只维护下载链接：用户点击「下载驱动」后从下载源拉取单文件到 userData/drivers，
@@ -24,15 +23,19 @@ export interface MqDriver {
   /** 列队列/主题/交换机（含降级提示） */
   listDestinations(): Promise<{ destinations: MqDestination[]; error?: string }>;
   /** 拉取最近 N 条消息（ActiveMQ 为订阅等待新消息） */
-  tail(destination: string, count: number): Promise<MqMessage[]>;
+  tail(
+    destination: string,
+    count: number,
+    destType?: 'queue' | 'topic' | 'exchange'
+  ): Promise<MqMessage[]>;
   /** 发送消息 */
   publish(
     destination: string,
     body: string,
     headers?: Record<string, string>,
     key?: string,
-    /** 目标类型（RabbitMQ 区分交换机/队列；Kafka topic、STOMP 忽略） */
-    destType?: 'queue' | 'exchange',
+    /** 目标类型（RabbitMQ 区分交换机/队列；ActiveMQ 区分 topic（MULTICAST 队列）；Kafka topic） */
+    destType?: 'queue' | 'topic' | 'exchange',
     /** 持久化消息（deliveryMode=2，broker 重启后保留；仅 RabbitMQ 生效，其余类型忽略） */
     persist?: boolean
   ): Promise<void>;
@@ -141,6 +144,55 @@ export function detectFormat(body: string): 'json' | 'text' {
 export function safeString(v: unknown): string | undefined {
   if (v === null || v === undefined) return undefined;
   return String(v);
+}
+
+/**
+ * 底层错误 → 人性化提示：把 amqplib/网络栈的原始报错（ECONNREFUSED、认证拒绝等）
+ * 映射为可操作的中文说明，避免把英文错误码直接甩给用户；未匹配的兜底保留原始信息。
+ */
+export function friendlyMqError(error: unknown): string {
+  const raw = safeString(error) ?? '';
+  const msg = raw.toLowerCase();
+  // 网络层错误（所有 MQ 类型通用）
+  if (msg.includes('econnrefused') || msg.includes('connection refused')) {
+    return '连接被拒绝：请确认主机地址与端口填写正确、服务已启动，且防火墙未拦截该端口';
+  }
+  if (msg.includes('etimedout') || msg.includes('timeout') || msg.includes('timed out')) {
+    return '连接超时：主机不可达或网络不通，请检查网络连接与防火墙设置';
+  }
+  if (msg.includes('enotfound') || msg.includes('getaddrinfo') || msg.includes('eai_again')) {
+    return '无法解析主机名：请检查主机地址是否填写正确';
+  }
+  if (msg.includes('ehostunreach') || msg.includes('enetunreach') || msg.includes('enetdown')) {
+    return '主机不可达：请检查网络连接与防火墙设置';
+  }
+  // 认证 / 权限错误（RabbitMQ ACCESS_REFUSED 等）
+  if (
+    msg.includes('access refused') ||
+    msg.includes('login was refused') ||
+    msg.includes('authentication') ||
+    msg.includes('not authorized') ||
+    (msg.includes('403') && msg.includes('access'))
+  ) {
+    return '认证失败：用户名或密码不正确（RabbitMQ 默认账号为 guest，密码同为 guest；ActiveMQ 默认 artemis/artemis）';
+  }
+  // 协议级错误（RabbitMQ）
+  if (msg.includes('precondition-failed') || msg.includes('precondition failed')) {
+    return '操作与队列/交换机现有配置冲突（406）：多为重复声明时参数不一致，请检查名称与属性';
+  }
+  if (msg.includes('vhost') && (msg.includes('not found') || msg.includes('no access'))) {
+    return 'VHost 不存在或无权访问：请检查连接配置中的 VHost（RabbitMQ 默认 /）';
+  }
+  if (
+    msg.includes('channel closed') ||
+    msg.includes('socket closed') ||
+    msg.includes('connection closed') ||
+    msg.includes('connection is closed')
+  ) {
+    return '连接已断开：服务端关闭了连接，请重新连接';
+  }
+  // 未匹配：保留原始信息兜底（比空提示更有排查价值）
+  return raw || '操作失败';
 }
 
 /** 解析凭据：加密存储的值（enc: 前缀）在主进程内解密，渲染层不接触明文 */

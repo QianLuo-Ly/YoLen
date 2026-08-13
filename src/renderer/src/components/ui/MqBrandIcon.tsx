@@ -17,6 +17,7 @@ const LOGOS: Record<MqKind, string> = {
 const MONO_LOGO: Record<MqKind, boolean> = {
   rabbitmq: false,
   kafka: true,
+  // 官网最新方形彩色图标（favicon）：两种主题均可见，无需反相
   activemq: false,
   rocketmq: false
 };

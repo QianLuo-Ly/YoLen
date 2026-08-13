@@ -1,5 +1,5 @@
 import type { MqConnectResult, MqConnectionConfig } from '@shared/types';
-import { connections, handleMqClosed, safeString, withMqTimeout, type MqDriver } from './util';
+import { connections, friendlyMqError, handleMqClosed, withMqTimeout, type MqDriver } from './util';
 import { connectActiveMq } from './activemq';
 import { connectKafka } from './kafka';
 import { connectRabbit } from './rabbit';
@@ -32,7 +32,8 @@ export async function testMqConnection(cfg: MqConnectionConfig): Promise<MqConne
     await withMqTimeout(() => driver.close(), '连接关闭超时');
     return { ok: true };
   } catch (error) {
-    return { ok: false, error: safeString(error) ?? '连接失败' };
+    // 人性化错误提示：连接拒绝/超时/认证失败等映射为可操作中文说明
+    return { ok: false, error: friendlyMqError(error) ?? '连接失败' };
   }
 }
 
@@ -46,7 +47,8 @@ export async function connectMq(cfg: MqConnectionConfig): Promise<MqConnectResul
     connections.set(cfg.id, driver);
     return { ok: true };
   } catch (error) {
-    return { ok: false, error: safeString(error) ?? '连接失败' };
+    // 人性化错误提示：连接拒绝/超时/认证失败等映射为可操作中文说明
+    return { ok: false, error: friendlyMqError(error) ?? '连接失败' };
   }
 }
 

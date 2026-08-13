@@ -715,9 +715,50 @@
   cursor: grabbing;
 }
 
-.result-th-drop-target {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent);
+/* 拖拽进行中：整表禁止文本选择，防止拖动时误选单元格文字 */
+.result-dragging,
+.result-dragging * {
+  user-select: none !important;
+  cursor: grabbing;
+}
+
+/* 拖拽中的幽灵列头（fixed 定位跟随鼠标，位置由 ref 直写） */
+.result-col-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 999;
+  display: flex;
+  align-items: center;
+  padding: 5px 9px;
+  background: var(--bg-active);
+  color: var(--fg-bright);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+  font-family: var(--font-mono, monospace), monospace;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.result-col-ghost .result-key-icon {
+  color: var(--warning);
+}
+
+/* 拖拽中的插入指示线（落点精确到目标列前/后） */
+.result-col-drop-line {
+  position: fixed;
+  z-index: 998;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  box-shadow: 0 0 4px var(--accent);
+  pointer-events: none;
 }
 
 .db-error.ok {
@@ -1458,4 +1499,3 @@
   gap: 8px;
   overflow-y: auto;
 }
-

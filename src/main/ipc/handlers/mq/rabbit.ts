@@ -1,6 +1,13 @@
 import type * as Amqp from 'amqplib';
 import type { MqConnectionConfig, MqExchangeType, MqMessage } from '@shared/types';
-import { detectFormat, loadMqDriver, MQ_OP_TIMEOUT_MS, resolveSecret, safeString, type MqDriver } from './util';
+import {
+  detectFormat,
+  loadMqDriver,
+  MQ_OP_TIMEOUT_MS,
+  resolveSecret,
+  safeString,
+  type MqDriver
+} from './util';
 
 // ── RabbitMQ Management API 辅助 ─────────────────────────────────────
 
@@ -28,7 +35,11 @@ export function validateExchangeType(type: string): { type?: MqExchangeType; err
 }
 
 /** 绑定参数校验：交换机名/队列名/路由键均为 AMQP shortstr（≤255 字节），超长直接拒绝，避免提交后被服务端 4xx */
-export function validateBindingParams(exchange: string, queue: string, routingKey: string): string | null {
+export function validateBindingParams(
+  exchange: string,
+  queue: string,
+  routingKey: string
+): string | null {
   const labels: Array<[string, string]> = [
     ['交换机名称', exchange],
     ['队列名称', queue],
@@ -81,7 +92,10 @@ export async function closeChannel(ch: {
   }
 }
 
-export async function connectRabbit(cfg: MqConnectionConfig, onClose?: () => void): Promise<MqDriver> {
+export async function connectRabbit(
+  cfg: MqConnectionConfig,
+  onClose?: () => void
+): Promise<MqDriver> {
   const amqp = loadMqDriver('rabbitmq') as typeof Amqp;
   // 密码可能为 enc: 密文（渲染层加密存储），主进程内解密
   const password = resolveSecret(cfg.password || '');
@@ -156,14 +170,19 @@ export async function connectRabbit(cfg: MqConnectionConfig, onClose?: () => voi
     },
     async listDestinations() {
       try {
-        const [queuesRes, exRes] = await Promise.all([
+        const [queuesRes, exRes, bindRes] = await Promise.all([
           fetchMgmt(
             `${mgmtProto}://${cfg.host}:${mgmtPort}/api/queues?columns=name,messages,consumers,arguments`,
             auth
           ),
-          fetchMgmt(`${mgmtProto}://${cfg.host}:${mgmtPort}/api/exchanges?columns=name,type`, auth)
+          fetchMgmt(`${mgmtProto}://${cfg.host}:${mgmtPort}/api/exchanges?columns=name,type`, auth),
+          // 绑定关系：识别死信队列（绑定到某死信交换机的队列 = 死信落点）
+          fetchMgmt(
+            `${mgmtProto}://${cfg.host}:${mgmtPort}/api/bindings?columns=source,destination,destination_type`,
+            auth
+          )
         ]);
-        if (!queuesRes.ok || !exRes.ok) {
+        if (!queuesRes.ok || !exRes.ok || !bindRes.ok) {
           return {
             destinations: [],
             error: `Management API 访问失败（HTTP ${queuesRes.status}）：请确认已启用 Management 插件并开放 ${mgmtPort} 端口`
@@ -176,6 +195,25 @@ export async function connectRabbit(cfg: MqConnectionConfig, onClose?: () => voi
           arguments?: Record<string, unknown>;
         }>;
         const exchanges = (await exRes.json()) as Array<{ name: string; type: string }>;
+        const bindings = (await bindRes.json()) as Array<{
+          source: string;
+          destination: string;
+          destination_type: string;
+        }>;
+        // 死信交换机集合：所有队列声明的 x-dead-letter-exchange（消息被拒/过期后转发到这里）
+        const dlxSet = new Set<string>();
+        for (const q of queues) {
+          const dlx = q.arguments?.['x-dead-letter-exchange'];
+          if (typeof dlx === 'string' && dlx) dlxSet.add(dlx);
+        }
+        // 死信队列 → 来源交换机列表：绑定到死信交换机上的队列即死信落点（精确识别，不依赖命名约定）
+        const dlqMap = new Map<string, string[]>();
+        for (const b of bindings) {
+          if (b.destination_type !== 'queue' || !dlxSet.has(b.source)) continue;
+          const list = dlqMap.get(b.destination) ?? [];
+          if (!list.includes(b.source)) list.push(b.source);
+          dlqMap.set(b.destination, list);
+        }
         return {
           destinations: [
             ...queues.map((q) => ({
@@ -191,7 +229,9 @@ export async function connectRabbit(cfg: MqConnectionConfig, onClose?: () => voi
               dlqRoutingKey:
                 typeof q.arguments?.['x-dead-letter-routing-key'] === 'string'
                   ? (q.arguments['x-dead-letter-routing-key'] as string)
-                  : undefined
+                  : undefined,
+              // 该队列接收死信：绑定到了某个死信交换机（dlqFrom 有值 = 死信队列）
+              dlqFrom: dlqMap.get(q.name)
             })),
             // 排除默认交换机 ""（无需展示）
             ...exchanges

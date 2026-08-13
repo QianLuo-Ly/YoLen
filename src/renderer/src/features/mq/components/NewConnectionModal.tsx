@@ -25,6 +25,9 @@ export function NewConnectionModal({ onClose, initial }: Props) {
   const [password, setPassword] = useState(''); // 编辑模式不带入密文，留空表示保持不变
   const [vhost, setVhost] = useState(initial?.vhost ?? '/');
   const [ssl, setSsl] = useState(initial?.ssl ?? false);
+  const [adminPort, setAdminPort] = useState(String(initial?.adminPort ?? 8161));
+  const [adminPath, setAdminPath] = useState(initial?.adminPath ?? '');
+  const [adminSsl, setAdminSsl] = useState(initial?.adminSsl ?? false);
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
 
@@ -54,7 +57,15 @@ export function NewConnectionModal({ onClose, initial }: Props) {
     user: user.trim(),
     // 留空时用已保存密文（主进程连接时解密）
     password: password || (initial?.password ?? ''),
-    ...(kind === 'rabbitmq' ? { vhost: vhost.trim() || '/', ssl } : {})
+    ...(kind === 'rabbitmq' ? { vhost: vhost.trim() || '/', ssl } : {}),
+    // ActiveMQ 管理端口（Jolokia）：留空/非法值不写入，主进程自动降级为手工输入队列名
+    ...(kind === 'activemq'
+      ? {
+          adminPort: Number(adminPort) || undefined,
+          adminPath: adminPath.trim() || undefined,
+          adminSsl
+        }
+      : {})
   });
 
   /** 测试连接：先确保驱动已下载 */
@@ -192,6 +203,51 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 <span>
                   使用 TLS 加密连接（amqps :5671，Management API 走 https :15671；本地开发未启用 TLS
                   时请勿勾选）
+                </span>
+              </label>
+            </FormField>
+          </>
+        )}
+        {kind === 'activemq' && (
+          <>
+            <FormField label="管理端口（可选，用于自动列出队列）">
+              <input
+                className="text-input"
+                value={adminPort}
+                inputMode="numeric"
+                placeholder="8161"
+                spellCheck={false}
+                onChange={(e) => setAdminPort(e.target.value)}
+              />
+              <span className="settings-hint">
+                STOMP 协议无法列出队列，配置 ActiveMQ HTTP 管理控制台（Jolokia）端口后可自动列出；
+                留空则需手工输入队列名。管理 API 使用连接账号登录（Classic 需在 jetty-realm
+                配置同账号， Artemis 需授予管理角色）。
+              </span>
+            </FormField>
+            <FormField label="Jolokia 路径（可选，默认自动探测）">
+              <input
+                className="text-input"
+                value={adminPath}
+                placeholder="/console/jolokia 或 /jolokia"
+                spellCheck={false}
+                onChange={(e) => setAdminPath(e.target.value)}
+              />
+              <span className="settings-hint">
+                自动探测不到时，可在浏览器访问 http://主机:管理端口/console/jolokia 与
+                /jolokia，把能返回 JSON 的那个路径填到这里（含前导斜杠）。
+              </span>
+            </FormField>
+            <FormField label="管理 API 传输">
+              <label className="mq-form-check">
+                <input
+                  type="checkbox"
+                  checked={adminSsl}
+                  onChange={(e) => setAdminSsl(e.target.checked)}
+                />
+                <span>
+                  管理 API 使用 HTTPS（Jolokia 控制台启用 TLS 时勾选，避免账号密码明文传输；
+                  本地未启用 TLS 时请勿勾选）
                 </span>
               </label>
             </FormField>

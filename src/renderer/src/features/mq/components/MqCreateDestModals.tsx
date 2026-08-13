@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import type { MqExchangeType } from '@shared/types';
+import type { MqExchangeType, MqKind } from '@shared/types';
 import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
 import { showToast } from '@/utils/toast';
 
 interface Props {
   connectionId: string;
+  /** 连接类型：ActiveMQ 只支持创建队列（简化表单），RabbitMQ 支持队列 + 交换机 */
+  kind: MqKind;
   /** 当前打开的创建弹窗类型；null 表示全部关闭 */
   dialog: 'queue' | 'exchange' | null;
   onClose: () => void;
@@ -13,8 +15,8 @@ interface Props {
   onCreated: () => void;
 }
 
-/** 队列/交换机创建弹窗（仅 RabbitMQ 支持） */
-export function MqCreateDestModals({ connectionId, dialog, onClose, onCreated }: Props) {
+/** 队列/交换机创建弹窗（RabbitMQ 完整能力；ActiveMQ 经管理 API 创建 ANYCAST 队列） */
+export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCreated }: Props) {
   const [newQueueName, setNewQueueName] = useState('');
   const [newQueueDurable, setNewQueueDurable] = useState(false);
   const [newQueueArgs, setNewQueueArgs] = useState('');
@@ -51,10 +53,17 @@ export function MqCreateDestModals({ connectionId, dialog, onClose, onCreated }:
     setCreating(true);
     setCreateError(null);
     try {
-      const res = await window.yolen.createMqQueue(connectionId, name, {
-        durable: newQueueDurable,
-        ...(args ? { args } : {})
-      });
+      // ActiveMQ 走管理 API（ANYCAST 队列），不支持 durable/扩展参数；RabbitMQ 传完整选项
+      const res = await window.yolen.createMqQueue(
+        connectionId,
+        name,
+        kind === 'rabbitmq'
+          ? {
+              durable: newQueueDurable,
+              ...(args ? { args } : {})
+            }
+          : undefined
+      );
       if (!res.ok) {
         setCreateError(res.error ?? '创建队列失败');
         return;
@@ -103,7 +112,7 @@ export function MqCreateDestModals({ connectionId, dialog, onClose, onCreated }:
 
   return (
     <>
-      {/* 创建队列表单弹窗（仅 RabbitMQ） */}
+      {/* 创建队列表单弹窗（RabbitMQ 含 durable/扩展参数；ActiveMQ 简化仅队列名） */}
       {dialog === 'queue' && (
         <FormModal
           title="创建队列"
@@ -128,26 +137,35 @@ export function MqCreateDestModals({ connectionId, dialog, onClose, onCreated }:
               onChange={(e) => setNewQueueName(e.target.value)}
             />
           </FormField>
-          <FormField label="持久化（durable）">
-            <label className="mq-form-check">
-              <input
-                type="checkbox"
-                checked={newQueueDurable}
-                onChange={(e) => setNewQueueDurable(e.target.checked)}
-              />
-              <span>broker 重启后队列保留（消息持久化需发布时配合）</span>
-            </label>
-          </FormField>
-          <FormField label="扩展参数（可选，JSON 对象）">
-            <textarea
-              className="text-input mq-form-args"
-              value={newQueueArgs}
-              placeholder={'{"x-message-ttl": 60000, "x-dead-letter-exchange": "dlx"}'}
-              spellCheck={false}
-              rows={3}
-              onChange={(e) => setNewQueueArgs(e.target.value)}
-            />
-          </FormField>
+          {kind === 'rabbitmq' && (
+            <>
+              <FormField label="持久化（durable）">
+                <label className="mq-form-check">
+                  <input
+                    type="checkbox"
+                    checked={newQueueDurable}
+                    onChange={(e) => setNewQueueDurable(e.target.checked)}
+                  />
+                  <span>broker 重启后队列保留（消息持久化需发布时配合）</span>
+                </label>
+              </FormField>
+              <FormField label="扩展参数（可选，JSON 对象）">
+                <textarea
+                  className="text-input mq-form-args"
+                  value={newQueueArgs}
+                  placeholder={'{"x-message-ttl": 60000, "x-dead-letter-exchange": "dlx"}'}
+                  spellCheck={false}
+                  rows={3}
+                  onChange={(e) => setNewQueueArgs(e.target.value)}
+                />
+              </FormField>
+            </>
+          )}
+          {kind === 'activemq' && (
+            <span className="settings-hint">
+              将创建 ANYCAST 点对点队列（通过 /queue/ 队列名 收发）；需在连接配置中填写管理端口。
+            </span>
+          )}
         </FormModal>
       )}
 
