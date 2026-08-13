@@ -1,5 +1,5 @@
 {
-  "version": "1.4.0",
-  "notes": "v1.4.0：架构重构 + 工程规范化 + 模块懒加载（主 bundle -69%），数据库/MQ 大组件拆分，PostgreSQL 并发查询修复",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.0/YoLen-1.4.0-setup.exe"
+  "version": "1.4.1",
+  "notes": "v1.4.1：ActiveMQ 功能复盘补齐——删除/清空队列、创建主题、Classic 兼容与连接健壮性修复",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.1/YoLen-1.4.1-setup.exe"
 }

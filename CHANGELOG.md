@@ -1,6 +1,6 @@
 # YoLen 更新日志
 
-## [Unreleased]（ActiveMQ 功能复盘补齐）📨
+## [1.4.1] - 2026-08-13（ActiveMQ 功能复盘补齐）📨
 
 > ActiveMQ 模块全面复盘：对照 RabbitMQ 补齐队列管理能力、修复连接健壮性与协议兼容问题
 
