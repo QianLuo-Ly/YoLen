@@ -11,6 +11,12 @@ files:
   # 驱动不随应用打包：运行时从官方 npm registry 按需下载（见 src/main/drivers/）
   - '!drivers/**'
 asar: true
+# 增量更新（electron-updater generic provider）：
+# - latest.yml 由发版脚本改写后推送到仓库 updates/ 目录（raw 直链可读）
+# - 安装包与 .blockmap 上传 Gitee Release 附件（latest.yml 中 url 改写为附件绝对直链）
+publish:
+  provider: generic
+  url: https://gitee.com/YoLen_Ly/yolen/raw/master/updates
 # 安装包压缩级别：maximum（7z）——NSIS 包可压掉 20~30% 体积，
 # 使 setup.exe 低于 Gitee 免费版发行版附件 100MB 上限
 compression: maximum

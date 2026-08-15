@@ -74,9 +74,9 @@ export const api = {
   /** 打开更新下载页（系统默认浏览器，主进程校验 http/https） */
   openUpdatePage: (url: string): Promise<void> =>
     ipcRenderer.invoke(IpcChannels.APP_OPEN_UPDATE_PAGE, url),
-  /** 内置下载新版本安装包（流式下载，进度经 onUpdateDownloadProgress 推送） */
-  downloadUpdate: (url: string): Promise<UpdateDownloadResult> =>
-    ipcRenderer.invoke(IpcChannels.APP_DOWNLOAD_UPDATE, url),
+  /** 内置下载新版本安装包（electron-updater 差量下载，进度经 onUpdateDownloadProgress 推送） */
+  downloadUpdate: (): Promise<UpdateDownloadResult> =>
+    ipcRenderer.invoke(IpcChannels.APP_DOWNLOAD_UPDATE),
   /** 安装更新：打开已下载的安装包并退出应用（装完自动运行新版） */
   installUpdate: (): Promise<UpdateDownloadResult> =>
     ipcRenderer.invoke(IpcChannels.APP_INSTALL_UPDATE),

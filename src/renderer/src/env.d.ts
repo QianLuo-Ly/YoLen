@@ -65,7 +65,7 @@ declare global {
       getChangelog: () => Promise<AppChangelogResult>;
       checkUpdate: () => Promise<UpdateCheckResult>;
       openUpdatePage: (url: string) => Promise<void>;
-      downloadUpdate: (url: string) => Promise<UpdateDownloadResult>;
+      downloadUpdate: () => Promise<UpdateDownloadResult>;
       installUpdate: () => Promise<UpdateDownloadResult>;
       onUpdateDownloadProgress: (
         listener: (progress: UpdateDownloadProgress) => void

@@ -1,17 +1,9 @@
 import { app, net, shell, type BrowserWindow } from 'electron';
-import { createWriteStream } from 'node:fs';
-import { unlink } from 'node:fs/promises';
-import { Readable, PassThrough } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import { join } from 'node:path';
+import { stat } from 'node:fs/promises';
 import semver from 'semver';
+import { autoUpdater, type ProgressInfo } from 'electron-updater';
 import { assertSafeRequestUrl } from '../trust';
-import {
-  IpcChannels,
-  type UpdateCheckResult,
-  type UpdateDownloadProgress,
-  type UpdateDownloadResult
-} from '@shared/types';
+import { IpcChannels, type UpdateCheckResult, type UpdateDownloadProgress, type UpdateDownloadResult } from '@shared/types';
 
 /**
  * 更新清单地址：Gitee 公开仓库根目录 version.json 的 raw 直链。
@@ -29,15 +21,64 @@ const DEFAULT_RELEASE_PAGE = UPDATE_MANIFEST_URL.replace(
 );
 /** 检查超时：10 秒（启动静默检查不阻塞、失败自动降级） */
 const CHECK_TIMEOUT_MS = 10_000;
-/** 安装包下载总超时：15 分钟（慢网兜底，防连接悬挂） */
-const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 
 /**
- * 检查更新：拉取 version.json → semver 比对。
- * 任何失败（网络不可达 / 超时 / 格式错误）都返回 ok=false 而非抛异常，
- * 渲染层据此静默降级（启动自动检查不打扰用户，关于页显示失败可重试）。
+ * 增量更新（electron-updater）：
+ * - 打包环境读 app-update.yml（electron-builder 由 publish 配置生成），
+ *   差量下载只拉取变化字节（安装包 90MB 时通常仅数 MB）；
+ * - B 档（无代码签名证书）：下载完成后打开安装包由用户确认安装；
+ * - A 档（有证书后）：把 installUpdate 换成 autoUpdater.quitAndInstall() 即全自动。
+ */
+function initAutoUpdater(): void {
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
+}
+
+/**
+ * 检查更新。
+ * 打包环境优先走 electron-updater（读 latest.yml，可差量下载）；
+ * dev 环境或 updater 异常时回退轻量 version.json 检查（保持开发可测、启动静默不打扰）。
  */
 export async function checkUpdate(): Promise<UpdateCheckResult> {
+  const currentVersion = app.getVersion();
+  if (app.isPackaged) {
+    try {
+      initAutoUpdater();
+      const result = await autoUpdater.checkForUpdates();
+      // 无可用更新时 resolve null（当前已是最新）
+      if (!result) {
+        return {
+          ok: true,
+          hasUpdate: false,
+          currentVersion,
+          latestVersion: currentVersion,
+          url: DEFAULT_RELEASE_PAGE
+        };
+      }
+      const info = result.updateInfo;
+      const latestVersion = info.version;
+      let notes: string | undefined;
+      if (typeof info.releaseNotes === 'string') notes = info.releaseNotes;
+      else if (Array.isArray(info.releaseNotes)) {
+        notes = info.releaseNotes.map((n) => n.note).join('\n') || undefined;
+      }
+      return {
+        ok: true,
+        hasUpdate: semver.gt(latestVersion, currentVersion),
+        currentVersion,
+        latestVersion,
+        notes,
+        url: DEFAULT_RELEASE_PAGE
+      };
+    } catch {
+      // updater 未就绪/异常（如 latest.yml 缺失）→ 回退 version.json
+    }
+  }
+  return checkUpdateLegacy();
+}
+
+/** 轻量检查：拉取 Gitee 上 version.json 比对（dev / updater 回退路径） */
+async function checkUpdateLegacy(): Promise<UpdateCheckResult> {
   const currentVersion = app.getVersion();
   try {
     const response = await net.fetch(UPDATE_MANIFEST_URL, {
@@ -96,7 +137,7 @@ export function openUpdatePage(url: string): Promise<void> {
   return shell.openExternal(safeUrl);
 }
 
-/** 本次会话已下载的安装包路径（openDownloadedInstaller 白名单：只认主进程自己下载的产物） */
+/** 本次会话已下载的安装包路径（installUpdate 白名单：只认主进程自己下载的产物） */
 let downloadedInstaller: string | null = null;
 /** 正在下载标记：防重复点击并发下载 */
 let downloading = false;
@@ -107,81 +148,54 @@ function emitProgress(win: BrowserWindow, payload: UpdateDownloadProgress): void
 }
 
 /**
- * 内置下载新版本安装包：流式下载到系统下载目录，进度经 UPDATE_DOWNLOAD_PROGRESS
- * 事件推送给发起窗口。文件名为 URL 末尾文件名（YoLen-x.y.z-setup.exe）。
- * 任何失败都会清理半成品文件并推送 error 事件，不抛异常。
+ * 内置下载新版本安装包（electron-updater 差量下载，仅拉取变化字节）。
+ * 进度经 UPDATE_DOWNLOAD_PROGRESS 事件推送给发起窗口；
+ * 完成时记录安装包路径（electron-updater 下载到其缓存目录）。
+ * 任何失败都会推送 error 事件，不抛异常。
  */
-export async function downloadUpdate(
-  url: string,
-  win: BrowserWindow
-): Promise<UpdateDownloadResult> {
+export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownloadResult> {
   if (downloading) {
     return { ok: false, error: '已有下载任务进行中，请稍候' };
   }
-  // SSRF 纵深防御：仅允许 http/https 目标
-  let safeUrl: string;
-  let targetPath: string;
-  try {
-    safeUrl = assertSafeRequestUrl(url, 'http');
-    const fileName =
-      decodeURIComponent(new URL(safeUrl).pathname.split('/').pop() ?? '') || 'YoLen-setup.exe';
-    targetPath = join(app.getPath('downloads'), fileName);
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
-
+  initAutoUpdater();
   downloading = true;
-  let received = 0;
-  let total = 0;
+  const onProgress = (info: ProgressInfo): void => {
+    emitProgress(win, {
+      status: 'downloading',
+      received: info.transferred,
+      total: info.total,
+      percent: Math.min(100, Math.floor(info.percent))
+    });
+  };
+  autoUpdater.on('download-progress', onProgress);
   try {
-    emitProgress(win, { status: 'downloading', received, total, percent: 0 });
-    const response = await net.fetch(safeUrl, {
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
+    const files = await autoUpdater.downloadUpdate();
+    if (!files || files.length === 0) throw new Error('未获取到下载产物');
+    downloadedInstaller = files[0];
+    const fileStat = await stat(downloadedInstaller);
+    emitProgress(win, {
+      status: 'done',
+      received: fileStat.size,
+      total: fileStat.size,
+      percent: 100,
+      path: downloadedInstaller
     });
-    if (!response.ok) {
-      throw new Error(`下载失败（HTTP ${response.status}）`);
-    }
-    total = Number(response.headers.get('content-length')) || 0;
-    const outStream = createWriteStream(targetPath);
-    // 进度插桩：统计已写字节并推送（web ReadableStream → Node 流，pipeline 处理背压与错误）
-    const counter = new PassThrough();
-    counter.on('data', (chunk: Buffer) => {
-      received += chunk.length;
-      emitProgress(win, {
-        status: 'downloading',
-        received,
-        total,
-        percent: total > 0 ? Math.min(100, Math.floor((received / total) * 100)) : 0
-      });
-    });
-    const nodeStream = Readable.fromWeb(
-      response.body as unknown as import('node:stream/web').ReadableStream
-    );
-    await pipeline(nodeStream, counter, outStream);
-
-    downloadedInstaller = targetPath;
-    emitProgress(win, { status: 'done', received, total, percent: 100, path: targetPath });
     return { ok: true };
   } catch (error) {
-    // 清理半成品，避免残留占用磁盘
-    try {
-      await unlink(targetPath);
-    } catch {
-      // 文件可能未创建，忽略
-    }
     const message = error instanceof Error ? error.message : String(error);
-    emitProgress(win, { status: 'error', received, total, percent: 0, error: message });
+    emitProgress(win, { status: 'error', received: 0, total: 0, percent: 0, error: message });
     return { ok: false, error: message };
   } finally {
+    autoUpdater.removeListener('download-progress', onProgress);
     downloading = false;
   }
 }
 
 /**
- * 安装更新：打开本次会话已下载的安装包，并稍后退出应用。
+ * 安装更新（B 档，无证书）：打开本次会话下载的安装包，并稍后退出应用。
  * - 先启动安装器，再退出本进程：避免 YoLen.exe 被占用导致 NSIS 覆盖文件失败；
- * - NSIS 安装器默认 runAfterFinish=true，安装完成会自动运行新版，
- *   由此实现「下载 → 安装 → 自动重启」的完整闭环。
+ * - NSIS 安装器默认 runAfterFinish=true，安装完成会自动运行新版；
+ * - 有代码签名证书后，此处替换为 autoUpdater.quitAndInstall() 即升级为全自动静默安装（A 档）。
  * 仅接受主进程 downloadUpdate 记录的路径，渲染层无法指定任意路径（防滥用）。
  */
 export async function installUpdate(): Promise<UpdateDownloadResult> {

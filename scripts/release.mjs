@@ -1,0 +1,98 @@
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+
+/**
+ * 发版辅助脚本（增量更新配套）：
+ *   node scripts/release.mjs [--notes "更新说明"]
+ *
+ * 前置：已改好 package.json 版本并执行过 npm run build:win。
+ * 行为：
+ *   1. 读取 package.json 版本，校验 dist/YoLen-{version}-setup.exe 已构建
+ *   2. 计算安装包 sha512（base64，与 electron-updater latest.yml 格式一致）
+ *   3. 生成 updates/latest.yml（files[].url 为 Gitee Release 附件绝对直链）
+ *   4. 更新 version.json（dev 回退检查用）
+ *   5. 打印发版清单（上传附件 / 提交推送）
+ *
+ * 之后人工执行：
+ *   - 上传 YoLen-{version}-setup.exe 与 .blockmap 到 Gitee Release（tag=v{version}）
+ *   - git add updates/latest.yml version.json && commit && push
+ */
+const rootDir = resolve(import.meta.dirname, '..');
+const OWNER = 'YoLen_Ly';
+const REPO = 'yolen';
+const PRODUCT = 'YoLen';
+const RELEASE_BASE = `https://gitee.com/${OWNER}/${REPO}/releases/download`;
+
+function parseArgs(argv) {
+  const out = { notes: '' };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--notes') out.notes = argv[i + 1] ?? '';
+  }
+  return out;
+}
+
+const { notes } = parseArgs(process.argv.slice(2));
+
+const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf-8'));
+const version = pkg.version;
+const setupName = `${PRODUCT}-${version}-setup.exe`;
+const setupFile = resolve(rootDir, 'dist', setupName);
+
+if (!existsSync(setupFile)) {
+  console.error(`✗ 未找到安装包：dist/${setupName}`);
+  console.error('  请先改好 package.json 版本并执行 npm run build:win');
+  process.exit(1);
+}
+
+const buffer = readFileSync(setupFile);
+const sha512 = createHash('sha512').update(buffer).digest('base64');
+const size = buffer.length;
+const releaseUrl = `${RELEASE_BASE}/v${version}/${setupName}`;
+
+const blockmapName = `${setupName}.blockmap`;
+const blockmapFile = resolve(rootDir, 'dist', blockmapName);
+if (!existsSync(blockmapFile)) {
+  console.error(`✗ 未找到差量索引：dist/${blockmapName}`);
+  console.error('  增量更新需要 blockmap（electron-builder 构建时自动生成）');
+  process.exit(1);
+}
+
+// ── updates/latest.yml ──
+const releaseNotes = notes
+  ? `releaseNotes: ${JSON.stringify(notes)}\n`
+  : '';
+const yml = [
+  `version: ${version}`,
+  'files:',
+  `  - url: ${releaseUrl}`,
+  `    sha512: ${sha512}`,
+  `    size: ${size}`,
+  `path: ${setupName}`,
+  `sha512: ${sha512}`,
+  `releaseDate: '${new Date().toISOString()}'`,
+  releaseNotes.replace(/\n$/, '')
+]
+  .filter(Boolean)
+  .join('\n') + '\n';
+
+mkdirSync(resolve(rootDir, 'updates'), { recursive: true });
+writeFileSync(resolve(rootDir, 'updates', 'latest.yml'), yml, 'utf-8');
+
+// ── version.json（dev 回退检查）──
+const vjPath = resolve(rootDir, 'version.json');
+const vj = JSON.parse(readFileSync(vjPath, 'utf-8'));
+vj.version = version;
+if (notes) vj.notes = notes;
+vj.url = releaseUrl;
+writeFileSync(vjPath, JSON.stringify(vj, null, 2) + '\n', 'utf-8');
+
+console.log(`✓ 已生成 updates/latest.yml（version=${version}，sha512 已计算）`);
+console.log(`✓ 已更新 version.json（url=${releaseUrl}）`);
+console.log('────────────────────────────────────────');
+console.log('发版清单：');
+console.log(` 1. 上传到 Gitee Release（tag=v${version}）：`);
+console.log(`    - ${setupName}（${(size / 1024 / 1024).toFixed(1)} MB）`);
+console.log(`    - ${blockmapName}（差量索引，增量更新必需）`);
+console.log(' 2. 提交并推送：');
+console.log('    git add updates/latest.yml version.json && git commit -m "chore(release): v' + version + '" && git push');

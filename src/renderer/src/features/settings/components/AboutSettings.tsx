@@ -57,12 +57,11 @@ export function AboutSettings() {
     setUpdateState(result.ok ? (result.hasUpdate ? 'update' : 'latest') : 'error');
   };
 
-  /** 内置下载新版本安装包（进度事件实时更新，完成后可一键安装并重启） */
+  /** 内置下载新版本安装包（electron-updater 差量下载，进度事件实时更新，完成后可一键安装并重启） */
   const handleDownload = async () => {
-    if (!update?.url) return;
     setDownloadState('downloading');
     setProgress({ status: 'downloading', received: 0, total: 0, percent: 0 });
-    const result = await window.yolen.downloadUpdate(update.url);
+    const result = await window.yolen.downloadUpdate();
     // 主进程失败时会推送 error 事件，这里兜底（防止事件与 invoke 竞态遗漏）
     if (!result.ok) setDownloadState('error');
   };
