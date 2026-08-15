@@ -6,6 +6,7 @@ import {
   loadMqDriver,
   resolveSecret,
   TAIL_TIMEOUT_MS,
+  TAIL_QUIET_WINDOW_MS,
   type MqDriver
 } from './util';
 
