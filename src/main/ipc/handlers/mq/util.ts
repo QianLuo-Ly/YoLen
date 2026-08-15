@@ -210,5 +210,10 @@ export function resolveSecret(value: string): string {
   }
   return value;
 }
-/** 订阅等待新消息的窗口：必须小于 withMqTimeout 的 10s 兜底，让「无新消息」由内部超时收尾 */
-export const TAIL_TIMEOUT_MS = 8_000;
+/** 订阅等待新消息的窗口：必须小于 withMqTimeout 的 10s 兜底，让「无新消息」由内部超时收尾。
+ *  空队列时等待此窗口即返回空；收到消息后由 TAIL_QUIET_WINDOW_MS 提前收尾，不必攒满 count */
+export const TAIL_TIMEOUT_MS = 3_000;
+
+/** 收到消息后的静默窗口：消息少于 count 时，窗口内无新消息即提前返回，
+ *  避免「队列只有几条消息却干等满 TAIL_TIMEOUT_MS」（ActiveMQ/Kafka 订阅式拉取通用） */
+export const TAIL_QUIET_WINDOW_MS = 600;

@@ -1,5 +1,34 @@
 # YoLen 更新日志
 
+## [1.4.2] - 2026-08-14（ActiveMQ 收发链路修复：消息丢失 / 类型误判 / 拉取提速 / 删除单条）🚀
+
+> ActiveMQ 收发链路全面修复：消息被静默丢弃、ANYCAST 队列误判为主题、拉取干等 8s、purge 失效等问题，
+> 并补齐删除单条消息与队列消息数显示，加固 STOMP 帧注入防护
+
+### ✨ 新增
+- **删除单条消息（ActiveMQ）**：Jolokia `browse` + `removeMessage` 内容匹配删除（Artemis），
+  ActiveMQ 面板每条消息的删除按钮可用（此前报「仅 RabbitMQ 支持」）
+- **列表显示消息数**：队列列表并行读取队列级 `MessageCount`，chip 显示准确消息数
+- **过滤临时队列**：列表过滤 Artemis 临时 topic 订阅队列（UUID 名），不再出现垃圾项
+
+### 🐛 修复
+- **发送/拉取消息被静默丢弃**：Artemis 2.44 的 STOMP 裸名 SEND/SUBSCRIBE 不会自动创建队列，
+  且默认走 MULTICAST 广播语义——队列不存在时消息直接丢失、拉取永远为空；
+  发送/拉取前自动探测并创建 ANYCAST 队列（需配置管理端口）
+- **ANYCAST 队列被误判为主题**：Jolokia 列表类型判定改用 `search` 枚举队列 MBean
+  （MBean 名自带 `routing-type`）；原按 addresses 汇总 `RoutingTypes` 索引匹配在 BOTH 地址下
+  会把队列误判为 MULTICAST 主题，触发「主题消息广播后即被消费」的错误提示且拉不到消息
+- **清空队列（purge）在 Artemis 失效**：队列 MBean search pattern 的 `broker="*"` 组合不命中，
+  改用 domain 通配 `*`（实测 2.44 有效）
+- **拉取等待过久**：订阅式拉取收到消息后增加 600ms 静默窗口（攒不满 count 不再干等），
+  总超时 8s → 3s；有消息时约 0.7s 返回，空队列最多 3s（ActiveMQ / Kafka 均生效）
+
+### 🔒 安全与健壮性
+- **STOMP 帧注入防护**：目的地（队列/主题名）与自定义 header 值含 `\r\n\0` 会破坏帧结构
+  （可伪造 header/命令），统一校验拒绝
+- **临时连接断开超时兜底**：`disconnect` 等待 RECEIPT 无超时会挂起泄漏连接，
+  增加 3s 超时强制销毁底层 TCP（broker 检测到断开仍会 requeue 未确认消息）
+
 ## [1.4.1] - 2026-08-13（ActiveMQ 功能复盘补齐）📨
 
 > ActiveMQ 模块全面复盘：对照 RabbitMQ 补齐队列管理能力、修复连接健壮性与协议兼容问题

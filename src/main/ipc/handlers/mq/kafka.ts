@@ -1,6 +1,13 @@
 import type * as Kafkajs from 'kafkajs';
 import type { MqConnectionConfig, MqMessage } from '@shared/types';
-import { detectFormat, loadMqDriver, resolveSecret, TAIL_TIMEOUT_MS, type MqDriver } from './util';
+import {
+  detectFormat,
+  loadMqDriver,
+  resolveSecret,
+  TAIL_QUIET_WINDOW_MS,
+  TAIL_TIMEOUT_MS,
+  type MqDriver
+} from './util';
 
 // ── Kafka（kafkajs） ─────────────────────────────────────────────────
 
@@ -48,6 +55,16 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
         const messages: MqMessage[] = [];
         await new Promise<void>((resolve) => {
           const timer = setTimeout(() => resolve(), TAIL_TIMEOUT_MS);
+          // 静默窗口：消息少于 count 时，收到最后一条后窗口内无新消息即返回，
+          // 避免「topic 只有几条消息却干等满 TAIL_TIMEOUT_MS」
+          let quietTimer: NodeJS.Timeout | null = null;
+          const armQuiet = (): void => {
+            if (quietTimer) clearTimeout(quietTimer);
+            quietTimer = setTimeout(() => {
+              clearTimeout(timer);
+              resolve();
+            }, TAIL_QUIET_WINDOW_MS);
+          };
           void consumer
             .run({
               eachMessage: async ({ message }) => {
@@ -68,6 +85,8 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
                 if (messages.length >= count) {
                   clearTimeout(timer);
                   resolve();
+                } else {
+                  armQuiet();
                 }
               }
             })

@@ -153,7 +153,7 @@ export function MqPanel({ connection }: Props) {
       if (res.ok) {
         setMessages(res.messages);
         if (res.messages.length === 0) {
-          // RabbitMQ 为立即拉取（basic.get），不会等待新消息；Kafka/ActiveMQ 为订阅等待（最多 8s）。
+          // RabbitMQ 为立即拉取（basic.get），不会等待新消息；Kafka/ActiveMQ 为订阅等待（最多 3s）。
           // ActiveMQ 主题（MULTICAST）消息广播后即被消费、不保留：投递后再次拉取必然为空，
           // 明确提示避免误解为 bug（如需消息保留请使用 ANYCAST 队列）。
           if (connection.kind === 'activemq' && type === 'topic') {
@@ -162,7 +162,7 @@ export function MqPanel({ connection }: Props) {
             );
           } else {
             setTailError(
-              connection.kind === 'rabbitmq' ? '暂无消息' : '暂无消息（等待新消息，最多 8s）'
+              connection.kind === 'rabbitmq' ? '暂无消息' : '暂无消息（等待新消息，最多 3s）'
             );
           }
         }
