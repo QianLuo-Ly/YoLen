@@ -1,5 +1,5 @@
 {
-  "version": "1.4.1",
-  "notes": "v1.4.1：ActiveMQ 功能复盘补齐——删除/清空队列、创建主题、Classic 兼容与连接健壮性修复",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.1/YoLen-1.4.1-setup.exe"
+  "version": "1.4.2",
+  "notes": "v1.4.2：ActiveMQ 收发链路修复——消息丢失/ANYCAST 队列误判为主题修复、删除单条消息、列表消息数、拉取提速与 STOMP 帧注入防护",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.2/YoLen-1.4.2-setup.exe"
 }
