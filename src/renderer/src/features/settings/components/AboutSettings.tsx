@@ -166,9 +166,7 @@ export function AboutSettings() {
               <DownloadIcon size={14} strokeWidth={2} />
               安装并重启（v{update?.latestVersion}）
             </button>
-            <span className="update-hint">
-              已下载到 {progress?.path ?? '下载目录'}，安装完成后将自动重启 YoLen
-            </span>
+            <span className="update-hint">下载完成，点击安装后将自动重启 YoLen</span>
           </div>
         )}
         {downloadState === 'error' && (
