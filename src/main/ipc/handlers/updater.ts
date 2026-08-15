@@ -3,7 +3,12 @@ import { stat } from 'node:fs/promises';
 import semver from 'semver';
 import { autoUpdater, type ProgressInfo } from 'electron-updater';
 import { assertSafeRequestUrl } from '../trust';
-import { IpcChannels, type UpdateCheckResult, type UpdateDownloadProgress, type UpdateDownloadResult } from '@shared/types';
+import {
+  IpcChannels,
+  type UpdateCheckResult,
+  type UpdateDownloadProgress,
+  type UpdateDownloadResult
+} from '@shared/types';
 
 /**
  * 更新清单地址：Gitee 公开仓库根目录 version.json 的 raw 直链。
