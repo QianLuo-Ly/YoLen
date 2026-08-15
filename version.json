@@ -1,5 +1,5 @@
 {
-  "version": "1.4.2",
-  "notes": "v1.4.2：ActiveMQ 收发链路修复——消息丢失/ANYCAST 队列误判为主题修复、删除单条消息、列表消息数、拉取提速与 STOMP 帧注入防护",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.2/YoLen-1.4.2-setup.exe"
+  "version": "1.4.3",
+  "notes": "新增应用内置增量更新：electron-updater 差量下载（仅拉取变化字节）+ 实时下载进度 + 一键安装自动重启；下载完成不再提示保存位置",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.3/YoLen-1.4.3-setup.exe"
 }
