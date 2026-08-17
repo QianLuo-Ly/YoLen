@@ -7,3 +7,30 @@
 export function redisArg(s: string): string {
   return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
+
+/** Redis 类型 → 读取值的命令（string/hash/list/set/zset；未知类型返回 undefined） */
+export function redisValueCommand(type: string, key: string): string | undefined {
+  const cmdMap: Record<string, string> = {
+    string: `GET ${redisArg(key)}`,
+    hash: `HGETALL ${redisArg(key)}`,
+    list: `LRANGE ${redisArg(key)} 0 -1`,
+    set: `SMEMBERS ${redisArg(key)}`,
+    zset: `ZRANGE ${redisArg(key)} 0 -1 WITHSCORES`
+  };
+  return cmdMap[type];
+}
+
+/**
+ * ZSET WITHSCORES 结果重组：返回 [member, score, member, score...]，
+ * 两两配对为 {member, score} 便于表格展示与删除定位。
+ */
+export function pairZsetRows(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const pairs: Record<string, unknown>[] = [];
+  for (let i = 0; i + 1 < rows.length; i += 2) {
+    pairs.push({
+      member: String(rows[i].value ?? ''),
+      score: String(rows[i + 1].value ?? '')
+    });
+  }
+  return pairs;
+}

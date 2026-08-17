@@ -11,7 +11,7 @@ import {
 } from '@shared/types';
 import { connections, ensureMqDriver, listMqDrivers, safeString, withMqTimeout } from './util';
 import { connectMq, disconnectMq, testMqConnection } from './service';
-import { validateBindingParams, validateDestName, validateExchangeType } from './rabbit';
+import { validateBindingParams, validateDestName, validateExchangeType } from './rabbitAdmin';
 
 export function registerMqHandlers(): void {
   ipcMain.handle(IpcChannels.MQ_ENSURE_DRIVER, async (_e, kind: MqKind) => {

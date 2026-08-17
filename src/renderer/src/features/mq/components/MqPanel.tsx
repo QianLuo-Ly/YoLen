@@ -11,36 +11,11 @@ import { MqDestList } from './MqDestList';
 import { MqSendForm } from './MqSendForm';
 import { MqBindingsPanel } from './MqBindingsPanel';
 import { MqCreateDestModals } from './MqCreateDestModals';
+import { MqMessageBody } from './MqMessageBody';
+import { formatMessageBody } from './mqFormat';
 
 interface Props {
   connection: MqConnectionConfig;
-}
-
-/** 消息体展示格式化：JSON 格式化或原文本（计算与 JSX 分离，避免 try 内构造 JSX） */
-function formatMessageBody(body: string, format?: 'json' | 'text'): string {
-  if (format === 'json') {
-    try {
-      return JSON.stringify(JSON.parse(body), null, 2);
-    } catch {
-      // JSON 解析失败回退文本
-    }
-  }
-  return body;
-}
-
-/** 消息体渲染：JSON 格式化或纯文本 */
-function MessageBody({ body, format }: { body: string; format?: 'json' | 'text' }) {
-  let content = body;
-  let isJson = false;
-  if (format === 'json') {
-    try {
-      content = JSON.stringify(JSON.parse(body), null, 2);
-      isJson = true;
-    } catch {
-      // JSON 解析失败回退文本
-    }
-  }
-  return <pre className={`mq-msg-body${isJson ? ' mq-msg-json' : ''}`}>{content}</pre>;
 }
 
 /** 消息队列面板：目的地列表 + 消息收发（单页，无多标签） */
@@ -489,7 +464,7 @@ export function MqPanel({ connection }: Props) {
                       </span>
                     )}
                   </div>
-                  <MessageBody body={m.body} format={m.format} />
+                  <MqMessageBody body={m.body} format={m.format} />
                   <button
                     className="mq-msg-copy"
                     title="复制消息内容"

@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DbFieldInfo, DbKind, DbQueryResult } from '@shared/types';
+import type { DbFieldInfo, DbQueryResult } from '@shared/types';
 import { ResultTable, type RowAction } from './ResultTable';
 import { DdlModal } from './DdlModal';
 import { ExportModal } from './ExportModal';
 import { TableDataViewFilter } from './TableDataViewFilter';
 import { TableDataViewToolbar } from './TableDataViewToolbar';
 import {
+  buildSelectSql,
   buildWhereClause,
   cellText,
   quoteIdent,
   sqlLiteral,
+  TABLE_PAGE_SIZE,
   tableRef
 } from './sql';
 import { useRowEditing } from '../hooks/useRowEditing';
@@ -25,40 +27,8 @@ interface Props {
   table: string;
 }
 
-const PAGE_SIZE = 200;
-/** 分页查询每页行数（多查 1 行用于探测是否还有更多，展示时截断回 PAGE_SIZE） */
-const PAGE_QUERY_LIMIT = PAGE_SIZE + 1;
-
-/** 根据数据库类型拼接查询 SQL（支持排序、筛选与分页）；orderByRaw 为文本 ORDER BY（优先于表头 sort） */
-function buildSelectSql(
-  kind: DbKind,
-  database: string,
-  table: string,
-  schema: string,
-  sort: { col: string; dir: 'ASC' | 'DESC' } | null,
-  offset: number,
-  where = '',
-  orderByRaw = '',
-  limit = PAGE_SIZE
-): string {
-  const parts = [`SELECT * FROM ${tableRef(kind, database, table, schema)}`];
-  const w = where.trim();
-  if (w) {
-    parts.push(`WHERE ${w}`);
-  }
-  const order = orderByRaw.trim() || (sort ? `${quoteIdent(kind, sort.col)} ${sort.dir}` : '');
-  if (order) {
-    parts.push(`ORDER BY ${order}`);
-  }
-  if (kind === 'mssql') {
-    // SQL Server 无 LIMIT/OFFSET：OFFSET-FETCH 必须带 ORDER BY（无排序时用 (SELECT NULL)）
-    if (!order) parts.push(`ORDER BY (SELECT NULL)`);
-    parts.push(`OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`);
-  } else {
-    parts.push(`LIMIT ${limit} OFFSET ${offset}`);
-  }
-  return parts.join(' ');
-}
+/** 分页查询每页行数（多查 1 行用于探测是否还有更多，展示时截断回 TABLE_PAGE_SIZE） */
+const PAGE_QUERY_LIMIT = TABLE_PAGE_SIZE + 1;
 
 /**
  * 表数据视图：双击表后打开。
@@ -176,7 +146,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     let cancelled = false;
     // 新代际：使飞行中的「加载更多」结果作废，避免拼接错位
     loadGenRef.current += 1;
-    // 多查 1 行探测是否还有更多（hasMore = 返回行数 > PAGE_SIZE，避免恰好满页时多一次加载）
+    // 多查 1 行探测是否还有更多（hasMore = 返回行数 > TABLE_PAGE_SIZE，避免恰好满页时多一次加载）
     query(
       buildSelectSql(
         kind,
@@ -192,10 +162,10 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     )
       .then((res) => {
         if (cancelled) return;
-        const rows = res.rows.slice(0, PAGE_SIZE);
+        const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
         setResult({ ...res, rows, rowCount: rows.length });
         setError(res.ok ? null : (res.error ?? '查询失败'));
-        setHasMore(res.ok && res.rows.length > PAGE_SIZE);
+        setHasMore(res.ok && res.rows.length > TABLE_PAGE_SIZE);
         setOffset(0);
       })
       .catch((e) => {
@@ -204,7 +174,18 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     return () => {
       cancelled = true;
     };
-  }, [ready, connectionId, kind, database, table, schema, sort, tableFilter.filter, tableFilter.sqlOrderBy, query]);
+  }, [
+    ready,
+    connectionId,
+    kind,
+    database,
+    table,
+    schema,
+    sort,
+    tableFilter.filter,
+    tableFilter.sqlOrderBy,
+    query
+  ]);
 
   /** 下载当前连接类型的驱动（驱动未安装时错误区显示入口；成功后自动重连） */
   const handleDownloadDriver = async () => {
@@ -296,10 +277,10 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
           PAGE_QUERY_LIMIT
         )
       );
-      const rows = res.rows.slice(0, PAGE_SIZE);
+      const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
       setResult({ ...res, rows, rowCount: rows.length });
       setError(res.ok ? null : (res.error ?? '查询失败'));
-      setHasMore(res.ok && res.rows.length > PAGE_SIZE);
+      setHasMore(res.ok && res.rows.length > TABLE_PAGE_SIZE);
       setOffset(0);
       setSelectedRows(new Set());
     } finally {
@@ -338,7 +319,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     const gen = loadGenRef.current;
     setLoadingMore(true);
     try {
-      const next = offset + PAGE_SIZE;
+      const next = offset + TABLE_PAGE_SIZE;
       const res = await query(
         buildSelectSql(
           kind,
@@ -355,13 +336,13 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       // 飞行中用户刷新/换排序/换筛选：新代际已开始，丢弃本次分页结果
       if (gen !== loadGenRef.current) return;
       if (res.ok) {
-        const rows = res.rows.slice(0, PAGE_SIZE);
+        const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
         setResult((prev) =>
           prev
             ? { ...res, rows: [...prev.rows, ...rows], rowCount: prev.rowCount + rows.length }
             : { ...res, rows, rowCount: rows.length }
         );
-        setHasMore(res.rows.length > PAGE_SIZE);
+        setHasMore(res.rows.length > TABLE_PAGE_SIZE);
         setOffset(next);
       } else {
         setError(res.error ?? '加载更多失败');
@@ -374,14 +355,17 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   };
 
   /** 点击表头排序：无排序 → ASC → DESC → 取消；同时清空文本 ORDER BY（表头排序优先） */
-  const handleSort = useCallback((col: string) => {
-    tableFilter.setSqlOrderBy('');
-    setSort((prev) => {
-      if (!prev || prev.col !== col) return { col, dir: 'ASC' };
-      if (prev.dir === 'ASC') return { col, dir: 'DESC' };
-      return null;
-    });
-  }, [tableFilter]);
+  const handleSort = useCallback(
+    (col: string) => {
+      tableFilter.setSqlOrderBy('');
+      setSort((prev) => {
+        if (!prev || prev.col !== col) return { col, dir: 'ASC' };
+        if (prev.dir === 'ASC') return { col, dir: 'DESC' };
+        return null;
+      });
+    },
+    [tableFilter]
+  );
 
   /** 行选中：普通点击单选；Ctrl/⌘+点击 追加/移除（多选） */
   const toggleRow = useCallback((index: number, additive = false) => {

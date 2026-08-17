@@ -102,6 +102,44 @@ function pgArrayLiteral(arr: unknown[]): string {
   return `{${elems.join(',')}}`;
 }
 
+/** 表数据分页大小（TableDataView 行切片与 buildSelectSql 缺省 limit 共用，避免两处漂移） */
+export const TABLE_PAGE_SIZE = 200;
+
+/**
+ * 根据数据库类型拼接分页查询 SQL（支持排序、筛选与分页）。
+ * orderByRaw 为文本 ORDER BY（优先于表头 sort）；offset/limit 供分页。
+ * TableDataView 共用（首次加载 / 刷新 / 加载更多 / 复制 SQL），SQL 生成逻辑集中于此。
+ */
+export function buildSelectSql(
+  kind: DbKind,
+  database: string,
+  table: string,
+  schema: string,
+  sort: { col: string; dir: 'ASC' | 'DESC' } | null,
+  offset: number,
+  where = '',
+  orderByRaw = '',
+  limit = TABLE_PAGE_SIZE
+): string {
+  const parts = [`SELECT * FROM ${tableRef(kind, database, table, schema)}`];
+  const w = where.trim();
+  if (w) {
+    parts.push(`WHERE ${w}`);
+  }
+  const order = orderByRaw.trim() || (sort ? `${quoteIdent(kind, sort.col)} ${sort.dir}` : '');
+  if (order) {
+    parts.push(`ORDER BY ${order}`);
+  }
+  if (kind === 'mssql') {
+    // SQL Server 无 LIMIT/OFFSET：OFFSET-FETCH 必须带 ORDER BY（无排序时用 (SELECT NULL)）
+    if (!order) parts.push(`ORDER BY (SELECT NULL)`);
+    parts.push(`OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`);
+  } else {
+    parts.push(`LIMIT ${limit} OFFSET ${offset}`);
+  }
+  return parts.join(' ');
+}
+
 /**
  * 按行构造 WHERE 定位子句：NULL 用 IS NULL，其余等值（列集合由调用方决定：主键列或整行）。
  * buildDeleteSql 与 TableDataView 的更新/复制共用，避免三处重复实现。
