@@ -1,9 +1,8 @@
-version: 1.4.3
+version: 1.4.4
 files:
-  - url: https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.3/YoLen-1.4.3-setup.exe
-    sha512: zO+QBEelHRaVhyinWQCAv5br3FlhlfuGce0eUx6A/D2JvH8DTna9Swl9WwjA0j8/OwhAgRdoIQ2Kc+Si6wvC/w==
-    size: 96693377
-path: YoLen-1.4.3-setup.exe
-sha512: zO+QBEelHRaVhyinWQCAv5br3FlhlfuGce0eUx6A/D2JvH8DTna9Swl9WwjA0j8/OwhAgRdoIQ2Kc+Si6wvC/w==
-releaseDate: '2026-08-15T03:39:38.073Z'
-releaseNotes: "新增应用内置增量更新：electron-updater 差量下载（仅拉取变化字节）+ 实时下载进度 + 一键安装自动重启；下载完成不再提示保存位置"
+  - url: https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.4/YoLen-1.4.4-setup.exe
+    sha512: xQ2TD9CtZ9dYss7yh0yDTRB4Tz93OQwDfNk5sTRto+KNkyVmNLMPdQdNUyMDhuwp4/T0d0Emy+DF5m4Ehzh4qg==
+    size: 96618495
+path: YoLen-1.4.4-setup.exe
+sha512: xQ2TD9CtZ9dYss7yh0yDTRB4Tz93OQwDfNk5sTRto+KNkyVmNLMPdQdNUyMDhuwp4/T0d0Emy+DF5m4Ehzh4qg==
+releaseDate: '2026-08-17T10:10:33.016Z'
