@@ -9,14 +9,15 @@ import { createHash } from 'node:crypto';
  * 前置：已改好 package.json 版本并执行过 npm run build:win。
  * 行为：
  *   1. 读取 package.json 版本，校验 dist/YoLen-{version}-setup.exe 已构建
- *   2. 计算安装包 sha512（base64，与 electron-updater latest.yml 格式一致）
- *   3. 生成 updates/latest.yml（files[].url 为 Gitee Release 附件绝对直链）
- *   4. 更新 version.json（dev 回退检查用）
+ *   2. 计算安装包 sha512（base64）
+ *   3. 生成 updates/latest.yml（electron-updater 兜底检查用；files[].url 为 Gitee Release 附件绝对直链）
+ *   4. 更新 version.json（检查更新 + 下载更新的单一事实源：version/notes/url/sha512）
  *   5. 打印发版清单（上传附件 / 提交推送）
  *
  * 之后人工执行：
  *   - 上传 YoLen-{version}-setup.exe 与 .blockmap 到 Gitee Release（tag=v{version}）
  *   - git add updates/latest.yml version.json && commit && push
+ *     （push 后已装软件点击「检查更新」即可发现新版本——检查只依赖 version.json）
  */
 const rootDir = resolve(import.meta.dirname, '..');
 const OWNER = 'YoLen_Ly';
@@ -79,16 +80,18 @@ const yml = [
 mkdirSync(resolve(rootDir, 'updates'), { recursive: true });
 writeFileSync(resolve(rootDir, 'updates', 'latest.yml'), yml, 'utf-8');
 
-// ── version.json（dev 回退检查）──
+// ── version.json（检查更新 + 下载更新的单一事实源）──
 const vjPath = resolve(rootDir, 'version.json');
 const vj = JSON.parse(readFileSync(vjPath, 'utf-8'));
 vj.version = version;
 if (notes) vj.notes = notes;
 vj.url = releaseUrl;
+// sha512：客户端下载后完整性校验（防下载损坏/被篡改）
+vj.sha512 = sha512;
 writeFileSync(vjPath, JSON.stringify(vj, null, 2) + '\n', 'utf-8');
 
-console.log(`✓ 已生成 updates/latest.yml（version=${version}，sha512 已计算）`);
-console.log(`✓ 已更新 version.json（url=${releaseUrl}）`);
+console.log(`✓ 已生成 updates/latest.yml（version=${version}，sha512 已计算，electron-updater 兜底用）`);
+console.log(`✓ 已更新 version.json（url=${releaseUrl}，sha512 已写入）`);
 console.log('────────────────────────────────────────');
 console.log('发版清单：');
 console.log(` 1. 上传到 Gitee Release（tag=v${version}）：`);

@@ -1,5 +1,7 @@
 import { app, net, shell, type BrowserWindow } from 'electron';
-import { stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
+import { join } from 'path';
 import semver from 'semver';
 import { autoUpdater, type ProgressInfo } from 'electron-updater';
 import { assertSafeRequestUrl } from '../trust';
@@ -13,10 +15,22 @@ import {
 /**
  * 更新清单地址：Gitee 公开仓库根目录 version.json 的 raw 直链。
  * 仓库：https://gitee.com/YoLen_Ly/yolen（公开，默认分支 master）
- * version.json 格式：{ "version": "1.4.1", "notes": "更新说明", "url": "下载直链" }
- * 每次发版：改 package.json 版本 → build:win → 更新 CHANGELOG.md →
- * 上传安装包到 Gitee Release（tag 与版本一致）→ 更新本清单。
- * 注意：仓库须保持公开（private 仓库 raw 下载需认证）。
+ *
+ * version.json 是【检查更新 + 下载更新】的单一事实源：
+ *   { "version": "1.4.4", "notes": "更新说明", "url": "安装包直链", "sha512": "base64 校验值（可选）" }
+ *
+ * 发版流程（已装旧版软件即可检查到新版本）：
+ *   1. 改 package.json 版本号 + 更新 CHANGELOG.md
+ *   2. npm run build:win（生成 dist/YoLen-{version}-setup.exe 与 .blockmap）
+ *   3. node scripts/release.mjs --notes "..."（自动更新 version.json / latest.yml，含 sha512）
+ *   4. 上传安装包与 .blockmap 到 Gitee Release（tag=v{version}）
+ *   5. git push 仓库（version.json 生效 → 已装软件点击检查更新即可发现新版本）
+ *
+ * 注意：
+ * - 检查更新只依赖 version.json（仓库文件，改版本号 + push 即生效）；
+ *   不再依赖 electron-updater 的 latest.yml（那是构建产物，不重建永远是旧版本号）
+ * - 请求带 cache-busting 参数与 no-cache 头，规避 Gitee CDN 对 raw 直链的缓存
+ * - 仓库须保持公开（private 仓库 raw 下载需认证）
  */
 const UPDATE_MANIFEST_URL = 'https://gitee.com/YoLen_Ly/yolen/raw/master/version.json';
 /** 默认发布页：从清单地址推导 Gitee releases 页（version.json 未提供 url 时兜底） */
@@ -26,26 +40,89 @@ const DEFAULT_RELEASE_PAGE = UPDATE_MANIFEST_URL.replace(
 );
 /** 检查超时：10 秒（启动静默检查不阻塞、失败自动降级） */
 const CHECK_TIMEOUT_MS = 10_000;
+/** 整包下载总超时：30 分钟（Gitee 附件直链，安装包 90MB 级，网络差时留足余量） */
+const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
+/** 整包下载空闲超时：5 分钟无数据到达视为网络挂起（优于总超时：慢速下载不误杀） */
+const IDLE_DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
+
+/** version.json 结构（字段容错：version 必填合法 semver，其余可选） */
+interface VersionManifest {
+  version?: unknown;
+  notes?: unknown;
+  url?: unknown;
+  sha512?: unknown;
+}
+
+type ManifestResult =
+  | { ok: true; manifest: VersionManifest }
+  | { ok: false; error: string };
 
 /**
- * 增量更新（electron-updater）：
- * - 打包环境读 app-update.yml（electron-builder 由 publish 配置生成），
- *   差量下载只拉取变化字节（安装包 90MB 时通常仅数 MB）；
- * - B 档（无代码签名证书）：下载完成后打开安装包由用户确认安装；
- * - A 档（有证书后）：把 installUpdate 换成 autoUpdater.quitAndInstall() 即全自动。
+ * 拉取版本清单（带 cache-busting 防 Gitee CDN 缓存旧内容）。
+ * 返回 { ok: true, manifest } 或 { ok: false, error }；不抛异常。
+ */
+async function fetchVersionManifest(): Promise<ManifestResult> {
+  try {
+    const response = await net.fetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`, {
+      // 显式禁缓存：Gitee raw 直链有 CDN 缓存，刚 push 的新清单可能被旧内容命中
+      headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS)
+    });
+    if (!response.ok) {
+      return { ok: false, error: `版本服务器响应异常（HTTP ${response.status}）` };
+    }
+    const manifest = (await response.json()) as VersionManifest;
+    if (typeof manifest.version !== 'string' || !semver.valid(manifest.version.trim())) {
+      return { ok: false, error: '版本清单格式不正确（缺少合法的 version 字段）' };
+    }
+    return { ok: true, manifest };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * 增量更新（electron-updater）：仅作为 version.json 拉取失败时的兜底检查路径。
+ * - 打包环境读 app-update.yml（electron-builder 由 publish 配置生成）→ Gitee updates/latest.yml；
+ * - dev 环境无 app-update.yml，该路径直接跳过。
  */
 function initAutoUpdater(): void {
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
+  // electron-updater 内部失败会 emit('error')：Node EventEmitter 的 'error' 事件若无监听器会抛异常，
+  // 必须主动监听（失败已由 promise 拒绝路径处理，这里只记日志防进程异常）。
+  // listenerCount 防重复注册（checkUpdate / downloadUpdate 都会调用本函数）。
+  if (!autoUpdater.listenerCount('error')) {
+    autoUpdater.on('error', (err: Error) => {
+      console.error(`[updater] electron-updater 错误: ${err?.message ?? err}`);
+    });
+  }
 }
 
 /**
  * 检查更新。
- * 打包环境优先走 electron-updater（读 latest.yml，可差量下载）；
- * dev 环境或 updater 异常时回退轻量 version.json 检查（保持开发可测、启动静默不打扰）。
+ * 主路径：拉取 version.json 比对（仓库文件，改版本号 + push 即生效，已装软件立即可检查到）；
+ * 兜底：version.json 拉取失败时，打包环境回退 electron-updater（latest.yml）检查。
  */
 export async function checkUpdate(): Promise<UpdateCheckResult> {
   const currentVersion = app.getVersion();
+  const fetched = await fetchVersionManifest();
+  if (fetched.ok) {
+    const { version, notes, url } = fetched.manifest;
+    const latestVersion = (version as string).trim();
+    const hasUpdate = semver.gt(latestVersion, currentVersion);
+    return {
+      ok: true,
+      hasUpdate,
+      currentVersion,
+      // 无更新时 latestVersion 规整为当前版本：远端清单可能落后于本地（未发布构建），
+      // 避免把比当前更低的版本号展示为「已是最新版本 vX.X.X」造成误导
+      latestVersion: hasUpdate ? latestVersion : currentVersion,
+      notes: typeof notes === 'string' ? notes : undefined,
+      url: typeof url === 'string' && url ? url : DEFAULT_RELEASE_PAGE
+    };
+  }
+  // 兜底：打包环境 electron-updater（latest.yml）；dev 环境直接返回主路径错误
   if (app.isPackaged) {
     try {
       initAutoUpdater();
@@ -62,6 +139,7 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
       }
       const info = result.updateInfo;
       const latestVersion = info.version;
+      const hasUpdate = semver.gt(latestVersion, currentVersion);
       let notes: string | undefined;
       if (typeof info.releaseNotes === 'string') notes = info.releaseNotes;
       else if (Array.isArray(info.releaseNotes)) {
@@ -69,67 +147,24 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
       }
       return {
         ok: true,
-        hasUpdate: semver.gt(latestVersion, currentVersion),
+        hasUpdate,
         currentVersion,
-        latestVersion,
+        // 同主路径：无更新时以当前版本展示
+        latestVersion: hasUpdate ? latestVersion : currentVersion,
         notes,
         url: DEFAULT_RELEASE_PAGE
       };
     } catch {
-      // updater 未就绪/异常（如 latest.yml 缺失）→ 回退 version.json
+      // 兜底也失败：透出主路径的错误信息
     }
   }
-  return checkUpdateLegacy();
-}
-
-/** 轻量检查：拉取 Gitee 上 version.json 比对（dev / updater 回退路径） */
-async function checkUpdateLegacy(): Promise<UpdateCheckResult> {
-  const currentVersion = app.getVersion();
-  try {
-    const response = await net.fetch(UPDATE_MANIFEST_URL, {
-      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS)
-    });
-    if (!response.ok) {
-      return {
-        ok: false,
-        hasUpdate: false,
-        currentVersion,
-        latestVersion: '',
-        error: `版本服务器响应异常（HTTP ${response.status}）`
-      };
-    }
-    const manifest = (await response.json()) as {
-      version?: unknown;
-      notes?: unknown;
-      url?: unknown;
-    };
-    const latestVersion = typeof manifest.version === 'string' ? manifest.version.trim() : '';
-    if (!latestVersion || !semver.valid(latestVersion)) {
-      return {
-        ok: false,
-        hasUpdate: false,
-        currentVersion,
-        latestVersion,
-        error: '版本清单格式不正确（缺少合法的 version 字段）'
-      };
-    }
-    return {
-      ok: true,
-      hasUpdate: semver.gt(latestVersion, currentVersion),
-      currentVersion,
-      latestVersion,
-      notes: typeof manifest.notes === 'string' ? manifest.notes : undefined,
-      url: typeof manifest.url === 'string' && manifest.url ? manifest.url : DEFAULT_RELEASE_PAGE
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      hasUpdate: false,
-      currentVersion,
-      latestVersion: '',
-      error: error instanceof Error ? error.message : String(error)
-    };
-  }
+  return {
+    ok: false,
+    hasUpdate: false,
+    currentVersion,
+    latestVersion: '',
+    error: fetched.error
+  };
 }
 
 /**
@@ -153,37 +188,147 @@ function emitProgress(win: BrowserWindow, payload: UpdateDownloadProgress): void
 }
 
 /**
- * 内置下载新版本安装包（electron-updater 差量下载，仅拉取变化字节）。
- * 进度经 UPDATE_DOWNLOAD_PROGRESS 事件推送给发起窗口；
- * 完成时记录安装包路径（electron-updater 下载到其缓存目录）。
+ * 下载新版本安装包。策略：差量优先 + 直链整包兜底。
+ * 1. 差量（electron-updater，仅打包环境）：解析 latest.yml 后**校验其版本与 version.json 一致**
+ *    才使用（blockmap 差分下载，仅拉取变化字节）；latest.yml 未同步/异常时不会下载到旧版本。
+ * 2. 直链整包（兜底）：流式下载 version.json 的 url（Gitee Release 附件直链），进度推送。
+ * 检查与下载共用 version.json 作为单一事实源；
+ * 完成时记录安装包路径（差量走 electron-updater 缓存目录 / 整包走 userData/updates/）。
  * 任何失败都会推送 error 事件，不抛异常。
  */
 export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownloadResult> {
   if (downloading) {
     return { ok: false, error: '已有下载任务进行中，请稍候' };
   }
-  initAutoUpdater();
   downloading = true;
-  const onProgress = (info: ProgressInfo): void => {
-    emitProgress(win, {
-      status: 'downloading',
-      received: info.transferred,
-      total: info.total,
-      percent: Math.min(100, Math.floor(info.percent))
-    });
-  };
-  autoUpdater.on('download-progress', onProgress);
   try {
-    const files = await autoUpdater.downloadUpdate();
-    if (!files || files.length === 0) throw new Error('未获取到下载产物');
-    downloadedInstaller = files[0];
-    const fileStat = await stat(downloadedInstaller);
+    const fetched = await fetchVersionManifest();
+    if (!fetched.ok) throw new Error(fetched.error);
+    const { version, url, sha512 } = fetched.manifest;
+    if (typeof url !== 'string' || !url) throw new Error('版本清单缺少下载地址');
+    const latestVersion = (version as string).trim();
+    // 下载前校验：清单版本必须高于当前版本（防对「已是最新」状态误点下载/清单回退时下载旧包）
+    const currentVersion = app.getVersion();
+    if (!semver.gt(latestVersion, currentVersion)) {
+      throw new Error(`当前已是最新版本（v${currentVersion}），无需下载`);
+    }
+
+    // ── 差量优先（electron-updater）──
+    // 版本一致性校验：electron-updater 下载的是 latest.yml 指向的版本，
+    // 若 latest.yml 未随 version.json 同步，会下载到旧版/错误版本 → 直接跳过走直链
+    if (app.isPackaged) {
+      let onProgress: ((info: ProgressInfo) => void) | null = null;
+      try {
+        initAutoUpdater();
+        const result = await autoUpdater.checkForUpdates();
+        const updaterVersion = result?.updateInfo?.version;
+        if (updaterVersion && semver.eq(updaterVersion, latestVersion)) {
+          onProgress = (info: ProgressInfo) => {
+            emitProgress(win, {
+              status: 'downloading',
+              received: info.transferred,
+              total: info.total,
+              percent: Math.min(100, Math.floor(info.percent))
+            });
+          };
+          autoUpdater.on('download-progress', onProgress);
+          const files = await autoUpdater.downloadUpdate();
+          if (!files || files.length === 0) throw new Error('未获取到下载产物');
+          // electron-updater 已自行完成 sha512 校验（与 latest.yml 比对）
+          downloadedInstaller = files[0];
+          const fileStat = await stat(downloadedInstaller);
+          emitProgress(win, {
+            status: 'done',
+            received: fileStat.size,
+            total: fileStat.size,
+            percent: 100,
+            path: downloadedInstaller
+          });
+          return { ok: true };
+        }
+        // latest.yml 版本与 version.json 不一致（未同步）：落直链整包
+      } catch {
+        // electron-updater 异常（latest.yml 缺失 / 网络失败 / 差量不可用）：落直链整包
+      } finally {
+        if (onProgress) autoUpdater.removeListener('download-progress', onProgress);
+      }
+    }
+
+    // ── 直链整包（兜底）──
+    const safeUrl = assertSafeRequestUrl(url, 'http');
+    // 下载到 userData/updates/（安装包统一管理，覆盖式下载先清残留）
+    const targetPath = join(app.getPath('userData'), 'updates', `YoLen-${latestVersion}-setup.exe`);
+    await mkdir(join(app.getPath('userData'), 'updates'), { recursive: true });
+    await rm(targetPath, { force: true });
+
+    // 双超时：总超时兜底 + 空闲超时（每收到数据重置，慢速下载不误杀）
+    const controller = new AbortController();
+    const abort = (): void => controller.abort();
+    const totalTimer = setTimeout(abort, DOWNLOAD_TIMEOUT_MS);
+    let idleTimer: NodeJS.Timeout | null = null;
+    const armIdle = (): void => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(abort, IDLE_DOWNLOAD_TIMEOUT_MS);
+    };
+    armIdle();
+    try {
+      const response = await net.fetch(safeUrl, { signal: controller.signal });
+      if (!response.ok || !response.body) {
+        throw new Error(`下载失败：HTTP ${response.status}`);
+      }
+      const total = Number(response.headers.get('content-length') ?? 0);
+      const reader = response.body.getReader();
+      const file = await open(targetPath, 'w');
+      let received = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          await file.write(value);
+          received += value.length;
+          armIdle(); // 收到数据：重置空闲超时
+          emitProgress(win, {
+            status: 'downloading',
+            received,
+            total,
+            percent: total > 0 ? Math.min(100, Math.floor((received / total) * 100)) : 0
+          });
+        }
+        await file.close();
+      } catch (error) {
+        await file.close().catch(() => {});
+        // 中断/异常：清理半成品文件，避免下次下载被残留文件干扰
+        await rm(targetPath, { force: true }).catch(() => {});
+        throw error;
+      }
+
+      // 大小校验：Content-Length 已知时实际字节数必须一致（防静默截断）
+      if (total > 0 && received !== total) {
+        await rm(targetPath, { force: true }).catch(() => {});
+        throw new Error(`下载不完整（已接收 ${received} / ${total} 字节），已删除，请重试`);
+      }
+    } finally {
+      clearTimeout(totalTimer);
+      if (idleTimer) clearTimeout(idleTimer);
+    }
+
+    // 完整性校验（清单提供 sha512 时强制校验，防下载损坏/被篡改）
+    if (typeof sha512 === 'string' && sha512) {
+      const digest = createHash('sha512').update(await readFile(targetPath)).digest('base64');
+      if (digest !== sha512) {
+        await rm(targetPath, { force: true }).catch(() => {});
+        throw new Error('安装包完整性校验失败（sha512 不匹配），已删除，请重试');
+      }
+    }
+
+    downloadedInstaller = targetPath;
+    const fileStat = await stat(targetPath);
     emitProgress(win, {
       status: 'done',
       received: fileStat.size,
       total: fileStat.size,
       percent: 100,
-      path: downloadedInstaller
+      path: targetPath
     });
     return { ok: true };
   } catch (error) {
@@ -191,7 +336,6 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
     emitProgress(win, { status: 'error', received: 0, total: 0, percent: 0, error: message });
     return { ok: false, error: message };
   } finally {
-    autoUpdater.removeListener('download-progress', onProgress);
     downloading = false;
   }
 }
