@@ -4,13 +4,14 @@ import { createHash } from 'node:crypto';
 
 /**
  * 发版辅助脚本（增量更新配套）：
- *   node scripts/release.mjs [--notes "更新说明"]
+ *   npm run release -- --notes "更新说明"   # 一键：build:win + 本脚本
+ *   node scripts/release.mjs --notes "更新说明"   # 仅本脚本（需 dist 已有安装包）
  *
- * 前置：已改好 package.json 版本并执行过 npm run build:win。
+ * 前置：已改好 package.json 版本（本脚本从 package.json 读取版本号）。
  * 行为：
  *   1. 读取 package.json 版本，校验 dist/YoLen-{version}-setup.exe 已构建
  *   2. 计算安装包 sha512（base64）
- *   3. 生成 updates/latest.yml（electron-updater 兜底检查用；files[].url 为 Gitee Release 附件绝对直链）
+ *   3. 生成 updates/latest.yml（electron-updater 差量下载用；files[].url 为 Gitee Release 附件绝对直链）
  *   4. 更新 version.json（检查更新 + 下载更新的单一事实源：version/notes/url/sha512）
  *   5. 打印发版清单（上传附件 / 提交推送）
  *

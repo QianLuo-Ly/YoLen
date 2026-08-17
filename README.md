@@ -159,3 +159,8 @@ npm run build:win   # 构建并打包 Windows 安装包（NSIS）
 ## 更新日志
 
 各版本功能变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 相关文档
+
+- [docs/PRODUCT.md](docs/PRODUCT.md)：产品定位与设计原则（开发前必读）
+- [docs/RELEASE.md](docs/RELEASE.md)：**发版 SOP**（如何打包发版，让已安装的低版本用户检查到更新）
