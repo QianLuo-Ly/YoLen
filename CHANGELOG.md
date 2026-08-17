@@ -1,5 +1,31 @@
 # YoLen 更新日志
 
+## [1.4.4] - 2026-08-17（代码架构重构：超大文件职责拆分）🔧
+
+> 纯结构重构、无功能变更：将代码库中最大的几个文件按职责拆分（ActiveMQ / RabbitMQ 模块
+> 与渲染层大组件），行为与外部接口完全不变，typecheck / lint / build 门禁全绿
+
+### 🗄️ 主进程 · 消息队列模块拆分
+- **ActiveMQ（1207 行 → 404 行）**拆为三个文件：
+  - `mq/jolokia.ts`：Jolokia HTTP 客户端与队列/主题探测（search / read / exec / 错误清洗）
+  - `mq/admin.ts`：管理 API 操作（创建 / 删除 / 清空队列 / 删除单条消息）
+  - `mq/activemq.ts`：STOMP 连接与 MqDriver 实现（tail / publish / 列表降级）
+- **RabbitMQ（549 行 → 267 行）**拆为两个文件：
+  - `mq/rabbitAdmin.ts`：Management API 客户端（列表 / 绑定 / 队列交换机生命周期）+ 名称校验
+  - `mq/rabbit.ts`：amqp 通道操作（连接重连 / tail / purge / 删除单条 / publish）
+- 移除 activemq 未使用的 http / https 模块导入
+
+### 🖥️ 渲染层组件拆分
+- **RedisKeyView（611 行 → 240 行）**：状态与命令操作抽 `useRedisKey` hook，
+  纯函数 `redisValueCommand` / `pairZsetRows` 下沉 `redis.ts`
+- **TableDataView**：`buildSelectSql` 与分页常量下沉 `sql.ts`
+  （与其余 SQL 生成器同处一地，分页大小单一事实源）
+- **MqPanel**：消息体渲染拆 `MqMessageBody` / `mqFormat`
+- **App.tsx**：多表标签管理（事件订阅 + 打开 / 关闭逻辑）抽 `useTableTabs` hook
+
+### 📌 说明
+- 纯结构重构，无功能与行为变化；拆分后最大单文件由 1207 行降至 562 行
+
 ## [1.4.3] - 2026-08-15（应用内置增量更新：差量下载 + 一键安装自动重启）🚀
 
 > 引入 electron-updater 差分更新：检查更新只下载变化字节（安装包 90MB 级时通常仅数 MB），
