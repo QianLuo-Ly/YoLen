@@ -1,8 +1,8 @@
 version: 1.4.4
 files:
   - url: https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.4/YoLen-1.4.4-setup.exe
-    sha512: xQ2TD9CtZ9dYss7yh0yDTRB4Tz93OQwDfNk5sTRto+KNkyVmNLMPdQdNUyMDhuwp4/T0d0Emy+DF5m4Ehzh4qg==
+    sha512: X+CdYq82hVH6F6RjxV7YNtzvbdzZM4I6hugwmPZa8ooDCyXTUYrhFOHZA+k/CaH320Ih5SQStvZ15Kcxsa/gqg==
     size: 96618495
 path: YoLen-1.4.4-setup.exe
-sha512: xQ2TD9CtZ9dYss7yh0yDTRB4Tz93OQwDfNk5sTRto+KNkyVmNLMPdQdNUyMDhuwp4/T0d0Emy+DF5m4Ehzh4qg==
-releaseDate: '2026-08-17T10:10:33.016Z'
+sha512: X+CdYq82hVH6F6RjxV7YNtzvbdzZM4I6hugwmPZa8ooDCyXTUYrhFOHZA+k/CaH320Ih5SQStvZ15Kcxsa/gqg==
+releaseDate: '2026-08-17T10:13:23.648Z'

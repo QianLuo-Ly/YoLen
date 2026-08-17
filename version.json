@@ -2,5 +2,5 @@
   "version": "1.4.4",
   "notes": "代码架构重构：ActiveMQ / RabbitMQ 模块拆分（jolokia / admin / rabbitAdmin）+ 渲染层大组件拆分（RedisKeyView / TableDataView / MqPanel / App 标签逻辑），纯结构重构行为不变",
   "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.4/YoLen-1.4.4-setup.exe",
-  "sha512": "xQ2TD9CtZ9dYss7yh0yDTRB4Tz93OQwDfNk5sTRto+KNkyVmNLMPdQdNUyMDhuwp4/T0d0Emy+DF5m4Ehzh4qg=="
+  "sha512": "X+CdYq82hVH6F6RjxV7YNtzvbdzZM4I6hugwmPZa8ooDCyXTUYrhFOHZA+k/CaH320Ih5SQStvZ15Kcxsa/gqg=="
 }
