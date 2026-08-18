@@ -1,11 +1,19 @@
 import type { MqKind } from '@shared/types';
 import { useTheme } from '@/providers/ThemeProvider';
-import rabbitmqLogo from '@/assets/mq-logos/rabbitmq.svg';
+import rabbitmqLogo from '@/assets/mq-logos/rabbitMQ.svg';
 import kafkaLogo from '@/assets/mq-logos/kafka.svg';
+import kafkaDarkLogo from '@/assets/mq-logos/kafka_dark.svg';
+import activemqLogo from '@/assets/mq-logos/activeMQ.svg';
 import rocketmqLogo from '@/assets/mq-logos/rocketmq.svg';
-import activemqLogo from '@/assets/mq-logos/activemq.png';
 
-/** 官方 logo（RabbitMQ / Kafka / RocketMQ 官网与 Apache 官网，商标归各自所有者） */
+/**
+ * 消息队列品牌图标（与数据库图标同源：DataGrip providers 图标集）
+ *
+ * - rabbitMQ / kafka / activeMQ：来自 lib/intellij.platform.ide.jar → providers/（IntelliJ Platform，Apache 2.0），
+ *   与数据库图标同源，但按模块归类放在 mq-logos/ 下
+ * - rocketmq：官方图标集无此品牌，继续使用 mq-logos/rocketmq.svg（RocketMQ 官网，商标归其所有者）
+ * - 仅 kafka 有官方 _dark 深色变体，深色主题自动切换；其余固定品牌色两种主题通用
+ */
 const LOGOS: Record<MqKind, string> = {
   rabbitmq: rabbitmqLogo,
   kafka: kafkaLogo,
@@ -13,32 +21,26 @@ const LOGOS: Record<MqKind, string> = {
   rocketmq: rocketmqLogo
 };
 
-/** 单色深色 logo（深色主题下反相提亮，浅色主题保持原样） */
-const MONO_LOGO: Record<MqKind, boolean> = {
-  rabbitmq: false,
-  kafka: true,
-  // 官网最新方形彩色图标（favicon）：两种主题均可见，无需反相
-  activemq: false,
-  rocketmq: false
+/** 深色主题变体（仅 kafka 有官方 _dark 图标） */
+const DARK_LOGOS: Partial<Record<MqKind, string>> = {
+  kafka: kafkaDarkLogo
 };
 
 interface Props {
   kind: MqKind;
   size?: number;
-  /** 圆形裁切（ActiveMQ 等方形 logo 用，SVG 无需裁切） */
-  rounded?: boolean;
 }
 
-/** 消息队列品牌图标（官方彩色 logo，等比缩放；单色 logo 自动适配主题） */
-export function MqBrandIcon({ kind, size = 18, rounded = true }: Props) {
+/** 消息队列品牌图标（官方彩色矢量，透明背景，无圆形裁切；深色主题自动切换 _dark 变体） */
+export function MqBrandIcon({ kind, size = 18 }: Props) {
   const { resolved } = useTheme();
-  const invert = MONO_LOGO[kind] && resolved === 'dark';
+  const src = (resolved === 'dark' ? DARK_LOGOS[kind] : undefined) ?? LOGOS[kind];
   return (
     <img
-      src={LOGOS[kind]}
+      src={src}
       alt={kind}
-      className={`mq-brand-img${rounded ? ' mq-brand-img--rounded' : ''}`}
-      style={{ width: size, height: size, filter: invert ? 'invert(1)' : undefined }}
+      className="mq-brand-img"
+      style={{ width: size, height: size }}
       draggable={false}
     />
   );

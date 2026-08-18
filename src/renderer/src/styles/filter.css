@@ -74,17 +74,13 @@
   background: rgba(248, 113, 113, 0.12);
 }
 
-/* 消息队列品牌图标：等比缩放，方形 logo（ActiveMQ PNG）圆形裁切 */
+/* 消息队列品牌图标：等比缩放（DataGrip providers SVG，透明背景无需裁切） */
 .mq-brand-img {
   display: inline-block;
   object-fit: contain;
   flex-shrink: 0;
   user-select: none;
   vertical-align: middle;
-}
-
-.mq-brand-img--rounded {
-  border-radius: 50%;
 }
 
 /* 类型下拉中的"开发中"徽标 */

@@ -1,19 +1,37 @@
 import type { DbKind } from '@shared/types';
-import mssqlLogo from '@/assets/db-logos/mssql.svg';
-import mysqlLogo from '@/assets/db-logos/mysql.svg';
-import postgresqlLogo from '@/assets/db-logos/postgresql.svg';
-import redisLogo from '@/assets/db-logos/redis.svg';
-import mongodbLogo from '@/assets/db-logos/mongodb.svg';
-import elasticLogo from '@/assets/db-logos/elastic.svg';
+import { useTheme } from '@/providers/ThemeProvider';
+import sqlServerLogo from '@/assets/db-logos/datagrip/sqlServer.svg';
+import elasticLogo from '@/assets/db-logos/datagrip/elasticsearch.svg';
+import mysqlLogo from '@/assets/db-logos/datagrip/mysql.svg';
+import mysqlDarkLogo from '@/assets/db-logos/datagrip/mysql_dark.svg';
+import postgresqlLogo from '@/assets/db-logos/datagrip/postgresql.svg';
+import postgresqlDarkLogo from '@/assets/db-logos/datagrip/postgresql_dark.svg';
+import redisLogo from '@/assets/db-logos/datagrip/redis.svg';
+import redisDarkLogo from '@/assets/db-logos/datagrip/redis_dark.svg';
+import mongoLogo from '@/assets/db-logos/datagrip/mongoDB.svg';
 
-/** 官方彩色 logo（devicon / simple-icons，透明背景，商标归各自所有者） */
+/**
+ * 数据库品牌图标（DataGrip providers 图标集，正式采用）
+ *
+ * 来源：DataGrip 2026.2.3 安装目录 lib/intellij.platform.ide.jar → providers/*.svg。
+ * 该 jar 属 IntelliJ Platform（Apache-2.0 开源），各 SVG 文件头均带
+ * "Copyright ... JetBrains s.r.o. and contributors ... Apache 2.0 license" 声明，已原样保留；
+ * 切勿从 DatabaseTools 插件 jar（商业闭源）取资源。
+ */
 const LOGOS: Record<DbKind, string> = {
-  mssql: mssqlLogo,
+  mssql: sqlServerLogo,
   mysql: mysqlLogo,
   postgres: postgresqlLogo,
   redis: redisLogo,
-  mongodb: mongodbLogo,
+  mongodb: mongoLogo,
   es: elasticLogo
+};
+
+/** 深色主题变体（仅 mysql / postgresql / redis 有官方 _dark 图标，其余固定品牌色两种主题通用） */
+const DARK_LOGOS: Partial<Record<DbKind, string>> = {
+  mysql: mysqlDarkLogo,
+  postgres: postgresqlDarkLogo,
+  redis: redisDarkLogo
 };
 
 interface Props {
@@ -21,11 +39,13 @@ interface Props {
   size?: number;
 }
 
-/** 数据库官方品牌图标：官方彩色矢量（透明背景，无底色块），尺寸按 size 等比缩放 */
+/** 数据库官方品牌图标：官方彩色矢量（透明背景，无底色块），尺寸按 size 等比缩放，深色主题自动切换 _dark 变体 */
 export function DbBrandIcon({ kind, size = 18 }: Props) {
+  const { resolved } = useTheme();
+  const src = (resolved === 'dark' ? DARK_LOGOS[kind] : undefined) ?? LOGOS[kind];
   return (
     <img
-      src={LOGOS[kind]}
+      src={src}
       alt={kind}
       className="db-brand-img"
       style={{ width: size, height: size }}

@@ -63,7 +63,7 @@ export const mqModule: ModuleMeta = {
   // 与数据库侧边栏一致：26px 方形展示（去掉圆形裁切）
   renderItemIcon: (item) => {
     const conn = loadConnection(item.id);
-    if (conn) return <MqBrandIcon kind={conn.kind} size={26} rounded={false} />;
+    if (conn) return <MqBrandIcon kind={conn.kind} size={26} />;
     return null;
   },
   // 选中连接实例 → 渲染消息收发面板
