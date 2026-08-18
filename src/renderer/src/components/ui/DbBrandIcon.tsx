@@ -1,14 +1,14 @@
 import type { DbKind } from '@shared/types';
 import { useTheme } from '@/providers/ThemeProvider';
-import sqlServerLogo from '@/assets/db-logos/datagrip/sqlServer.svg';
-import elasticLogo from '@/assets/db-logos/datagrip/elasticsearch.svg';
-import mysqlLogo from '@/assets/db-logos/datagrip/mysql.svg';
-import mysqlDarkLogo from '@/assets/db-logos/datagrip/mysql_dark.svg';
-import postgresqlLogo from '@/assets/db-logos/datagrip/postgresql.svg';
-import postgresqlDarkLogo from '@/assets/db-logos/datagrip/postgresql_dark.svg';
-import redisLogo from '@/assets/db-logos/datagrip/redis.svg';
-import redisDarkLogo from '@/assets/db-logos/datagrip/redis_dark.svg';
-import mongoLogo from '@/assets/db-logos/datagrip/mongoDB.svg';
+import sqlServerLogo from '@/assets/db-logos/sqlServer.svg';
+import elasticLogo from '@/assets/db-logos/elasticsearch.svg';
+import mysqlLogo from '@/assets/db-logos/mysql.svg';
+import mysqlDarkLogo from '@/assets/db-logos/mysql_dark.svg';
+import postgresqlLogo from '@/assets/db-logos/postgresql.svg';
+import postgresqlDarkLogo from '@/assets/db-logos/postgresql_dark.svg';
+import redisLogo from '@/assets/db-logos/redis.svg';
+import redisDarkLogo from '@/assets/db-logos/redis_dark.svg';
+import mongoLogo from '@/assets/db-logos/mongoDB.svg';
 
 /**
  * 数据库品牌图标（DataGrip providers 图标集，正式采用）
