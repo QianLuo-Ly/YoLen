@@ -1,5 +1,25 @@
 # YoLen 更新日志
 
+## [1.4.5] - 2026-08-18（数据库 / 消息队列品牌图标切换为 DataGrip 图标集）🎨
+
+> 品牌图标全面切换为 DataGrip（IntelliJ Platform）providers 图标集：数据库 6 类 + 消息队列 3 类
+> 风格统一并适配深浅主题；新增 100+ 数据库 / 云服务 / 平台品牌图标素材库按模块分类归档；
+> RocketMQ 官方图标集无对应图标，保留原官方 logo
+
+### 🎨 品牌图标
+- **数据库 6 类**（MySQL / PostgreSQL / SQL Server / Redis / MongoDB / Elasticsearch）切换为 DataGrip providers 图标集
+- **消息队列 3 类**（RabbitMQ / Kafka / ActiveMQ）同源切换，与数据库图标风格统一
+- **深色主题适配**：mysql / postgresql / redis / kafka 有官方 **_dark** 变体自动切换，其余固定品牌色两种主题通用
+- **RocketMQ 保留原官方图标**（providers 图标集无此品牌）
+
+### 🗂️ 资产整理
+- 图标按模块分类归档：**db-logos**（数据库引擎 70 个）/ **mq-logos**（消息队列 5 个）/ **cloud-logos**（云服务与数据平台 18 个）/ **platform-logos**（厂商与工具品牌 15 个）
+- 移除旧 simple-icons / devicon 图标与 ActiveMQ 方形 PNG（圆形裁切逻辑一并移除）
+- 新增 **db-logos/preview.html** 图标预览页（关键字筛选 + 深浅主题分栏）
+
+### 📌 说明
+- 图标来源：DataGrip 2026.2.3 的 lib/intellij.platform.ide.jar → providers/*.svg（IntelliJ Platform，Apache-2.0 开源，各文件头版权声明原样保留）
+
 ## [1.4.4] - 2026-08-17（代码架构重构：超大文件职责拆分）🔧
 
 > 纯结构重构、无功能变更：将代码库中最大的几个文件按职责拆分（ActiveMQ / RabbitMQ 模块
