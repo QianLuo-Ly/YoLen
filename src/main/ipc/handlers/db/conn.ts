@@ -11,6 +11,7 @@ import { createEsConnection } from './connEs';
 import { createMongoConnection } from './connMongo';
 import { createMssqlConnection } from './connMssql';
 import { createRedisConnection } from './connRedis';
+import { createClickhouseConnection } from './connClickhouse';
 
 export async function createConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
   if (config.kind === 'mysql') {
@@ -81,6 +82,7 @@ export async function createConnection(config: DbConnectionConfig): Promise<Acti
   if (config.kind === 'mongodb') return createMongoConnection(config);
   if (config.kind === 'es') return createEsConnection(config);
   if (config.kind === 'mssql') return createMssqlConnection(config);
+  if (config.kind === 'clickhouse') return createClickhouseConnection(config);
 
   // PostgreSQL 专用分支（显式守卫：后续新增类型不得误走 pg 连接逻辑）
   if (config.kind !== 'postgres') {

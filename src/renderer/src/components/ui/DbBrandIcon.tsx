@@ -9,6 +9,7 @@ import postgresqlDarkLogo from '@/assets/db-logos/postgresql_dark.svg';
 import redisLogo from '@/assets/db-logos/redis.svg';
 import redisDarkLogo from '@/assets/db-logos/redis_dark.svg';
 import mongoLogo from '@/assets/db-logos/mongoDB.svg';
+import clickHouseLogo from '@/assets/db-logos/clickHouse.svg';
 
 /**
  * 数据库品牌图标（DataGrip providers 图标集，正式采用）
@@ -24,7 +25,8 @@ const LOGOS: Record<DbKind, string> = {
   postgres: postgresqlLogo,
   redis: redisLogo,
   mongodb: mongoLogo,
-  es: elasticLogo
+  es: elasticLogo,
+  clickhouse: clickHouseLogo
 };
 
 /** 深色主题变体（仅 mysql / postgresql / redis 有官方 _dark 图标，其余固定品牌色两种主题通用） */

@@ -3,12 +3,7 @@ import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { MultiSelectListModal } from '@/components/ui/MultiSelectListModal';
 import { PG_SYSTEM_SCHEMAS } from '@shared/types';
 import { dbNodeId } from '../dbTree';
-import {
-  getCurrentConnectionId,
-  loadConnection,
-  saveConnection,
-  setCurrentConnectionId
-} from '../store';
+import { isDbConnectedLocal, loadConnection, markConnected, saveConnection } from '../store';
 
 /** PostgreSQL 系统 schema（与主进程过滤共用 shared 常量，单一来源） */
 const SYSTEM_SCHEMAS = new Set<string>(PG_SYSTEM_SCHEMAS);
@@ -51,7 +46,7 @@ export function PickSchemaModal({ connId, database, onClose }: Props) {
       const saved = conn.schemas?.[database];
       try {
         // 未连接 → 自动连接
-        if (getCurrentConnectionId() !== connId) {
+        if (!isDbConnectedLocal(connId)) {
           const res = await window.yolen.connectDb(conn);
           if (!res.ok) {
             if (!cancelled) {
@@ -60,7 +55,7 @@ export function PickSchemaModal({ connId, database, onClose }: Props) {
             }
             return;
           }
-          setCurrentConnectionId(connId);
+          markConnected(connId);
         }
         // schema 列表：专用通道（可列出无表的空 schema），仅 PG/mssql 有值
         const res = await window.yolen.listDbSchemas(connId, database);

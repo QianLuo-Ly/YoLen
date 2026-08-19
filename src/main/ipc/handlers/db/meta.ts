@@ -10,13 +10,7 @@ import {
   type DbListResult,
   type DbTableCommentResult
 } from '@shared/types';
-import {
-  connections,
-  friendlyDbError,
-  MYSQL_SYSTEM_DBS,
-  mssqlDdlType,
-  pgColumnType
-} from './util';
+import { connections, friendlyDbError, MYSQL_SYSTEM_DBS, mssqlDdlType, pgColumnType } from './util';
 
 /**
  * 数据库元数据类 IPC 处理器：库/表/schema 列表、字段元数据、表注释、DDL、建库。
@@ -205,7 +199,12 @@ export function registerDbMetaHandlers(): void {
       const conn = connections.get(id);
       if (!conn) return { ok: false, fields: [], error: '连接未建立' };
       // 非关系型无字段元数据概念
-      if (conn.kind !== 'mysql' && conn.kind !== 'postgres' && conn.kind !== 'mssql') {
+      if (
+        conn.kind !== 'mysql' &&
+        conn.kind !== 'postgres' &&
+        conn.kind !== 'mssql' &&
+        conn.kind !== 'clickhouse'
+      ) {
         return { ok: true, fields: [] };
       }
       try {
@@ -310,8 +309,21 @@ export function registerDbMetaHandlers(): void {
             [schemaName, table]
           );
           rows = res.rows;
+        } else if (conn.kind === 'clickhouse') {
+          // ClickHouse：system.columns 取列元数据（类型/注释/主键标记/默认表达式）。
+          // 默认表达式列（DEFAULT/MATERIALIZED/ALIAS）由服务器生成，新增行无需填写（视同自增列）
+          const res = await conn.query(
+            `SELECT name, type, comment,
+                    is_in_primary_key AS is_primary,
+                    default_kind AS default_kind
+             FROM system.columns
+             WHERE database = {p0:String} AND table = {p1:String}
+             ORDER BY position`,
+            [database, table]
+          );
+          rows = res.rows;
         } else {
-          // 已排除的关系型类型之外（理论不可达：前面已拦截非 mysql/pg/mssql）
+          // 已排除的关系型类型之外（理论不可达：前面已拦截非 mysql/pg/mssql/clickhouse）
           return { ok: false, fields: [], error: `暂不支持该类型（${conn.kind}）的字段元数据` };
         }
         const fields: DbFieldInfo[] = rows.map((r) => {
@@ -320,7 +332,8 @@ export function registerDbMetaHandlers(): void {
             r['is_primary'] != null ? Boolean(r['is_primary']) : String(r['Key'] ?? '') === 'PRI';
           const rawOrder = r['primary_order'] ?? r['__pk_order'];
           const primaryOrder = rawOrder != null && rawOrder !== '' ? Number(rawOrder) : undefined;
-          // 自增列判定：PG identity（YES）/ 序列默认值；SQL Server is_identity（bit 可能为 true/1/'1'）；MySQL Extra 含 auto_increment
+          // 自增列判定：PG identity（YES）/ 序列默认值；SQL Server is_identity（bit 可能为 true/1/'1'）；MySQL Extra 含 auto_increment；
+          // ClickHouse default_kind 非空（DEFAULT/MATERIALIZED/ALIAS）→ 服务器生成列，新增行无需填写
           const rawIdentity = r['is_identity'];
           const isAutoIncrement = Boolean(
             rawIdentity === true ||
@@ -328,7 +341,8 @@ export function registerDbMetaHandlers(): void {
             rawIdentity === 'YES' ||
             rawIdentity === '1' ||
             String(r['__auto_inc'] ?? '') === 'true' ||
-            (typeof r['column_default'] === 'string' && r['column_default'].includes('nextval'))
+            (typeof r['column_default'] === 'string' && r['column_default'].includes('nextval')) ||
+            (typeof r['default_kind'] === 'string' && r['default_kind'] !== '')
           );
           return {
             name: String(r['name'] ?? r['Field'] ?? ''),
@@ -362,11 +376,16 @@ export function registerDbMetaHandlers(): void {
       const conn = connections.get(id);
       if (!conn) return { ok: false, comment: '', error: '连接未建立' };
       // 非关系型无表注释概念
-      if (conn.kind !== 'mysql' && conn.kind !== 'postgres' && conn.kind !== 'mssql') {
+      if (
+        conn.kind !== 'mysql' &&
+        conn.kind !== 'postgres' &&
+        conn.kind !== 'mssql' &&
+        conn.kind !== 'clickhouse'
+      ) {
         return { ok: true, comment: '' };
       }
       try {
-        let comment = '';
+        let comment: string;
         if (conn.kind === 'mysql') {
           const res = await conn.query(
             `SELECT TABLE_COMMENT AS comment FROM information_schema.TABLES
@@ -385,6 +404,14 @@ export function registerDbMetaHandlers(): void {
                ON ep.major_id = tb.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description'
              WHERE s.name = @p0 AND tb.name = @p1`,
             [schema || 'dbo', table]
+          );
+          comment = String(res.rows[0]?.['comment'] ?? '');
+        } else if (conn.kind === 'clickhouse') {
+          // ClickHouse：system.tables.comment 即表注释
+          const res = await conn.query(
+            `SELECT comment FROM system.tables
+             WHERE database = {p0:String} AND table = {p1:String}`,
+            [database, table]
           );
           comment = String(res.rows[0]?.['comment'] ?? '');
         } else {
@@ -413,7 +440,12 @@ export function registerDbMetaHandlers(): void {
       const conn = connections.get(id);
       if (!conn) return { ok: false, sql: '', error: '连接未建立' };
       // 非关系型无 DDL 概念
-      if (conn.kind !== 'mysql' && conn.kind !== 'postgres' && conn.kind !== 'mssql') {
+      if (
+        conn.kind !== 'mysql' &&
+        conn.kind !== 'postgres' &&
+        conn.kind !== 'mssql' &&
+        conn.kind !== 'clickhouse'
+      ) {
         return { ok: true, sql: '' };
       }
       try {
@@ -457,6 +489,17 @@ export function registerDbMetaHandlers(): void {
             ok: true,
             sql: `CREATE TABLE ${quoteIdent('mssql', schema || 'dbo')}.${quoteIdent('mssql', table)} (\n${lines.join(',\n')}\n);`
           };
+        }
+        if (conn.kind === 'clickhouse') {
+          // ClickHouse 原生支持 SHOW CREATE TABLE（含引擎/分区键/默认表达式等完整建表语句）
+          const res = await conn.query(
+            `SHOW CREATE TABLE ${quoteIdent('clickhouse', database)}.${quoteIdent('clickhouse', table)}`
+          );
+          const create = res.rows[0]?.['statement'] ?? res.rows[0]?.['create_table_query'];
+          if (typeof create !== 'string') {
+            return { ok: false, sql: '', error: '未获取到建表语句' };
+          }
+          return { ok: true, sql: `${create};` };
         }
         // PostgreSQL：无 SHOW CREATE TABLE，用 information_schema 拼简版 DDL
         const res = await conn.query(

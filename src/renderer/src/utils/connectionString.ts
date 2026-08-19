@@ -18,6 +18,9 @@ const SCHEME_RE: Array<[RegExp, DbKind]> = [
   [/^jdbc:postgres(?:ql)?:\/\//i, 'postgres'],
   [/^rediss?:\/\//i, 'redis'],
   [/^mongodb(?:\+srv)?:\/\//i, 'mongodb'],
+  // ClickHouse 官方 JS 客户端走 HTTP 接口（8123）；原生 clickhouse:// 仅解析 host/port，端口按串内值或默认 8123
+  [/^jdbc:clickhouse:\/\//i, 'clickhouse'],
+  [/^clickhouse:\/\//i, 'clickhouse'],
   [/^https?:\/\//i, 'es']
 ];
 
@@ -79,6 +82,7 @@ export function formatConnAddress(host: string, port: number, user?: string): st
  * - jdbc:postgresql://user:pass@host:5432/db?ssl=true
  * - redis://user:pass@host:6379/3
  * - mongodb://user:pass@host:27017/db?authSource=admin
+ * - jdbc:clickhouse://user:pass@host:8123/db  /  clickhouse://user:pass@host:8123/db
  * - http://host:9200  /  https://user:pass@host:9243
  */
 export function parseConnectionString(input: string): ParsedConnectionString | null {

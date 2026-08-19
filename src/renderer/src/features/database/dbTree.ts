@@ -22,12 +22,12 @@ export function tableNodeId(
   return `table|${connId}|${encodeIdPart(database)}|${encodeIdPart(schema)}|${encodeIdPart(table)}`;
 }
 
-/** 解析表列表条目（MySQL / MongoDB / Redis 为纯名；PostgreSQL 为 "schema|table"，兼容旧缓存纯表名） */
+/** 解析表列表条目（MySQL / ClickHouse / MongoDB / Redis 为纯名；PostgreSQL 为 "schema|table"，兼容旧缓存纯表名） */
 export function parseTableEntries(
   kind: DbKind,
   items: string[]
 ): { schema: string; table: string }[] {
-  if (kind === 'mysql' || kind === 'mongodb' || kind === 'redis') {
+  if (kind === 'mysql' || kind === 'clickhouse' || kind === 'mongodb' || kind === 'redis') {
     return items.map((t) => ({ schema: '', table: t }));
   }
   return items.map((t) => {

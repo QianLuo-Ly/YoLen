@@ -68,23 +68,31 @@ export function useTableTabs() {
     return () => window.removeEventListener(TABLE_COMMENT_EVENT, onComment);
   }, []);
 
-  /** 新建 SQL 控制台标签并激活（调用方负责切换到数据库模块） */
-  const openConsoleTab = useCallback((connId: string) => {
-    const id = `console|${crypto.randomUUID()}`;
-    setTabs((prev) => [
-      ...prev,
-      {
-        id,
-        connId,
-        database: '',
-        schema: '',
-        table: '',
-        label: 'SQL 控制台',
-        type: 'console'
-      }
-    ]);
-    setActiveTabId(id);
-  }, []);
+  /** 新建 SQL 控制台标签并激活（调用方负责切换到数据库模块）。
+   *  opts.database / opts.schema 为打开时绑定的库 / schema（右键库/schema 节点进入时携带），
+   *  控制台内执行前会自动切换会话上下文到该库。 */
+  const openConsoleTab = useCallback(
+    (connId: string, opts?: { database?: string; schema?: string }) => {
+      const id = `console|${crypto.randomUUID()}`;
+      const database = opts?.database ?? '';
+      const schema = opts?.schema ?? '';
+      const bound = database ? (schema ? `${database}/${schema}` : database) : '';
+      setTabs((prev) => [
+        ...prev,
+        {
+          id,
+          connId,
+          database,
+          schema,
+          table: '',
+          label: bound ? `SQL 控制台 · ${bound}` : 'SQL 控制台',
+          type: 'console'
+        }
+      ]);
+      setActiveTabId(id);
+    },
+    []
+  );
 
   const handleActivateTab = useCallback((id: string) => setActiveTabId(id), []);
 

@@ -93,6 +93,8 @@ declare global {
       testDb: (config: DbConnectionConfig) => Promise<DbConnectResult>;
       ensureDbDriver: (kind: DbKind) => Promise<{ ok: boolean; error?: string }>;
       listDbDrivers: () => Promise<DbKind[]>;
+      listDbConnected: () => Promise<string[]>;
+      onDbConnectedChanged: (listener: (ids: string[]) => void) => () => void;
       listDbDatabases: (id: string) => Promise<DbListResult>;
       listDbTables: (id: string, database: string) => Promise<DbListResult>;
       listDbSchemas: (id: string, database: string) => Promise<DbListResult>;

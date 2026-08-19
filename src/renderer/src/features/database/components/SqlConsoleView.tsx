@@ -1,20 +1,31 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
-import { sql, MySQL, PostgreSQL } from '@codemirror/lang-sql';
+import { sql, MySQL, PostgreSQL, MSSQL, StandardSQL } from '@codemirror/lang-sql';
 import { keymap } from '@codemirror/view';
 import { Prec } from '@codemirror/state';
+import { insertNewlineAndIndent } from '@codemirror/commands';
 import { oneDark } from '@codemirror/theme-one-dark';
 import type { DbKind, DbQueryResult } from '@shared/types';
+import { quoteIdent } from '@shared/utils';
 import { ResultTable } from './ResultTable';
-import { splitSqlStatements } from './sql';
-import { getTreeCache, loadConnection, loadConnections } from '../store';
+import { SQL_CONSOLE_KINDS, splitSqlStatements } from './sql';
+import { sqlFunctionCompletion } from './sqlCompletion';
+import { consoleHighlight } from './sqlHighlight';
+import { parseTableEntries } from '../dbTree';
+import { getTreeCache, isDbConnectedLocal, loadConnection, markConnected } from '../store';
 import { useTheme } from '@/providers/ThemeProvider';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSep } from '@/components/ui/Toolbar';
 import { CloseIcon, SendIcon } from '@/components/icons';
 
 interface Props {
-  /** 打开控制台时选中的连接 id（可在工具栏切换） */
+  /** 控制台固定服务的连接 id（创建后不可切换，库/schema 可在工具栏切换） */
   connectionId: string;
+  /** 打开时绑定的库（右键库节点携带；缺省回退连接默认库，可在工具栏切换） */
+  database?: string;
+  /** 打开时绑定的 schema（右键 schema 节点携带；PostgreSQL / SQL Server） */
+  schema?: string;
+  /** 控制台标签 id：作为 ClickHouse 会话标识（同一标签内会话稳定，USE 切库在该会话内生效） */
+  consoleId?: string;
 }
 
 interface ConsoleResult {
@@ -24,33 +35,170 @@ interface ConsoleResult {
 }
 
 /**
- * SQL 控制台：对齐 DataGrip Console 的独立大窗口——
- * 大编辑区写复杂 SQL（连表查询等）+ 连接切换 + 多语句逐条执行调试。
- * Enter 正常换行，Ctrl+Enter 执行。
+ * 同一连接的控制台执行串行队列：MySQL/PG 的会话状态（USE / search_path）在连接内共享，
+ * 两个控制台并发执行会互相覆盖上下文（DataGrip 每控制台独立连接，这里以串行队列对齐语义）。
+ * 表数据视图/DDL 一律全限定名、不依赖会话上下文，无需入队；redis/mongo/es 无会话状态，入队仅求无害。
  */
-export function SqlConsoleView({ connectionId }: Props) {
+const connRunQueues = new Map<string, Promise<void>>();
+
+function enqueueConnectionRun(connId: string, task: () => Promise<void>): Promise<void> {
+  const prev = connRunQueues.get(connId) ?? Promise.resolve();
+  // 前序任务失败不阻断后续（prev 恒为已 catch 的 promise，此处 .then(task) 即可）
+  const run = prev.then(task);
+  connRunQueues.set(
+    connId,
+    run.catch(() => undefined)
+  );
+  return run;
+}
+
+/**
+ * SQL 控制台：对齐 DataGrip Console 的独立大窗口——
+ * 大编辑区写复杂 SQL（连表查询等）+ 连接/库/schema 切换 + 多语句逐条执行调试。
+ * 右键库/schema 节点打开时自动绑定该库/schema，执行前自动切换会话上下文：
+ * - MySQL / ClickHouse：USE 切库（ClickHouse 依赖标签级 session_id 会话）；
+ * - SQL Server：USE 与语句同批发送（连接池逐请求换连接，独立 USE 会丢状态）；
+ * - PostgreSQL：SET search_path 切 schema（连接固定单库，跨库仅提示）。
+ * 回车执行，Ctrl+Enter / Shift+Enter 换行（补全弹窗打开时回车为接受补全）。
+ */
+export function SqlConsoleView({ connectionId, database, schema, consoleId }: Props) {
   const { resolved } = useTheme();
-  const [connId, setConnId] = useState(connectionId);
+  const [dbSel, setDbSel] = useState(
+    () => database ?? loadConnection(connectionId)?.databases?.[0] ?? ''
+  );
+  const [schemaSel, setSchemaSel] = useState(() => schema ?? '');
   const [sqlDraft, setSqlDraft] = useState('');
   const [results, setResults] = useState<ConsoleResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** PG 跨库等不阻断提示（与执行错误区分） */
+  const [warning, setWarning] = useState<string | null>(null);
 
-  const conn = loadConnection(connId);
+  const conn = loadConnection(connectionId);
   const kind: DbKind | undefined = conn?.kind;
+  const isRelational = kind !== undefined && SQL_CONSOLE_KINDS.has(kind);
 
-  // 补全元数据：该连接所有库的表名（控制台无固定表，只提示表名，不提示列）
-  const completionSchema = useMemo(() => {
-    const schema: Record<string, Record<string, Record<string, never>>> = {};
-    const cache = getTreeCache(connId);
-    for (const db of cache?.databases ?? []) {
-      for (const t of cache?.tables?.[db] ?? []) {
-        // PostgreSQL 缓存表名为 "schema|table"，补全只取纯表名
-        schema[t.includes('|') ? (t.split('|').pop() ?? t) : t] = {};
-      }
+  // 打开即自动连接（对齐 DataGrip：建控制台即连库）；失败不阻断，执行时 run() 会再尝试
+  useEffect(() => {
+    let cancelled = false;
+    if (isDbConnectedLocal(connectionId)) return;
+    const config = loadConnection(connectionId);
+    if (!config) return;
+    const autoConnect = () => {
+      setConnecting(true);
+      window.yolen
+        .connectDb(config)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.ok) {
+            markConnected(connectionId);
+          } else {
+            setError(res.error ?? '自动连接失败，请检查连接配置后重试');
+          }
+        })
+        .catch((e) => {
+          if (!cancelled) setError(String(e));
+        })
+        .finally(() => {
+          if (!cancelled) setConnecting(false);
+        });
+    };
+    // 微任务调度：规避 effect 内同步 setState 级联渲染（set-state-in-effect）
+    void Promise.resolve().then(() => {
+      if (!cancelled) autoConnect();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [connectionId]);
+
+  // 库下拉：连接配置已选库 ∪ 树缓存库（右键打开未配置的库也能显示与执行）
+  const dbOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of conn?.databases ?? []) {
+      if (d) set.add(d);
     }
-    return schema;
-  }, [connId]);
+    for (const d of getTreeCache(connectionId)?.databases ?? []) {
+      if (d) set.add(d);
+    }
+    if (dbSel && !set.has(dbSel)) set.add(dbSel);
+    return [...set];
+  }, [connectionId, dbSel, conn]);
+
+  // schema 下拉（仅 PostgreSQL / SQL Server）：树缓存表条目解析 + 连接配置已选 schema
+  const schemaOptions = useMemo(() => {
+    if (kind !== 'postgres' && kind !== 'mssql') return [];
+    if (!dbSel) return [];
+    const set = new Set<string>();
+    for (const t of getTreeCache(connectionId)?.tables?.[dbSel] ?? []) {
+      const { schema: s } = parseTableEntries(kind, [t])[0];
+      if (s) set.add(s);
+    }
+    for (const s of conn?.schemas?.[dbSel] ?? []) {
+      if (s) set.add(s);
+    }
+    if (schemaSel && !set.has(schemaSel)) set.add(schemaSel);
+    return [...set];
+  }, [connectionId, kind, dbSel, schemaSel, conn]);
+
+  // 补全元数据：只提示当前选中库（+schema）的表名（跨库连表查询用全限定名）
+  const completionSchema = useMemo(() => {
+    const map: Record<string, Record<string, Record<string, never>>> = {};
+    if (!isRelational || !dbSel) return map;
+    const s = schemaSel.trim();
+    for (const t of getTreeCache(connectionId)?.tables?.[dbSel] ?? []) {
+      const { schema: tSchema, table } = parseTableEntries(kind, [t])[0];
+      // PG/mssql 缓存表名为 "schema|table"：绑定 schema 时只补该 schema 的表
+      if (s && s !== tSchema) continue;
+      map[table] = {};
+    }
+    return map;
+  }, [connectionId, kind, dbSel, schemaSel, isRelational]);
+
+  // SQL 方言：MySQL / PostgreSQL / SQL Server（T-SQL）/ 其余回退标准 SQL（ClickHouse 无专属方言）
+  const dialect =
+    kind === 'mysql'
+      ? MySQL
+      : kind === 'postgres'
+        ? PostgreSQL
+        : kind === 'mssql'
+          ? MSSQL
+          : StandardSQL;
+
+  /**
+   * 计算本次执行的会话上下文切换语句：
+   * 返回 { sql } 需要先切换；{ blockReason } 表示无法切换（提示不阻断）；两者皆无则无需切换。
+   */
+  const buildSwitch = useCallback((): { sql: string | null; blockReason?: string } => {
+    if (!isRelational) return { sql: null };
+    const db = dbSel.trim();
+    const schema = schemaSel.trim();
+    if (!db && !schema) return { sql: null };
+    if (kind === 'postgres') {
+      // PG 连接固定单库：跨库无法切换（提示不阻断——可写全限定名执行）
+      const bound = conn?.databases?.[0];
+      if (db && bound && db !== bound) {
+        return {
+          sql: null,
+          blockReason: `当前连接绑定数据库为「${bound}」，控制台选中的「${db}」无法直接切换（PostgreSQL 连接固定单库）；未限定库名的查询会落在 ${bound}，跨库请写 ${bound}.schema.table 全限定名或修改连接默认库。`
+        };
+      }
+      // schema 用 search_path 切换：PG 单连接串行执行，切换与后续语句原子生效
+      if (schema) return { sql: `SET search_path TO ${quoteIdent('postgres', schema)}` };
+      return { sql: null };
+    }
+    if (!db) return { sql: null };
+    if (kind === 'mssql') {
+      // 连接池逐请求换连接，独立 USE 会丢状态：改用与语句同批发送（见 run()）
+      return { sql: `USE ${quoteIdent('mssql', db)}` };
+    }
+    // ClickHouse 的 USE 依赖会话（session_id 由 consoleId 派生）；无会话时不切换
+    // （正常路径 ModuleContent 恒传 consoleId，此分支仅为组件被误用时兜底）
+    if (kind === 'clickhouse' && !consoleId) return { sql: null };
+    // MySQL / ClickHouse：会话内 USE（mysql 单连接持久；clickhouse 依赖标签级 session_id）
+    return { sql: `USE ${quoteIdent(kind, db)}` };
+  }, [kind, dbSel, schemaSel, isRelational, conn, consoleId]);
 
   const run = async () => {
     if (loading) return;
@@ -58,60 +206,156 @@ export function SqlConsoleView({ connectionId }: Props) {
     if (statements.length === 0) return;
     setLoading(true);
     setError(null);
-    const next: ConsoleResult[] = [];
-    for (const stmt of statements) {
-      try {
-        // Redis：默认执行在连接配置选中的 db（缺省 db0），避免控制台永远操作 db0 造成困惑；其余类型忽略 context
-        const res = await window.yolen.queryDb(
-          connId,
-          stmt,
-          kind === 'redis' ? (conn?.databases?.[0] ?? '0') : undefined
-        );
-        next.push({
-          sql: stmt,
-          result: res,
-          error: res.ok ? undefined : (res.error ?? '执行失败')
-        });
-      } catch (e) {
-        next.push({ sql: stmt, result: null, error: String(e) });
-      }
+    try {
+      // 同连接串行执行：会话上下文切换与语句在同一队列内原子生效，防多控制台互相覆盖
+      await enqueueConnectionRun(connectionId, async () => {
+        const currentKind = kind;
+        // ClickHouse：控制台持有稳定会话（USE 切库 + 后续语句在同一会话内生效）
+        const sessionId =
+          currentKind === 'clickhouse' && consoleId ? `yolen:console:${consoleId}` : undefined;
+        const isMssql = currentKind === 'mssql';
+
+        // 未连接则先自动连接（对齐双击表行为），失败给出明确错误而不是逐条报「未连接数据库」
+        if (!isDbConnectedLocal(connectionId)) {
+          const config = loadConnection(connectionId);
+          if (!config) {
+            setError('连接配置不存在，请先创建数据库连接');
+            return;
+          }
+          setConnecting(true);
+          try {
+            const res = await window.yolen.connectDb(config);
+            if (!res.ok) {
+              setError(`连接失败：${res.error ?? '未知错误'}`);
+              return;
+            }
+            markConnected(connectionId);
+          } catch (e) {
+            setError(`连接失败：${String(e)}`);
+            return;
+          } finally {
+            setConnecting(false);
+          }
+        }
+
+        const ctx = buildSwitch();
+        if (ctx.blockReason) {
+          setWarning(ctx.blockReason);
+        } else {
+          setWarning(null);
+        }
+
+        // 先静默切换会话上下文（mysql/pg/clickhouse）；mssql 因连接池逐请求换连接，与语句同批发送
+        if (ctx.sql && !isMssql) {
+          try {
+            const res = await window.yolen.queryDb(
+              connectionId,
+              ctx.sql,
+              undefined,
+              sessionId ? { sessionId } : undefined
+            );
+            if (!res.ok) {
+              setError(`切换数据库失败：${res.error ?? '未知错误'}`);
+              return;
+            }
+          } catch (e) {
+            setError(`切换数据库失败：${String(e)}`);
+            return;
+          }
+        }
+
+        const next: ConsoleResult[] = [];
+        for (const stmt of statements) {
+          try {
+            // mssql：USE 与语句同一请求（T-SQL 批内生效），规避连接池换连接导致切库丢失
+            const exec = isMssql && ctx.sql ? `${ctx.sql};\n${stmt}` : stmt;
+            const res = await window.yolen.queryDb(
+              connectionId,
+              exec,
+              currentKind === 'redis' ? (conn?.databases?.[0] ?? '0') : undefined,
+              sessionId ? { sessionId } : undefined
+            );
+            next.push({
+              sql: stmt,
+              result: res,
+              error: res.ok ? undefined : (res.error ?? '执行失败')
+            });
+          } catch (e) {
+            next.push({ sql: stmt, result: null, error: String(e) });
+          }
+        }
+        setResults(next);
+      });
+    } finally {
+      // 队列任务内部已 try/catch 兜底，此处 finally 防意外抛出导致 loading 卡死
+      setLoading(false);
     }
-    setResults(next);
-    setLoading(false);
   };
 
   const okCount = results.filter((r) => r.result?.ok ?? !r.error).length;
 
   return (
     <div className="sql-console">
-      {/* 工具栏：连接切换 + 执行 / 清空（Toolbar 组件统一图标按钮风格） */}
+      {/* 工具栏：库 / schema 切换 + 执行 / 清空（连接固定为创建时的连接，不可切换） */}
       <Toolbar>
         <ToolbarGroup>
-          <span className="setting-field-label">连接</span>
-          <select
-            className="text-input sql-console-conn"
-            value={connId}
-            onChange={(e) => {
-              setConnId(e.target.value);
-              setResults([]);
-              setError(null);
-            }}
-          >
-            {loadConnections().map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          {isRelational && dbOptions.length > 0 && (
+            <>
+              <span className="setting-field-label">库</span>
+              <select
+                className="text-input sql-console-db"
+                value={dbSel}
+                onChange={(e) => {
+                  setDbSel(e.target.value);
+                  setSchemaSel('');
+                  setResults([]);
+                  setError(null);
+                  setWarning(null);
+                }}
+              >
+                <option value="">（默认库）</option>
+                {dbOptions.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          {isRelational && schemaOptions.length > 0 && (
+            <>
+              <span className="setting-field-label">schema</span>
+              <select
+                className="text-input sql-console-db"
+                value={schemaSel}
+                onChange={(e) => {
+                  setSchemaSel(e.target.value);
+                  setResults([]);
+                  setError(null);
+                  setWarning(null);
+                }}
+              >
+                <option value="">（默认）</option>
+                {schemaOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
         </ToolbarGroup>
-        <span className="sql-console-hint">Ctrl+Enter 执行 · 回车换行 · 多条语句用分号分隔</span>
+        <span className="sql-console-hint">
+          回车 执行 · Ctrl+Enter 换行 · 多条语句用分号分隔
+          {isRelational && dbSel ? ` · 当前库：${dbSel}${schemaSel ? ` / ${schemaSel}` : ''}` : ''}
+        </span>
         <ToolbarSep />
         <ToolbarGroup>
           <ToolbarButton
             icon={SendIcon}
             variant="accent"
-            title={loading ? '执行中…' : '执行（Ctrl+Enter）'}
-            disabled={loading || !sqlDraft.trim()}
+            title={loading ? '执行中…' : connecting ? '连接中…' : '执行（回车）'}
+            disabled={loading || connecting || !sqlDraft.trim()}
             onClick={() => void run()}
           />
           <ToolbarButton
@@ -122,6 +366,7 @@ export function SqlConsoleView({ connectionId }: Props) {
               setSqlDraft('');
               setResults([]);
               setError(null);
+              setWarning(null);
             }}
           />
         </ToolbarGroup>
@@ -135,40 +380,46 @@ export function SqlConsoleView({ connectionId }: Props) {
           theme={resolved === 'dark' ? oneDark : 'light'}
           extensions={[
             sql({
-              dialect:
-                kind === 'mysql'
-                  ? MySQL
-                  : kind === 'postgres' || kind === 'mssql'
-                    ? PostgreSQL
-                    : undefined,
-              schema: completionSchema
+              dialect,
+              schema: completionSchema,
+              // 关键字补全：默认小写且 boost -1（排最末），体验差；改为大写 + 高优先级置顶
+              upperCaseKeywords: true,
+              keywordCompletion: (label, type) => ({ label, type, boost: 100 })
             }),
+            // 函数补全（与关键字/表名补全合并展示，选中自动带左括号；按数据库类型分发）
+            dialect.language.data.of({ autocomplete: sqlFunctionCompletion(kind) }),
+            // 自定义语法配色（纯黑/纯白底），覆盖 oneDark / 默认高亮
+            consoleHighlight(resolved === 'dark'),
+            // 回车执行、Ctrl+Enter / Shift+Enter 换行（用户习惯）。Prec.high 压过 basicSetup
+            // 默认 keymap 的回车换行（同优先级按注册顺序先到先得）；补全弹窗的回车「接受补全」
+            // 在 Prec.highest，弹窗打开时仍优先，未开弹窗时返回 false 落到本回车执行。
             Prec.high(
               keymap.of([
                 {
-                  key: 'Mod-Enter',
+                  key: 'Enter',
                   run: () => {
                     void run();
                     return true;
                   }
-                }
+                },
+                { key: 'Mod-Enter', run: insertNewlineAndIndent },
+                { key: 'Shift-Enter', run: insertNewlineAndIndent }
               ])
             )
           ]}
           basicSetup={{
             lineNumbers: true,
             foldGutter: true,
-            highlightActiveLine: true,
+            // 关闭当前行高亮：空编辑器首行默认带灰底，观感突兀
+            highlightActiveLine: false,
             bracketMatching: true,
             autocompletion: true
           }}
-          placeholder={
-            '在此编写 SQL，如：\nSELECT u.id, u.name, o.amount\nFROM users u\nJOIN orders o ON o.user_id = u.id\nWHERE o.amount > 100'
-          }
           onChange={(value) => setSqlDraft(value)}
         />
       </div>
 
+      {warning && <div className="sql-console-note">{warning}</div>}
       {error && <div className="db-error">{error}</div>}
 
       {/* 结果区 */}
@@ -201,11 +452,12 @@ export function SqlConsoleView({ connectionId }: Props) {
                     </span>
                   </div>
                   {item.result.hasMore && (
-                    <div className="db-error info">
-                      结果超过 1000 行，已截断显示前 {item.result.rowCount} 行（可在 SQL 中加 LIMIT 精确控制）
+                    <div className="sql-console-note">
+                      结果超过 1000 行，已截断显示前 {item.result.rowCount} 行（可在 SQL 中加 LIMIT
+                      精确控制）
                     </div>
                   )}
-                  <ResultTable result={item.result} widthKey={`console|${connId}|${idx}`} />
+                  <ResultTable result={item.result} widthKey={`console|${connectionId}|${idx}`} />
                 </>
               ) : null}
             </div>

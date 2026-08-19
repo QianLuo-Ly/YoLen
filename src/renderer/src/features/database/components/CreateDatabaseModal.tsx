@@ -3,7 +3,7 @@ import { dbKindMeta } from '@shared/types';
 import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
-import { loadConnection, setCurrentConnectionId } from '../store';
+import { loadConnection, markConnected } from '../store';
 
 interface Props {
   connId: string;
@@ -54,7 +54,7 @@ export function CreateDatabaseModal({ connId, onClose }: Props) {
           setError(`自动连接失败：${connRes.error ?? '未知错误'}`);
           return;
         }
-        setCurrentConnectionId(connId);
+        markConnected(connId);
       }
       const res = await window.yolen.createDb(connId, trimmed);
       if (!res.ok) {

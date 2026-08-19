@@ -10,13 +10,75 @@ const STORAGE_KEY = 'yolen.db.connections';
 const TREE_CACHE_KEY = 'yolen.db.treeCache';
 /** 连接配置变更事件（侧栏订阅刷新） */
 const CHANGE_EVENT = 'yolen:db-connections-changed';
-/** 运行时连接状态变更事件（当前连接 id 变化） */
+/** 运行时连接池变更事件（连接建立/断开/掉线 → 侧栏状态点刷新；detail = 变化的连接 id） */
 const STATE_EVENT = 'yolen:db-state-changed';
 /** 驱动安装状态变更事件（下载成功后触发，侧栏驱动区刷新） */
 export const DRIVER_CHANGE_EVENT = 'yolen:db-drivers-changed';
 
 /** 已安装驱动缓存（模块级：右键菜单「下载驱动」disabled 判断用；null = 尚未查询） */
 let installedDbDrivers: Set<DbKind> | null = null;
+
+/** 已建立连接的 id 集合（主进程连接池镜像：允许多个连接同时在线，状态点不互斥） */
+let connectedIds = new Set<string>();
+
+/** 某连接是否已建立（侧栏状态点 / 树缓存「在线」判断的单一来源） */
+export function isDbConnectedLocal(id: string): boolean {
+  return connectedIds.has(id);
+}
+
+/** 登记连接成功（connectDb ok 后立即调用，消除推送到达前的竞态；等幂） */
+export function markConnected(id: string): void {
+  if (connectedIds.has(id)) return;
+  connectedIds = new Set(connectedIds).add(id);
+  window.dispatchEvent(new CustomEvent(STATE_EVENT, { detail: id }));
+}
+
+/** 移除连接登记（disconnectDb 后调用；等幂） */
+export function markDisconnected(id: string): void {
+  if (!connectedIds.has(id)) return;
+  const next = new Set(connectedIds);
+  next.delete(id);
+  connectedIds = next;
+  window.dispatchEvent(new CustomEvent(STATE_EVENT, { detail: id }));
+}
+
+/**
+ * 用主进程推送/拉取的连接池整体替换本地镜像（有差异才广播）。
+ * 按差异逐个派发事件（detail = 变化的 id），供视图组件定向响应「本连接连上/断开」。
+ */
+export function replaceConnectedIds(ids: string[]): void {
+  const next = new Set(ids);
+  const changed = new Set<string>();
+  for (const id of next) {
+    if (!connectedIds.has(id)) changed.add(id);
+  }
+  for (const id of connectedIds) {
+    if (!next.has(id)) changed.add(id);
+  }
+  if (changed.size === 0) return;
+  connectedIds = next;
+  for (const id of changed) {
+    window.dispatchEvent(new CustomEvent(STATE_EVENT, { detail: id }));
+  }
+}
+
+/** 启动/模块挂载时从主进程拉取已建立连接（渲染层 HMR 重载后补齐状态） */
+export async function refreshConnectedIds(): Promise<void> {
+  try {
+    replaceConnectedIds(await window.yolen.listDbConnected());
+  } catch {
+    // 拉取失败保持现状
+  }
+}
+
+/** 订阅运行时连接池变更（listener 收到变化的连接 id），返回取消订阅函数 */
+export function subscribeDbState(listener: (id: string) => void): () => void {
+  const handler = (e: Event) => {
+    listener((e as CustomEvent<string>).detail ?? '');
+  };
+  window.addEventListener(STATE_EVENT, handler);
+  return () => window.removeEventListener(STATE_EVENT, handler);
+}
 
 /** 查询驱动安装状态（首次调用后缓存；下载成功经 DRIVER_CHANGE_EVENT 刷新） */
 export async function refreshDbDriverStatus(): Promise<void> {
@@ -47,7 +109,8 @@ export const DEFAULT_PORTS: Record<DbKind, number> = {
   postgres: dbKindMeta('postgres').defaultPort,
   redis: dbKindMeta('redis').defaultPort,
   mongodb: dbKindMeta('mongodb').defaultPort,
-  es: dbKindMeta('es').defaultPort
+  es: dbKindMeta('es').defaultPort,
+  clickhouse: dbKindMeta('clickhouse').defaultPort
 };
 
 /** 连接配置读取规范化：旧版单值 database → databases 数组迁移 */
@@ -67,7 +130,9 @@ const store = createConnectionStore<DbConnectionConfig>({
   stateEvent: STATE_EVENT,
   normalize: normalizeConnections,
   onDeleted: (id) => {
-    // 删除时同步清理树缓存 + 通知 App 清理指向该连接的表标签
+    // 删除时同步清理树缓存 + 移除在线标记 + 通知 App 清理指向该连接的表标签
+    // （disconnectDb 是异步的，本地先熄灭状态点，主进程推送随后也会覆盖）
+    markDisconnected(id);
     deleteTreeCache(id);
     window.dispatchEvent(new CustomEvent(CONNECTION_DELETED_EVENT, { detail: id }));
   }
@@ -175,26 +240,19 @@ export function createBlankConfig(
     kind,
     host: 'localhost',
     port: meta.defaultPort,
-    user: meta.needsUser ? (kind === 'mysql' ? 'root' : kind === 'postgres' ? 'postgres' : '') : '',
+    user: meta.needsUser
+      ? kind === 'mysql'
+        ? 'root'
+        : kind === 'postgres'
+          ? 'postgres'
+          : kind === 'clickhouse'
+            ? 'default'
+            : ''
+      : '',
     password: '',
     databases: [],
     ...init
   };
-}
-
-/** 当前已连接的配置 id */
-export function getCurrentConnectionId(): string | null {
-  return store.getCurrentId();
-}
-
-/** 设置/清除当前连接，并通知订阅者（侧栏状态点联动） */
-export function setCurrentConnectionId(id: string | null): void {
-  store.setCurrentId(id);
-}
-
-/** 订阅运行时连接状态变更 */
-export function subscribeDbState(listener: () => void): () => void {
-  return store.subscribeState(listener);
 }
 
 // ── SQL 执行历史（对齐 DataGrip 查询历史） ──

@@ -47,6 +47,10 @@ export const IpcChannels = {
   DB_ENSURE_DRIVER: 'db:ensure-driver',
   /** 列出已安装的数据库驱动 */
   DB_LIST_DRIVERS: 'db:list-drivers',
+  /** 列出主进程已建立的数据库连接（连接池 id 列表，侧栏状态点同步用） */
+  DB_LIST_CONNECTED: 'db:list-connected',
+  /** 主进程 → 渲染进程：数据库连接池变化推送（连接建立/断开/服务端掉线，负载为连接 id 列表） */
+  DB_CONNECTED_CHANGED: 'db:connected-changed',
   /** 列出连接下的数据库 */
   DB_LIST_DATABASES: 'db:list-databases',
   /** 列出数据库下的表 */

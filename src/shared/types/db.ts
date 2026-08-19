@@ -1,5 +1,5 @@
 /** 数据库类型 */
-export type DbKind = 'mysql' | 'postgres' | 'redis' | 'mongodb' | 'es' | 'mssql';
+export type DbKind = 'mysql' | 'postgres' | 'redis' | 'mongodb' | 'es' | 'mssql' | 'clickhouse';
 
 /** 数据库类型元数据（连接表单 / 驱动下载 / 默认端口，主进程与渲染层共用） */
 export interface DbKindMeta {
@@ -22,7 +22,7 @@ export interface DbKindMeta {
   description: string;
 }
 
-/** 全部支持类型（MySQL → PG → SQL Server → Redis → MongoDB → ES） */
+/** 全部支持类型（MySQL → PG → SQL Server → ClickHouse → Redis → MongoDB → ES） */
 export const DB_KINDS: DbKindMeta[] = [
   {
     kind: 'mysql',
@@ -56,6 +56,18 @@ export const DB_KINDS: DbKindMeta[] = [
     userPlaceholder: 'sa',
     namePlaceholder: 'SQL Server 连接',
     description: '端口 1433'
+  },
+  {
+    kind: 'clickhouse',
+    label: 'ClickHouse',
+    // 官方 JS 客户端走 HTTP 接口（默认端口 8123；原生 TCP 9000 不在驱动支持范围）
+    defaultPort: 8123,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'default',
+    namePlaceholder: 'ClickHouse 连接',
+    description: '端口 8123'
   },
   {
     kind: 'redis',
@@ -106,6 +118,13 @@ export const PG_SYSTEM_SCHEMAS = [
   'pg_toast',
   'pg_temp_1',
   'pg_toast_temp_1'
+] as const;
+
+/** ClickHouse 系统数据库（主进程 listDatabases 过滤；大小写敏感，两种 INFORMATION_SCHEMA 变体都存在） */
+export const CLICKHOUSE_SYSTEM_DBS = [
+  'system',
+  'INFORMATION_SCHEMA',
+  'information_schema'
 ] as const;
 
 /** 数据库连接配置（可保存到本地） */
@@ -159,10 +178,7 @@ export type MongoWritePayload =
  * 注意 ES 的 _id 恒为 string（元数据字段）。
  */
 export type EsWritePayload =
-  | Record<string, unknown>
-  | { _id: string; doc: Record<string, unknown> }
-  | { _id: string }
-  | null;
+  Record<string, unknown> | { _id: string; doc: Record<string, unknown> } | { _id: string } | null;
 
 /** MongoDB 文档写操作结果 */
 export interface MongoWriteResult {
@@ -242,4 +258,10 @@ export interface DbQueryResult {
 /** 数据库查询选项（分页：offset 用于 MongoDB/ES 的加载更多） */
 export interface DbQueryOptions {
   offset?: number;
+  /**
+   * ClickHouse 会话 id（SQL 控制台按标签持有稳定会话）：
+   * 带 session_id 的请求（含 USE 切库）在服务端共享同一会话状态，控制台切库在该会话内生效。
+   * 其余类型忽略。
+   */
+  sessionId?: string;
 }

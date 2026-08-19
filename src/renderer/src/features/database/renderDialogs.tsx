@@ -107,13 +107,7 @@ export function renderDbContextDialog(
           onConfirm={async () => {
             if (conn.kind === 'mongodb') {
               // MongoDB：dropDatabase（连同所有集合一并删除）
-              const res = await window.yolen.mongoWrite(
-                conn.id,
-                'dropDatabase',
-                dbName,
-                '',
-                null
-              );
+              const res = await window.yolen.mongoWrite(conn.id, 'dropDatabase', dbName, '', null);
               if (!res.ok) throw new Error(res.error ?? '删除数据库失败');
             } else {
               const ident = quoteIdent(conn.kind, dbName);
@@ -184,6 +178,30 @@ export function renderDbContextDialog(
                   throw new Error('视图不支持清空（TRUNCATE），请对基表操作或删除视图');
                 }
                 if (!isTruncate && objKind === 'V') {
+                  const res = await window.yolen.queryDb(conn.id, `DROP VIEW ${target}`);
+                  if (!res.ok) throw new Error(res.error ?? '删除失败');
+                  reloadNode(dbNodeId(conn.id, parsed.database));
+                  onClose();
+                  return;
+                }
+              }
+              // 类型查询失败或未知类型：保持按表处理（数据库会给出原生错误）
+            }
+            // ClickHouse：system.tables 的 engine 区分表/视图（View / MaterializedView 用 DROP VIEW，且不支持 TRUNCATE）
+            if (conn.kind === 'clickhouse') {
+              const dbLit = `'${escapeSql('clickhouse', parsed.database)}'`;
+              const tableLit = `'${escapeSql('clickhouse', parsed.table)}'`;
+              const typeRes = await window.yolen.queryDb(
+                conn.id,
+                `SELECT engine AS kind FROM system.tables WHERE database = ${dbLit} AND name = ${tableLit}`
+              );
+              if (typeRes.ok && typeRes.rows.length > 0) {
+                const engine = String(typeRes.rows[0]?.kind ?? '');
+                const isView = engine === 'View' || engine === 'MaterializedView';
+                if (isTruncate && isView) {
+                  throw new Error('视图/物化视图不支持清空（TRUNCATE），请对基表操作或删除视图');
+                }
+                if (!isTruncate && isView) {
                   const res = await window.yolen.queryDb(conn.id, `DROP VIEW ${target}`);
                   if (!res.ok) throw new Error(res.error ?? '删除失败');
                   reloadNode(dbNodeId(conn.id, parsed.database));

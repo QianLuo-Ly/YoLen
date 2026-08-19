@@ -8,7 +8,12 @@ import { MODULES } from './features';
 import { showToast } from './utils/toast';
 import { registerApiModuleLinks } from './features/api-client/link';
 import { persistLocal } from './utils/persist';
-import { BG_CHANGED_EVENT, OPEN_API_REQUEST_EVENT, OPEN_SQL_CONSOLE_EVENT } from './features/types';
+import {
+  BG_CHANGED_EVENT,
+  OPEN_API_REQUEST_EVENT,
+  OPEN_SQL_CONSOLE_EVENT,
+  type OpenSqlConsolePayload
+} from './features/types';
 import { useModuleItems } from './hooks/useModuleItems';
 import { useTableTabs } from './hooks/useTableTabs';
 import type { ModuleKey, ModuleItem } from '@shared/types';
@@ -91,13 +96,20 @@ export default function App() {
     handleCloseAll
   } = useTableTabs();
 
-  // SQL 控制台：侧栏「控制台」按钮 → 切换到数据库模块并新建控制台标签（对齐 DataGrip Console）
+  // SQL 控制台：侧栏「控制台」按钮 / 右键库节点 → 切换到数据库模块并新建控制台标签（对齐 DataGrip Console）
   useEffect(() => {
     const onOpenConsole = (e: Event) => {
-      const connId = (e as CustomEvent<string>).detail;
+      // 兼容旧载荷（纯 connId 字符串）；新载荷见 OpenSqlConsolePayload
+      const detail = (e as CustomEvent<OpenSqlConsolePayload | string>).detail;
+      const connId = typeof detail === 'string' ? detail : detail?.connId;
       if (!connId) return;
       setActiveModule('database');
-      openConsoleTab(connId);
+      openConsoleTab(
+        connId,
+        typeof detail === 'string'
+          ? undefined
+          : { database: detail.database, schema: detail.schema }
+      );
     };
     window.addEventListener(OPEN_SQL_CONSOLE_EVENT, onOpenConsole);
     return () => window.removeEventListener(OPEN_SQL_CONSOLE_EVENT, onOpenConsole);

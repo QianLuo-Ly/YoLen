@@ -1,13 +1,20 @@
 import type { DbKind } from '@shared/types';
 
+/** 支持 SQL 控制台的数据库类型（mongo/es/redis 走各自的 JSON filter / 命令 / DSL 视图） */
+export const SQL_CONSOLE_KINDS = new Set<DbKind>(['mysql', 'postgres', 'mssql', 'clickhouse']);
+
 /**
  * SQL 字符串字面量转义（企业级：按数据库类型处理）。
- * - 通用：单引号双写（''）
- * - MySQL：反斜杠是转义符，`\` 可中和 '' 转义导致注入（如 `a\' OR 1=1 --`），
- *   必须同时把 `\` 转义为 `\\`；PostgreSQL（standard_conforming_strings=on）
- *   反斜杠是字面量，不能转义（否则值会被改写）。
+ * - 通用（PG 等，standard_conforming_strings=on）：单引号双写（''），反斜杠是字面量不转义；
+ * - MySQL：'' 双写 + 反斜杠双写——反斜杠是转义符，`\` 可中和 '' 转义导致注入
+ *   （如 `a\' OR 1=1 --`），必须同时把 `\` 转义为 `\\`；
+ * - ClickHouse：反斜杠转义风格（与官方 @clickhouse/client 的字符串格式化一致）：
+ *   `\` → `\\`、`'` → `\'`，不依赖 '' 双写语义，任意值都能安全闭合字面量。
  */
 export function escapeSql(kind: DbKind, value: string): string {
+  if (kind === 'clickhouse') {
+    return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  }
   let s = value.replace(/'/g, "''");
   if (kind === 'mysql') {
     s = s.replace(/\\/g, '\\\\');
@@ -28,13 +35,15 @@ import { quoteIdent } from '@shared/utils';
 export { quoteIdent } from '@shared/utils';
 
 /**
- * 拼接表引用：MySQL 用 `库`.`表`；PostgreSQL 连接已指定 database，
+ * 拼接表引用：MySQL / ClickHouse 用 `库`.`表`；PostgreSQL 连接已指定 database，
  * 用 "schema"."表"（schema 缺省为 public），避免把数据库名误当 schema 名；
  * SQL Server 连接池固定 master、按需 USE 切库，用 [库].[schema].[表] 三段式
  * 不依赖当前 USE 状态（schema 缺省为 dbo）。
  */
 export function tableRef(kind: DbKind, database: string, table: string, schema?: string): string {
-  if (kind === 'mysql') return `${quoteIdent(kind, database)}.${quoteIdent(kind, table)}`;
+  if (kind === 'mysql' || kind === 'clickhouse') {
+    return `${quoteIdent(kind, database)}.${quoteIdent(kind, table)}`;
+  }
   if (kind === 'mssql') {
     return `${quoteIdent(kind, database)}.${quoteIdent(kind, schema || 'dbo')}.${quoteIdent(kind, table)}`;
   }

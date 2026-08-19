@@ -1,6 +1,6 @@
 {
   "name": "yolen",
-  "version": "1.4.5",
+  "version": "1.5.0",
   "description": "YoLen - 一站式开发者工具箱（终端 / 数据库 / API 客户端）",
   "main": "./out/main/index.js",
   "author": "YoLen",
@@ -39,6 +39,7 @@
     "tar": "^7.5.22"
   },
   "devDependencies": {
+    "@clickhouse/client": "^1.10.0",
     "@elastic/elasticsearch": "^9.5.0",
     "@eslint/js": "^10.0.1",
     "@kubernetes/client-node": "^1.4.0",

@@ -151,6 +151,14 @@ export const api = {
     ipcRenderer.invoke(IpcChannels.DB_ENSURE_DRIVER, kind),
   /** 列出已安装的数据库驱动 */
   listDbDrivers: (): Promise<DbKind[]> => ipcRenderer.invoke(IpcChannels.DB_LIST_DRIVERS),
+  /** 列出主进程已建立的数据库连接 id（侧栏状态点同步；挂载时拉取弥补重载丢状态） */
+  listDbConnected: (): Promise<string[]> => ipcRenderer.invoke(IpcChannels.DB_LIST_CONNECTED),
+  /** 订阅数据库连接池变化（连接建立/断开/服务端掉线 → 状态点实时同步），返回取消订阅函数 */
+  onDbConnectedChanged: (listener: (ids: string[]) => void): (() => void) => {
+    const handler = (_event: unknown, ids: string[]) => listener(ids);
+    ipcRenderer.on(IpcChannels.DB_CONNECTED_CHANGED, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.DB_CONNECTED_CHANGED, handler);
+  },
   /** 列出连接下的数据库 */
   listDbDatabases: (id: string): Promise<DbListResult> =>
     ipcRenderer.invoke(IpcChannels.DB_LIST_DATABASES, id),

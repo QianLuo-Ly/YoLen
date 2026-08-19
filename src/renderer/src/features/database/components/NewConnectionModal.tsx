@@ -10,9 +10,9 @@ import { parseConnectionString } from '@/utils/connectionString';
 import {
   createBlankConfig,
   DEFAULT_PORTS,
+  markConnected,
   notifyDriversChanged,
-  saveConnection,
-  setCurrentConnectionId
+  saveConnection
 } from '../store';
 
 interface Props {
@@ -85,8 +85,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       password: parsed.password,
       databases: parsed.database ? [parsed.database] : prev.databases,
       // PG/MSSQL 连接串带 SSL 参数时自动勾选（PG 用 sslmode/ssl，MSSQL 用 encrypt；其余类型不覆盖已有设置）
-      ssl:
-        newKind === 'postgres' || newKind === 'mssql' ? (parsed.ssl ?? prev.ssl) : prev.ssl
+      ssl: newKind === 'postgres' || newKind === 'mssql' ? (parsed.ssl ?? prev.ssl) : prev.ssl
     }));
     driver.clearError();
     setTestResult({
@@ -134,7 +133,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
         setTestResult({ ok: false, message: `连接失败：${res.error ?? '未知错误'}` });
         return;
       }
-      setCurrentConnectionId(config.id);
+      markConnected(config.id);
       onClose(config.id);
     } catch (error) {
       setTestResult({ ok: false, message: String(error) });
@@ -169,7 +168,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
           <input
             className="text-input conn-str-input"
             value={connStr}
-            placeholder="粘贴连接串：jdbc:mysql://… / jdbc:postgresql://… / jdbc:sqlserver://host:1433;databaseName=db / redis://…"
+            placeholder="粘贴连接串：jdbc:mysql://… / jdbc:postgresql://… / jdbc:sqlserver://host:1433;databaseName=db / jdbc:clickhouse://… / redis://…"
             spellCheck={false}
             onChange={(e) => handleConnStrChange(e.target.value)}
           />

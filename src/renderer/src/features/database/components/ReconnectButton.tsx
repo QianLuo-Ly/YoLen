@@ -3,7 +3,7 @@ import type { DbConnectionConfig } from '@shared/types';
 import { RefreshIcon } from '@/components/icons';
 import { showToast } from '@/utils/toast';
 import { SIDEBAR_RELOAD_EVENT } from '../../types';
-import { setCurrentConnectionId } from '../store';
+import { markConnected, markDisconnected } from '../store';
 
 /** 侧栏头部「重新连接」按钮：连接期间显示旋转动画并禁用，完成后自动恢复 */
 export function ReconnectButton({ conn }: { conn: DbConnectionConfig }) {
@@ -18,10 +18,10 @@ export function ReconnectButton({ conn }: { conn: DbConnectionConfig }) {
         void (async () => {
           try {
             await window.yolen.disconnectDb(conn.id);
-            setCurrentConnectionId(null);
+            markDisconnected(conn.id);
             const res = await window.yolen.connectDb(conn);
             if (res.ok) {
-              setCurrentConnectionId(conn.id);
+              markConnected(conn.id);
               showToast(`已连接 ${conn.name}`);
               window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: conn.id }));
             } else {

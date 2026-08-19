@@ -68,7 +68,12 @@ export async function createMssqlConnection(config: DbConnectionConfig): Promise
       return {
         fields: [],
         rows: [],
-        rowCount: result.rowsAffected?.[0] ?? 0
+        // 批处理（控制台前置 USE [db]; 的同一请求）rowsAffected 为逐语句数组，
+        // 取末条才是用户语句的影响行数（USE 自身计 0）
+        rowCount: (() => {
+          const ra = result.rowsAffected;
+          return ra && ra.length > 0 ? (ra[ra.length - 1] ?? 0) : 0;
+        })()
       };
     },
     listDatabases: async () => {

@@ -4,7 +4,7 @@ import { pairZsetRows, redisArg, redisValueCommand } from '../redis';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { dbNodeId } from '../dbTree';
 import { showToast } from '@/utils/toast';
-import { getCurrentConnectionId, subscribeDbState } from '../store';
+import { isDbConnectedLocal, subscribeDbState } from '../store';
 
 /** Redis key 信息（类型 / TTL / 值 / 错误） */
 export interface RedisKeyInfo {
@@ -119,10 +119,12 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
     };
   }, [fetchInfo, applyInfo]);
 
-  // 连接状态感知：断开 → 清空视图（不残留旧 key 数据）；重连成功 → 重新检测 key
+  // 连接状态感知：本连接断开 → 清空视图（不残留旧 key 数据）；重连成功 → 重新检测 key
+  // （detail 为变化的连接 id：只对本连接的状态变化响应，其他连接连/断不影响本视图）
   useEffect(() => {
-    return subscribeDbState(() => {
-      if (getCurrentConnectionId() === connectionId) {
+    return subscribeDbState((changedId) => {
+      if (changedId !== connectionId) return;
+      if (isDbConnectedLocal(connectionId)) {
         void load();
       } else {
         setInfo(null);

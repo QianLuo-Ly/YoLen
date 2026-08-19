@@ -1,12 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { MultiSelectListModal } from '@/components/ui/MultiSelectListModal';
-import {
-  getCurrentConnectionId,
-  loadConnection,
-  saveConnection,
-  setCurrentConnectionId
-} from '../store';
+import { isDbConnectedLocal, loadConnection, markConnected, saveConnection } from '../store';
 
 /** 数据库自带系统库（MySQL / PostgreSQL / MongoDB），区分展示并排在底部 */
 const SYSTEM_DBS = new Set([
@@ -58,7 +53,7 @@ export function PickDatabaseModal({ connId, onClose }: Props) {
       if (!cancelled) setSelected(conn.databases ?? []);
       try {
         // 未连接 → 自动连接
-        if (getCurrentConnectionId() !== connId) {
+        if (!isDbConnectedLocal(connId)) {
           const res = await window.yolen.connectDb(conn);
           if (!res.ok) {
             if (!cancelled) {
@@ -67,7 +62,7 @@ export function PickDatabaseModal({ connId, onClose }: Props) {
             }
             return;
           }
-          setCurrentConnectionId(connId);
+          markConnected(connId);
         }
         const res = await window.yolen.listDbDatabases(connId);
         if (!cancelled) {

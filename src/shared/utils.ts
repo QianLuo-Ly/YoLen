@@ -3,11 +3,12 @@ import type { KeyValuePair } from './types';
 
 /**
  * 按数据库类型引用标识符（表名 / 列名 / 库名）：
- * MySQL 用反引号、PostgreSQL 用双引号、SQL Server 用方括号，标识符内的引号双写转义。
+ * MySQL / ClickHouse 用反引号（ClickHouse 双引号在部分设置下被当字符串字面量，反引号恒为标识符）、
+ * PostgreSQL 用双引号、SQL Server 用方括号，标识符内的引号双写转义。
  * 主进程（DDL/SHOW 拼接）与渲染进程（SQL 生成）共用，语义统一。
  */
 export function quoteIdent(kind: DbKind, name: string): string {
-  if (kind === 'mysql') return `\`${name.replace(/`/g, '``')}\``;
+  if (kind === 'mysql' || kind === 'clickhouse') return `\`${name.replace(/`/g, '``')}\``;
   if (kind === 'mssql') return `[${name.replace(/]/g, ']]')}]`;
   return `"${name.replace(/"/g, '""')}"`;
 }

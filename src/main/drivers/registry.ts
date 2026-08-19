@@ -28,7 +28,9 @@ export const DB_DRIVERS: Record<DbKind, DriverSpec> = {
   redis: { package: 'ioredis', version: '^6.0.0' },
   mongodb: { package: 'mongodb', version: '^7.5.0' },
   es: { package: '@elastic/elasticsearch', version: '^9.5.0' },
-  mssql: { package: 'mssql', version: '^12.7.0' }
+  mssql: { package: 'mssql', version: '^12.7.0' },
+  // 官方 Node.js 客户端（HTTP 接口 8123；版本范围与 package.json devDependencies 同步维护）
+  clickhouse: { package: '@clickhouse/client', version: '^1.10.0' }
 };
 
 /**

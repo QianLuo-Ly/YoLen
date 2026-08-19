@@ -1,11 +1,12 @@
 import { lazy, Suspense } from 'react';
-import type { ModuleMeta } from '../types';
+import type { ContextMenuItem, ModuleMeta } from '../types';
 import {
   SIDEBAR_RELOAD_EVENT,
   LEAF_OPEN_EVENT,
   OPEN_SQL_CONSOLE_EVENT,
   decodeIdPart,
-  parseTableTab
+  parseTableTab,
+  type OpenSqlConsolePayload
 } from '../types';
 import { dbKindMeta } from '@shared/types';
 import type { DbConnectionConfig } from '@shared/types';
@@ -20,16 +21,19 @@ import { ReconnectButton } from './components/ReconnectButton';
 import { PickDbButton } from './components/PickDbButton';
 import { PickSchemaButton } from './components/PickSchemaButton';
 import { dbNodeId, listDatabasesOf, loadTablesOf } from './dbTree';
+import { SQL_CONSOLE_KINDS } from './components/sql';
 import {
   deleteConnection,
-  getCurrentConnectionId,
+  isDbConnectedLocal,
   isDbDriverInstalled,
   loadConnection,
   loadConnections,
+  markConnected,
   notifyDriversChanged,
+  refreshConnectedIds,
   refreshDbDriverStatus,
+  replaceConnectedIds,
   resolveSelectedConn,
-  setCurrentConnectionId,
   subscribeConnections,
   subscribeDbState
 } from './store';
@@ -50,32 +54,44 @@ const DbContextDialog = lazy(() =>
 
 // 模块加载时预取驱动安装状态（右键菜单「下载驱动」disabled 判断；下载成功后由 notifyDriversChanged 刷新）
 void refreshDbDriverStatus();
+// 从主进程拉取已建立连接（渲染层 HMR 重载后补齐状态点；正常路径由 DB_CONNECTED_CHANGED 推送维持）
+void refreshConnectedIds();
 
-/** 支持 SQL 控制台的数据库类型（mongo/es/redis 走各自的 JSON filter / 命令 / DSL 视图） */
-const SQL_CONSOLE_KINDS = new Set(['mysql', 'postgres', 'mssql']);
+/** 打开 SQL 控制台并绑定库/schema（头部按钮与右键菜单共用，payload 见 OpenSqlConsolePayload） */
+function openSqlConsole(connId: string, database?: string, schema?: string): void {
+  const payload: OpenSqlConsolePayload = { connId, database, schema };
+  window.dispatchEvent(
+    new CustomEvent<OpenSqlConsolePayload>(OPEN_SQL_CONSOLE_EVENT, { detail: payload })
+  );
+}
 
 export const databaseModule: ModuleMeta = {
   key: 'database',
   label: '数据库',
-  description: '多数据库客户端（MySQL / PostgreSQL 连接与 SQL 查询）',
+  description: '多数据库客户端（MySQL / PostgreSQL / ClickHouse 等连接与 SQL 查询）',
   icon: <DatabaseIcon />,
   items: [],
   getDynamicItems: () => {
-    const currentId = getCurrentConnectionId();
+    // 状态点反映「实际已建立」的连接池（多连接可同时在线），不再受「当前连接」单点语义限制
     return loadConnections().map((c) => ({
       id: c.id,
       name: c.name,
-      status: c.id === currentId ? ('online' as const) : ('offline' as const),
+      status: isDbConnectedLocal(c.id) ? ('online' as const) : ('offline' as const),
       description: `${c.user}@${c.host}:${c.port}/${c.databases.length ? c.databases.join('、') : '(未选库)'}`
     }));
   },
   subscribeItems: (listener) => {
-    // 连接配置变更 + 运行时连接状态变更都触发侧栏刷新（状态点联动）
+    // 连接配置变更 + 连接池状态变更都触发侧栏刷新（状态点多连接联动）
     const unsubConfig = subscribeConnections(listener);
     const unsubState = subscribeDbState(listener);
+    // 主进程连接池推送（连接建立/断开/服务端掉线）→ 同步本地镜像 → subscribeDbState 触发刷新
+    const unsubPush = window.yolen.onDbConnectedChanged((ids) => {
+      replaceConnectedIds(ids);
+    });
     return () => {
       unsubConfig();
       unsubState();
+      unsubPush();
     };
   },
   NewDialog: NewConnectionModal,
@@ -92,7 +108,7 @@ export const databaseModule: ModuleMeta = {
             className="sidebar-new"
             title="新建 SQL 控制台"
             onClick={() => {
-              window.dispatchEvent(new CustomEvent(OPEN_SQL_CONSOLE_EVENT, { detail: conn.id }));
+              openSqlConsole(conn.id);
             }}
           >
             <TerminalIcon size={14} />
@@ -106,7 +122,7 @@ export const databaseModule: ModuleMeta = {
     // 连接节点
     const conn = loadConnection(item.id);
     if (conn) {
-      const connected = getCurrentConnectionId() === conn.id;
+      const connected = isDbConnectedLocal(conn.id);
       // 已选定数据库 → 下一层展示这些数据库（各自展开才加载表，保持「连接→库→表」结构）
       if (conn.databases.length > 0) {
         return conn.databases.map((db) => ({
@@ -149,12 +165,12 @@ export const databaseModule: ModuleMeta = {
       const [, connId, database] = item.id.split('|');
       const dbName = decodeIdPart(database);
       // 未连接 → 自动连接（与双击表行为一致），连接成功后再加载表
-      if (getCurrentConnectionId() !== connId) {
+      if (!isDbConnectedLocal(connId)) {
         const config = loadConnection(connId);
         if (config) {
           const res = await window.yolen.connectDb(config);
           if (res.ok) {
-            setCurrentConnectionId(connId);
+            markConnected(connId);
           } else {
             // 连接失败：展示具体原因（如密码错误 / 驱动未安装），不误导为「未连接」
             return [
@@ -168,7 +184,7 @@ export const databaseModule: ModuleMeta = {
           }
         }
       }
-      return loadTablesOf(connId, dbName, getCurrentConnectionId() === connId);
+      return loadTablesOf(connId, dbName, isDbConnectedLocal(connId));
     }
     // schema 节点：表已作为静态 children 随节点下发，无需再次请求
     if (item.id.startsWith('schema|')) {
@@ -195,7 +211,12 @@ export const databaseModule: ModuleMeta = {
     const conn = loadConnection(item.id);
     if (conn) {
       const driverInstalled = isDbDriverInstalled(conn.kind);
-      return [
+      // 关系型连接：右键可直接新建 SQL 控制台（控制台固定服务该连接，不跨连接切换）
+      const items: ContextMenuItem[] = [];
+      if (SQL_CONSOLE_KINDS.has(conn.kind)) {
+        items.push({ label: '新建 SQL 控制台', onSelect: () => openSqlConsole(conn.id) });
+      }
+      items.push(
         { label: '新建数据库', kind: 'dialog', dialogKey: 'create-db' },
         // 驱动未安装时可从此处直接下载（已安装则置灰）
         {
@@ -231,7 +252,8 @@ export const databaseModule: ModuleMeta = {
             deleteConnection(item.id);
           }
         }
-      ];
+      );
+      return items;
     }
     // db 节点：MySQL/PG/MongoDB 库 或 Redis db 编号 或 ES 索引
     if (item.id.startsWith('db|')) {
@@ -247,10 +269,30 @@ export const databaseModule: ModuleMeta = {
       if (c.kind === 'redis') {
         return [{ label: '新建 Key', kind: 'dialog', dialogKey: 'create-key' }];
       }
-      // mysql / postgres / mssql
-      return [{ label: '删除数据库', danger: true, kind: 'dialog', dialogKey: 'delete-db' }];
+      // mysql / postgres / mssql / clickhouse
+      const dbName = decodeIdPart(name);
+      return [
+        {
+          label: '新建 SQL 控制台',
+          onSelect: () => openSqlConsole(c.id, dbName)
+        },
+        { label: '删除数据库', danger: true, kind: 'dialog', dialogKey: 'delete-db' }
+      ];
     }
-    // table 节点：MongoDB 集合 / Redis Key / MySQL/PG 表
+    // schema 节点（PostgreSQL / SQL Server）：右键新建控制台并绑定该 schema
+    if (item.id.startsWith('schema|')) {
+      const [, connId, database, schema] = item.id.split('|');
+      const c = connId ? loadConnection(connId) : undefined;
+      if (!c || !database || !schema) return null;
+      if (c.kind !== 'postgres' && c.kind !== 'mssql') return null;
+      return [
+        {
+          label: '新建 SQL 控制台',
+          onSelect: () => openSqlConsole(c.id, decodeIdPart(database), decodeIdPart(schema))
+        }
+      ];
+    }
+    // table 节点：MongoDB 集合 / Redis Key / 关系型表（MySQL/PG/SQL Server/ClickHouse）
     if (item.id.startsWith('table|')) {
       const parsed = parseTableTab(item.id);
       const c = parsed ? loadConnection(parsed.connId) : undefined;
@@ -263,8 +305,13 @@ export const databaseModule: ModuleMeta = {
       if (c.kind === 'redis') {
         return [{ label: '删除 Key', danger: true, kind: 'dialog', dialogKey: 'delete-key' }];
       }
-      // mysql / postgres / mssql 表节点（mssql 含视图，删除时按对象类型判定 DROP TABLE/VIEW）
-      if (c.kind === 'mysql' || c.kind === 'postgres' || c.kind === 'mssql') {
+      // mysql / postgres / mssql / clickhouse 表节点（mssql 含视图，删除时按对象类型判定 DROP TABLE/VIEW）
+      if (
+        c.kind === 'mysql' ||
+        c.kind === 'postgres' ||
+        c.kind === 'mssql' ||
+        c.kind === 'clickhouse'
+      ) {
         return [
           { label: '清空表', danger: true, kind: 'dialog', dialogKey: 'truncate-table' },
           { label: '删除表', danger: true, kind: 'dialog', dialogKey: 'drop-table' }
@@ -317,14 +364,16 @@ export const databaseModule: ModuleMeta = {
         const connId = conn ? conn.id : item.id.startsWith('db|') ? item.id.split('|')[1] : null;
         if (!connId) return;
         // 未连接 → 自动连接（连接成功后触发状态订阅刷新；库节点的子表由展开时 loadChildren 自动连接兜底）
-        if (getCurrentConnectionId() !== connId) {
+        if (!isDbConnectedLocal(connId)) {
           const config = loadConnection(connId);
           if (!config) return;
           const res = await window.yolen.connectDb(config);
           if (res.ok) {
-            setCurrentConnectionId(connId);
+            markConnected(connId);
           } else {
-            return; // 连接失败，保持现状（面板可看错误）
+            // 连接失败必须可见：此前静默 return，用户只看到状态点不亮、找不到原因（如驱动未装/端口错误）
+            showToast(`连接失败：${res.error ?? '请检查连接配置后重试'}`, 'error');
+            return;
           }
         }
         // 连接节点：双击重载整棵子树（加载库列表并展开）。

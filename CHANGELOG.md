@@ -1,5 +1,35 @@
 # YoLen 更新日志
 
+## [1.5.0] - 2026-08-19（数据库新增 ClickHouse 支持）🚀
+
+> 数据库模块新增第 7 种类型 ClickHouse：官方 `@clickhouse/client` 驱动（HTTP 8123 接口）运行时按需直装，
+> 连接 / 树形浏览 / SQL 控制台 / 表数据视图（分页、筛选、排序、行内编辑、DDL、导出）全链路支持
+
+### ✨ 新增
+- **ClickHouse 连接**：默认端口 8123（HTTP 接口）、用户名 / 密码认证、默认库绑定；
+  连接串导入支持 `jdbc:clickhouse://` / `clickhouse://`
+- **树形浏览**：库 / 表列表（`system.databases` / `system.tables`，过滤系统库与 Dictionary 对象）、
+  字段元数据（`system.columns`：类型 / 注释 / 主键标记 / 默认表达式）、表注释、SHOW CREATE 完整 DDL
+- **SQL 控制台与表数据视图**：SELECT 类语句走 JSON 结果集（列名取自 meta），DDL/INSERT 走 command
+  （rowCount = written_rows）；标识符反引号引用、字符串按 MySQL 同规则转义、LIMIT/OFFSET 分页
+- **视图识别**：右键清空 / 删除时按 engine 判定 View / MaterializedView（走 DROP VIEW，拒绝 TRUNCATE）；
+  默认表达式列（DEFAULT/MATERIALIZED/ALIAS）视为服务器生成列，新增行无需填写
+
+### 🗄️ 主进程
+- 新增 `db/connClickhouse.ts`：官方驱动直装 + 建连探活 + 语句分流（query/command）+ 服务端
+  `query_params` 命名参数绑定（位置参数数组映射为 `{p0:String}` 占位符）
+- `drivers/registry.ts` 与 `package.json` 同步登记 `@clickhouse/client`（^1.10.0，单一事实源）
+- 幂等重连比较纳入默认库变更（换库后自动重建连接，与 PostgreSQL 行为一致）
+
+### 🖥️ 渲染层
+- 类型元数据（DB_KINDS：默认端口 / 用户名占位）、默认端口表、品牌图标
+  （DataGrip 图标集 `clickHouse.svg`）、类型徽章品牌黄配色
+- SQL 控制台开放 ClickHouse、表数据视图接入 ClickHouse、树解析按纯表名处理
+- **侧栏状态点改为「连接池多在线」**：多连接可同时点亮（此前为「当前连接」单点语义，
+  连第二个连接会把第一个熄灭）；状态点由主进程连接池推送实时同步
+  （连接建立 / 断开 / 服务端掉线均即时反映，杜绝假活）；树形浏览的「在线」判断同步
+  改为按实际连接池判定（此前连 A 后 B 的树会误判为未连接）
+
 ## [1.4.5] - 2026-08-18（数据库 / 消息队列品牌图标切换为 DataGrip 图标集）🎨
 
 > 品牌图标全面切换为 DataGrip（IntelliJ Platform）providers 图标集：数据库 6 类 + 消息队列 3 类

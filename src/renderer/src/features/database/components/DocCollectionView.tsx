@@ -18,7 +18,7 @@ import { ModalActions } from '@/components/ui/ModalActions';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import { useTheme } from '@/providers/ThemeProvider';
 import { useQueryView } from '../hooks/useQueryView';
-import { getCurrentConnectionId, subscribeDbState } from '../store';
+import { isDbConnectedLocal, subscribeDbState } from '../store';
 import type { EsWritePayload, MongoWritePayload } from '@shared/types';
 
 interface Props {
@@ -60,7 +60,13 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
   const write = useCallback(
     (op: 'insert' | 'update' | 'delete', payload: MongoWritePayload | EsWritePayload) =>
       kind === 'mongodb'
-        ? window.yolen.mongoWrite(connectionId, op, database, resource, payload as MongoWritePayload)
+        ? window.yolen.mongoWrite(
+            connectionId,
+            op,
+            database,
+            resource,
+            payload as MongoWritePayload
+          )
         : window.yolen.esWrite(connectionId, op, resource, payload as EsWritePayload),
     [kind, connectionId, database, resource]
   );
@@ -71,10 +77,10 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
   );
   const { result, error, loading, reload, hasMore, loadMore, loadingMore } = useQueryView(fetcher);
 
-  // 连接状态感知：重连成功后自动重新查询
+  // 连接状态感知：本连接重连成功后自动重新查询（detail 为变化的连接 id，只响应本连接）
   useEffect(() => {
-    return subscribeDbState(() => {
-      if (getCurrentConnectionId() === connectionId) reload();
+    return subscribeDbState((changedId) => {
+      if (changedId === connectionId && isDbConnectedLocal(connectionId)) reload();
     });
   }, [connectionId, reload]);
 

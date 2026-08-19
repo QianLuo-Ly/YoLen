@@ -23,8 +23,15 @@ export interface ReproduceApiPayload {
   name?: string;
 }
 
-/** 打开 SQL 控制台：在数据库模块新建一个控制台标签（detail: 连接 id） */
+/** 打开 SQL 控制台：在数据库模块新建一个控制台标签（detail: { connId, database?, schema? }） */
 export const OPEN_SQL_CONSOLE_EVENT = 'yolen:open-sql-console';
+
+/** 打开 SQL 控制台的载荷：connectionId 为连接 id；database/schema 为右键绑定的库/schema（可缺省） */
+export interface OpenSqlConsolePayload {
+  connId: string;
+  database?: string;
+  schema?: string;
+}
 
 /** 连接被删除事件：App 据此清理指向已删连接的表标签（detail: 连接 id） */
 export const CONNECTION_DELETED_EVENT = 'yolen:connection-deleted';

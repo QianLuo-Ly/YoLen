@@ -1438,12 +1438,14 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px 14px 14px;
+  /* 无内边距：编辑区/结果区铺满整个显示区（工具栏自带 4px 8px 内边距） */
+  padding: 0;
 }
 
-/* 连接选择：SQL 控制台工具栏 */
-.sql-console-conn {
-  min-width: 180px;
+/* 库 / schema 选择：SQL 控制台工具栏 */
+.sql-console-db {
+  min-width: 120px;
+  max-width: 200px;
   font-size: 13px;
 }
 
@@ -1457,17 +1459,33 @@
   text-overflow: ellipsis;
 }
 
-/* 大编辑区：占主高度，结果区在其下方 */
+/* 大编辑区：占主高度，结果区在其下方；背景纯黑/纯白（用户要求，不用 app 灰底） */
 .sql-console-editor {
   flex: 1.3;
   min-height: 220px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: var(--bg-app);
+  background: #000;
+  /* 让 CodeMirror 的 .cm-theme 包裹层撑满盒子：该层无高度时，
+     .cm-editor 的 height:100% 会因父级 auto 高度失效，编辑器塌缩成一行高 */
+  display: flex;
+  flex-direction: column;
   transition:
     border-color 0.15s ease,
     box-shadow 0.15s ease;
+}
+
+/* 浅色主题：编辑区纯白 */
+[data-theme='light'] .sql-console-editor {
+  background: #fff;
+}
+
+/* CodeMirror 外层包裹 div（主题字符串时为 .cm-theme-light，扩展主题时为 .cm-theme） */
+.sql-console-editor > .cm-theme,
+.sql-console-editor > .cm-theme-light {
+  flex: 1;
+  min-height: 0;
 }
 
 .sql-console-editor:focus-within {
@@ -1476,18 +1494,34 @@
 }
 
 .sql-console-editor .cm-editor {
-  font-size: 14px;
+  /* 字体放大：14px → 16px，长 SQL 更易读 */
+  font-size: 16px;
   font-family: var(--font-mono, monospace), monospace;
   height: 100%;
+}
+
+/* 编辑区与行号槽背景跟随纯黑/纯白（覆盖 oneDark 的深灰蓝 / 默认主题底色） */
+.sql-console-editor .cm-editor,
+.sql-console-editor .cm-gutters {
+  background: #000;
+}
+
+[data-theme='light'] .sql-console-editor .cm-editor,
+[data-theme='light'] .sql-console-editor .cm-gutters {
+  background: #fff;
 }
 
 .sql-console-editor .cm-editor.cm-focused {
   outline: none;
 }
 
-.sql-console-editor .cm-placeholder {
+/* 控制台内信息提示（PG 跨库提示 / 结果截断）：无底色无边框，细字低调 */
+.sql-console-note {
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--fg-dim);
-  opacity: 0.8;
+  padding: 2px 0;
+  user-select: text;
 }
 
 /* 结果区：可滚动，单条结果撑满 */

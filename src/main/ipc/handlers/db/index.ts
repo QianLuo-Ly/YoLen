@@ -11,7 +11,13 @@ import {
   type DbConnectResult,
   type DbKind
 } from '@shared/types';
-import { connecting, connections, disconnect, friendlyDbError } from './util';
+import {
+  connecting,
+  connections,
+  disconnect,
+  broadcastConnectedIds,
+  friendlyDbError
+} from './util';
 import { createConnection } from './conn';
 import { registerDbMetaHandlers } from './meta';
 import { registerDbOpsHandlers } from './ops';
@@ -45,6 +51,9 @@ export function registerDatabaseHandlers(): void {
       isDriverInstalled(DB_DRIVERS[kind])
     );
   });
+
+  // 已建立的连接池（id 列表）：渲染层挂载时拉取，弥补 HMR/重载丢状态
+  ipcMain.handle(IpcChannels.DB_LIST_CONNECTED, (): string[] => [...connections.keys()]);
 
   // —— 元数据类（列表 / 字段 / 注释 / DDL / 建库） ——
   registerDbMetaHandlers();
@@ -80,8 +89,9 @@ export function registerDatabaseHandlers(): void {
           existing.user === config.user &&
           // SSL 是连接级配置（建连时生效）：PG/MSSQL 变更后必须重建；其余类型无该配置恒相等
           (existing.ssl ?? false) === Boolean(config.ssl) &&
-          // PG 连接绑定单一数据库：变更默认库后必须重建（MSSQL 连接池固定 master，无此约束）
-          (existing.kind !== 'postgres' || existing.database === config.databases[0]);
+          // PG/ClickHouse 连接绑定单一数据库：变更默认库后必须重建（MSSQL 连接池固定 master，无此约束）
+          ((existing.kind !== 'postgres' && existing.kind !== 'clickhouse') ||
+            existing.database === config.databases[0]);
         if (same) {
           // 缓存命中不代表连接真的活着（服务端关闭/网络断开后条目仍在池中）：
           // 活性探测失败 → 断开旧连接走新建流程，杜绝“假成功”
@@ -104,6 +114,8 @@ export function registerDatabaseHandlers(): void {
         inflight = (async () => {
           try {
             connections.set(config.id, await createConnection(config));
+            // 连接池变化推送到渲染层：侧栏状态点立即点亮（不依赖「当前连接」单点语义）
+            broadcastConnectedIds();
           } catch (error) {
             // 连接失败不留半死连接；错误由调用方捕获
             connections.delete(config.id);

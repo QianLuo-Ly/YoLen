@@ -739,6 +739,17 @@
   border: 1px solid rgba(0, 119, 204, 0.4);
 }
 
+/* ClickHouse：官方品牌黄（#FFCC01），深色主题提亮、浅色主题压暗保证可读性 */
+.db-kind-badge.db-kind--clickhouse {
+  color: #eab308;
+  background: rgba(255, 204, 1, 0.14);
+  border: 1px solid rgba(255, 204, 1, 0.45);
+}
+
+[data-theme='light'] .db-kind-badge.db-kind--clickhouse {
+  color: #8a6d00;
+}
+
 /* 表注释：小字弱化，与表名隔开 */
 .table-view-desc {
   max-width: 320px;
@@ -780,4 +791,3 @@
   background: var(--bg-hover);
   color: var(--accent);
 }
-

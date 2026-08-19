@@ -77,7 +77,13 @@ export default function ModuleContent({
             onCloseOthers={onCloseOthers}
             onCloseAll={onCloseAll}
           />
-          <SqlConsoleView key={activeTab.id} connectionId={activeTab.connId} />
+          <SqlConsoleView
+            key={activeTab.id}
+            connectionId={activeTab.connId}
+            database={activeTab.database || undefined}
+            schema={activeTab.schema || undefined}
+            consoleId={activeTab.id}
+          />
         </section>
       </ViewSuspense>
     );
@@ -143,7 +149,11 @@ export default function ModuleContent({
               resource={activeTab.database}
             />
           )}
-          {(!kind || kind === 'mysql' || kind === 'postgres' || kind === 'mssql') && (
+          {(!kind ||
+            kind === 'mysql' ||
+            kind === 'postgres' ||
+            kind === 'mssql' ||
+            kind === 'clickhouse') && (
             <TableDataView
               key={activeTab.id}
               connectionId={activeTab.connId}

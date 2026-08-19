@@ -18,7 +18,7 @@ import { useRowEditing } from '../hooks/useRowEditing';
 import { useTableFilter } from '../hooks/useTableFilter';
 import { createAndOpenApiRequest } from '@/features/api-client';
 import { TABLE_COMMENT_EVENT } from '@/features/types';
-import { loadConnection, setCurrentConnectionId } from '../store';
+import { loadConnection, markConnected } from '../store';
 interface Props {
   connectionId: string;
   database: string;
@@ -102,7 +102,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         .then((res) => {
           if (cancelled) return;
           if (res.ok) {
-            setCurrentConnectionId(connectionId);
+            markConnected(connectionId);
             setDriverMissing(false);
             setReady(true);
           } else {

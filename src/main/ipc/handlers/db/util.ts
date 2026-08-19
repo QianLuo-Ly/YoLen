@@ -1,13 +1,9 @@
-import { safeStorage } from 'electron';
+import { BrowserWindow, safeStorage } from 'electron';
 import { ENC_PREFIX, messageOf } from '@shared/utils';
+import { IpcChannels } from '@shared/types';
 import { DB_DRIVERS } from '../../../drivers/registry';
 import { loadDriverModule } from '../../../drivers/loader';
-import type {
-  DbConnectionConfig,
-  DbKind,
-  DbQueryOptions,
-  MongoWriteOp
-} from '@shared/types';
+import type { DbConnectionConfig, DbKind, DbQueryOptions, MongoWriteOp } from '@shared/types';
 
 /** 解析连接密码：加密存储的值（enc: 前缀）解密为明文，否则原样返回 */
 export function resolvePassword(password: string): string {
@@ -28,11 +24,20 @@ export function friendlyDbError(error: unknown, kind: DbKind): string {
   // 脱敏：剥离 URL 式凭据（如 mongodb://user:pass@host），避免错误信息泄漏用户名/密码
   msg = msg.replace(/\/\/[^/@\s]+@/g, '//***@');
   // security_exception / not authorized：Elasticsearch 认证失败时错误 message 即 error.type（如 security_exception）
-  if (/authentication failed|auth failed|unauthorized|security_exception|not authorized/i.test(msg)) {
+  if (
+    /authentication failed|auth failed|unauthorized|security_exception|not authorized/i.test(msg)
+  ) {
     if (kind === 'mongodb') {
       return '认证失败：本地 MongoDB 默认无认证，请清空用户名和密码后重试；若服务器开启了认证，请确认用户名/密码正确';
     }
     return `认证失败：请检查用户名/密码是否正确（${kind}）`;
+  }
+  // ClickHouse：官方 JS 客户端仅支持 HTTP 接口（默认 8123），连接被拒/超时最常见是配了原生 TCP 9000 端口
+  if (
+    kind === 'clickhouse' &&
+    /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|socket hang up|timed out/i.test(msg)
+  ) {
+    return `${msg}（请确认使用 ClickHouse HTTP 端口，默认 8123；原生 TCP 9000 不在驱动支持范围）`;
   }
   return msg;
 }
@@ -60,8 +65,7 @@ export function pgColumnType(r: Record<string, unknown>): string {
   if (raw === 'ARRAY' && r['udt_name']) {
     return `${String(r['udt_name']).replace(/^_/, '')}[]`;
   }
-  const base =
-    raw === 'character varying' ? 'varchar' : raw === 'character' ? 'char' : raw;
+  const base = raw === 'character varying' ? 'varchar' : raw === 'character' ? 'char' : raw;
   const maxLen = r['max_len'] ?? r['character_maximum_length'];
   if (maxLen != null && maxLen !== '') return `${base}(${maxLen})`;
   const prec = r['precision'] ?? r['numeric_precision'];
@@ -214,11 +218,21 @@ export async function disconnect(id: string): Promise<void> {
   const conn = connections.get(id);
   if (conn) {
     connections.delete(id);
+    // 连接池变化推送到渲染层：服务端掉线/主动断开后，侧栏状态点实时熄灭（杜绝假活）
+    broadcastConnectedIds();
     try {
       await conn.close();
     } catch {
       // 忽略关闭异常
     }
+  }
+}
+
+/** 广播「已建立连接池」变化到渲染层（连接建立/断开/掉线后调用；负载为当前在线连接 id 列表） */
+export function broadcastConnectedIds(): void {
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(IpcChannels.DB_CONNECTED_CHANGED, [...connections.keys()]);
   }
 }
 
@@ -242,7 +256,12 @@ export const QUERY_ROW_LIMIT = 1000;
 export const QUERY_TIMEOUT_MS = 30_000;
 
 /** MySQL 系统库（SHOW DATABASES 结果中过滤，与 pg/mssql 的系统库过滤一致） */
-export const MYSQL_SYSTEM_DBS = new Set(['information_schema', 'mysql', 'performance_schema', 'sys']);
+export const MYSQL_SYSTEM_DBS = new Set([
+  'information_schema',
+  'mysql',
+  'performance_schema',
+  'sys'
+]);
 
 function limitRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
   return rows.length > QUERY_ROW_LIMIT ? rows.slice(0, QUERY_ROW_LIMIT) : rows;
