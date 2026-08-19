@@ -1,8 +1,8 @@
-version: 1.4.5
+version: 1.5.0
 files:
-  - url: https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.5/YoLen-1.4.5-setup.exe
-    sha512: XrOFzHrANRTnR0ua2w1g0lLPh/s/I6ZiQNqu60GyCYCOSCFLXUfOEHlJp1vkI+Z9rGSiV333aWqUjjhKMri6JA==
-    size: 97132053
-path: YoLen-1.4.5-setup.exe
-sha512: XrOFzHrANRTnR0ua2w1g0lLPh/s/I6ZiQNqu60GyCYCOSCFLXUfOEHlJp1vkI+Z9rGSiV333aWqUjjhKMri6JA==
-releaseDate: '2026-08-18T09:17:40.170Z'
+  - url: https://gitee.com/YoLen_Ly/yolen/releases/download/v1.5.0/YoLen-1.5.0-setup.exe
+    sha512: 0TSM4wQa0w1zxHLhT4IFzaH9XoF4EZilExGRtFv/Rl0d+jbFpKeZ1VCBd2BlnXU619Sq5YkvLL18KRxUZGpcCg==
+    size: 97069079
+path: YoLen-1.5.0-setup.exe
+sha512: 0TSM4wQa0w1zxHLhT4IFzaH9XoF4EZilExGRtFv/Rl0d+jbFpKeZ1VCBd2BlnXU619Sq5YkvLL18KRxUZGpcCg==
+releaseDate: '2026-08-19T10:50:21.778Z'

@@ -2,5 +2,5 @@
   "version": "1.5.0",
   "notes": "数据库新增第 7 种类型 ClickHouse：连接 / 树形浏览 / SQL 控制台 / 表数据视图全链路支持；Kafka 补齐主题管理 / 拉取预览 / 发布全链路（TLS / SASL 认证）；SQL 控制台补全弹窗与语法高亮升级为 DataGrip 风格",
   "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.5.0/YoLen-1.5.0-setup.exe",
-  "sha512": "XrOFzHrANRTnR0ua2w1g0lLPh/s/I6ZiQNqu60GyCYCOSCFLXUfOEHlJp1vkI+Z9rGSiV333aWqUjjhKMri6JA=="
+  "sha512": "0TSM4wQa0w1zxHLhT4IFzaH9XoF4EZilExGRtFv/Rl0d+jbFpKeZ1VCBd2BlnXU619Sq5YkvLL18KRxUZGpcCg=="
 }
