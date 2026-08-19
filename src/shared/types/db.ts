@@ -140,7 +140,7 @@ export interface DbConnectionConfig {
   databases: string[];
   /** 各库已选定的 schema（key = 数据库名；PG/mssql 用，未配置 = 全部显示） */
   schemas?: Record<string, string[]>;
-  /** 是否启用 SSL（仅 PostgreSQL：自签名证书也放行，兼容云端强制 SSL 的实例） */
+  /** 是否启用 SSL（PostgreSQL / SQL Server / ClickHouse：自签名证书也放行，兼容云端强制 SSL 的实例） */
   ssl?: boolean;
 }
 

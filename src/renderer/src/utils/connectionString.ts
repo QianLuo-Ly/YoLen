@@ -8,7 +8,7 @@ export interface ParsedConnectionString {
   database: string;
   user: string;
   password: string;
-  /** 是否启用 SSL（PG 的 sslmode/ssl 查询参数；未指定为 undefined） */
+  /** 是否启用 SSL（PG 的 sslmode/ssl 参数；ClickHouse 的 clicks:// 或 ssl 参数；未指定为 undefined） */
   ssl?: boolean;
 }
 
@@ -18,9 +18,11 @@ const SCHEME_RE: Array<[RegExp, DbKind]> = [
   [/^jdbc:postgres(?:ql)?:\/\//i, 'postgres'],
   [/^rediss?:\/\//i, 'redis'],
   [/^mongodb(?:\+srv)?:\/\//i, 'mongodb'],
-  // ClickHouse 官方 JS 客户端走 HTTP 接口（8123）；原生 clickhouse:// 仅解析 host/port，端口按串内值或默认 8123
+  // ClickHouse 官方 JS 客户端走 HTTP 接口（8123）；原生 clickhouse:// 仅解析 host/port，端口按串内值或默认 8123；
+  // clicks:// 为 TLS 变体（默认端口 8443，隐含 SSL 开启）
   [/^jdbc:clickhouse:\/\//i, 'clickhouse'],
   [/^clickhouse:\/\//i, 'clickhouse'],
+  [/^clicks:\/\//i, 'clickhouse'],
   [/^https?:\/\//i, 'es']
 ];
 
@@ -151,8 +153,11 @@ export function parseConnectionString(input: string): ParsedConnectionString | n
     const params = new URLSearchParams(query);
     if (!user) user = params.get('user') ?? params.get('username') ?? '';
     if (!password) password = params.get('password') ?? '';
-    if (!port) port = dbKindMeta(kind).defaultPort;
+    // clicks:// 为 TLS 变体，缺省端口 8443（其余类型按元数据默认端口）
+    const isClicks = kind === 'clickhouse' && /^clicks:\/\//i.test(s);
+    if (!port) port = isClicks ? 8443 : dbKindMeta(kind).defaultPort;
     // SSL 参数：PG 的 sslmode（require/verify-ca/verify-full → 开，disable → 关）或 ssl=true/false；
+    // ClickHouse 的 clicks:// 隐含开启、ssl 参数可显式指定；
     // 其余类型（mysql 的 useSSL 等）暂不映射，避免「填了不生效」的误导
     let ssl: boolean | undefined;
     if (kind === 'postgres') {
@@ -160,6 +165,14 @@ export function parseConnectionString(input: string): ParsedConnectionString | n
       if (rawSsl != null && rawSsl !== '') {
         const v = rawSsl.toLowerCase();
         ssl = v !== 'disable' && v !== 'false' && v !== '0';
+      }
+    } else if (kind === 'clickhouse') {
+      const rawSsl = params.get('ssl');
+      if (rawSsl != null && rawSsl !== '') {
+        const v = rawSsl.toLowerCase();
+        ssl = v !== 'false' && v !== '0';
+      } else {
+        ssl = isClicks || undefined;
       }
     }
     return {

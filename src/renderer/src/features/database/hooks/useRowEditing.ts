@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DbFieldInfo, DbKind, DbQueryResult } from '@shared/types';
 import {
   buildDeleteSql,
+  buildUpdateSql,
   buildWhereClause,
   cellText,
   quoteIdent,
@@ -85,7 +86,10 @@ export function useRowEditing({
     onError(null);
     const errors: string[] = [];
     try {
-      // 1. 单元格更新：UPDATE ... SET col = 新值 WHERE 主键/整行
+      // 1. 单元格更新：先逐条做行指纹校验，再按行分组合并进单条语句执行。
+      //    同行多列改动合并：MySQL/PG/SQL Server 为一条 UPDATE SET a=…, b=…，
+      //    ClickHouse 为一条 ALTER TABLE … UPDATE mutation（mutation 是重操作，逐列拆条成本过高）
+      const rowUpdates = new Map<number, { row: Record<string, unknown>; assignments: string[] }>();
       for (const [key, pending] of Object.entries(pendingUpdates)) {
         const sep = key.indexOf(':');
         const i = Number(key.slice(0, sep));
@@ -99,17 +103,26 @@ export function useRowEditing({
           );
           continue;
         }
+        const entry = rowUpdates.get(i) ?? { row, assignments: [] };
+        // 值按列类型序列化（pg 的 bytea/数组列按 PG 语义写回，其余与通用一致）
+        entry.assignments.push(
+          `${quoteIdent(kind, field)} = ${sqlLiteralFor(kind, pending.value, fieldsInfo?.[field]?.type)}`
+        );
+        rowUpdates.set(i, entry);
+      }
+      for (const [i, { row, assignments }] of rowUpdates) {
         const pk = primaryCols();
         const where = buildWhereClause(kind, pk ?? result.fields, row);
-        // 值按列类型序列化（pg 的 bytea/数组列按 PG 语义写回，其余与通用一致）
-        const sql = `UPDATE ${tableRef(kind, database, table, schema)} SET ${quoteIdent(kind, field)} = ${sqlLiteralFor(kind, pending.value, fieldsInfo?.[field]?.type)} WHERE ${where}`;
+        const sql = buildUpdateSql(kind, database, table, schema, assignments, where);
         const res = await query(sql);
         if (!res.ok) {
-          errors.push(`更新第 ${i + 1} 行「${field}」：${res.error ?? '失败'}`);
-        } else if (res.rowCount === 0) {
-          // 0 行受影响：主键为 BIGINT（JS number 精度丢失）或行已被他人修改/删除——绝不静默，提示刷新重试
+          errors.push(`更新第 ${i + 1} 行：${res.error ?? '失败'}`);
+        } else if (res.rowCount === 0 && kind !== 'clickhouse') {
+          // 0 行受影响：主键为 BIGINT（JS number 精度丢失）或行已被他人修改/删除——绝不静默，提示刷新重试。
+          // ClickHouse 的 ALTER UPDATE 是 mutation，written_rows 不等价受影响行数，不做该判定
+          // （mutations_sync=1 保证返回时变更已生效，提交后刷新即可见实际状态）
           errors.push(
-            `更新第 ${i + 1} 行「${field}」：0 行受影响（数据可能已变更，或主键为 BIGINT 超出精度，请刷新后重试）`
+            `更新第 ${i + 1} 行：0 行受影响（数据可能已变更，或主键为 BIGINT 超出精度，请刷新后重试）`
           );
         }
       }
@@ -139,18 +152,20 @@ export function useRowEditing({
           errors.push(`删除第 ${idx + 1} 行：行数据已变化（排序/刷新或他人修改），请刷新后重试`);
           continue;
         }
-        const sql = buildDeleteSql(
-          kind,
-          database,
-          table,
-          result.fields,
-          row,
-          primaryCols(),
-          schema
-        );
+        const pk = primaryCols();
+        const sql = buildDeleteSql(kind, database, table, result.fields, row, pk, schema);
         const res = await query(sql);
         if (!res.ok) {
           errors.push(`删除第 ${idx + 1} 行：${res.error ?? '失败'}`);
+        } else if (kind === 'clickhouse') {
+          // ClickHouse 轻量删除（DELETE FROM）的 summary 行数语义不保证可靠：
+          // 成功后用 SELECT 探测该行是否仍在，保留「未定位到行」的防护（BIGINT 精度丢失/并发删除）
+          const probe = await query(
+            `SELECT 1 AS _probe FROM ${tableRef(kind, database, table, schema)} WHERE ${buildWhereClause(kind, pk ?? result.fields, row)} LIMIT 1`
+          );
+          if (probe.ok && probe.rows.length > 0) {
+            errors.push(`删除第 ${idx + 1} 行：未定位到目标行（数据可能已变更，请刷新后重试）`);
+          }
         } else if (res.rowCount === 0) {
           // 0 行受影响：数据已被人删除/修改（或主键为 BIGINT 精度丢失）——提示而非静默「成功」
           errors.push(`删除第 ${idx + 1} 行：0 行受影响（数据可能已变更，请刷新后重试）`);

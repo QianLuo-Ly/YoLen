@@ -87,11 +87,10 @@ export function registerDatabaseHandlers(): void {
           existing.host === config.host &&
           existing.port === config.port &&
           existing.user === config.user &&
-          // SSL 是连接级配置（建连时生效）：PG/MSSQL 变更后必须重建；其余类型无该配置恒相等
+          // SSL 是连接级配置（建连时生效）：PG/MSSQL/ClickHouse（HTTPS URL/证书策略）变更后必须重建；其余类型无该配置恒相等
           (existing.ssl ?? false) === Boolean(config.ssl) &&
-          // PG/ClickHouse 连接绑定单一数据库：变更默认库后必须重建（MSSQL 连接池固定 master，无此约束）
-          ((existing.kind !== 'postgres' && existing.kind !== 'clickhouse') ||
-            existing.database === config.databases[0]);
+          // PG 连接绑定单一数据库：变更默认库后必须重建（MSSQL 连接池固定 master；ClickHouse 连接无库绑定，无此约束）
+          (existing.kind !== 'postgres' || existing.database === config.databases[0]);
         if (same) {
           // 缓存命中不代表连接真的活着（服务端关闭/网络断开后条目仍在池中）：
           // 活性探测失败 → 断开旧连接走新建流程，杜绝“假成功”

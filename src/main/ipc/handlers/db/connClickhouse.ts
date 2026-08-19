@@ -1,3 +1,4 @@
+import * as https from 'node:https';
 import { CLICKHOUSE_SYSTEM_DBS } from '@shared/types';
 import type { DbConnectionConfig } from '@shared/types';
 import {
@@ -21,7 +22,12 @@ import {
  * - 语句分流：返回结果集的（SELECT/SHOW/DESCRIBE/EXPLAIN/WITH）走 query(format=JSON，
  *   结果自带 meta 列名），其余（DDL/INSERT/ALTER 等）走 command（rowCount = written_rows）；
  * - 参数绑定用服务端 query_params（{p0:String} 占位符），位置参数数组在此映射为命名参数，
- *   值上下文安全替换，标识符位置一律由调用方用 quoteIdent 自行处理。
+ *   值上下文安全替换，标识符位置一律由调用方用 quoteIdent 自行处理；
+ * - SSL（config.ssl）：URL 切 https 并用自定义 Agent 放行自签名证书（对齐 PG/MSSQL 的
+ *   「自签名也放行」语义；官方客户端内置 HTTPS 连接无 rejectUnauthorized 开关，须 http_agent）；
+ * - 客户端级 clickhouse_settings 锁定两项服务端行为：
+ *   64 位整数 JSON 引号输出（防 JS 精度丢失，对齐 MySQL bigNumberStrings）；
+ *   mutations_sync=1（ALTER UPDATE/DELETE 同步返回，行编辑提交后刷新即可见新数据）。
  */
 
 /** @clickhouse/client createClient 的最小类型（强类型 cast，不依赖驱动类型声明） */
@@ -91,14 +97,27 @@ export async function createClickhouseConnection(
   const password = config.password ? resolvePassword(config.password) : undefined;
   const client = driver.createClient({
     // 官方客户端仅支持 HTTP(S) 协议；凭据走 Basic Auth 请求头，不进 URL（防错误日志泄漏）
-    url: `http://${config.host}:${config.port}`,
+    url: `${config.ssl ? 'https' : 'http'}://${config.host}:${config.port}`,
     username: config.user || undefined,
     password,
+    // SSL 时放行自签名证书（对齐 PG ssl.rejectUnauthorized=false / MSSQL trustServerCertificate）：
+    // 官方客户端内置 HTTPS 连接无法关闭证书校验，改用自定义 Agent（keepAlive/maxSockets 沿用客户端默认）
+    ...(config.ssl
+      ? { http_agent: new https.Agent({ rejectUnauthorized: false, keepAlive: true, maxSockets: 10 }) }
+      : {}),
     // 不设客户端级默认库：客户端级 database 会以 URL 参数覆盖会话内 USE 的结果，
     // 导致 SQL 控制台切库失效。控制台按标签持有 session_id，每次执行前先 USE 切库；
     // 其余查询（表数据/DDL）一律全限定名（db.table），不依赖会话默认库。
     // 查询超时保护：单请求 30s 上限，防挂起（对齐 pg statement_timeout / mysql query timeout）
     request_timeout: QUERY_TIMEOUT_MS,
+    // 锁定服务端输出/变更语义（对所有请求生效）：
+    clickhouse_settings: {
+      // UInt64 等 64 位整数以字符串输出，防 JSON.parse 静默丢精度（对齐 MySQL bigNumberStrings）
+      output_format_json_quote_64bit_integers: 1,
+      // mutation 同步执行：ALTER UPDATE/DELETE 返回时数据已生效（行编辑提交后刷新即可见；
+      // 大表 mutation 可能触及 30s 请求超时，失败会明确报错而非静默未生效）
+      mutations_sync: 1
+    },
     // 请求 User-Agent 标识，便于服务端 query_log 溯源
     application: 'yolen'
   });
@@ -110,8 +129,8 @@ export async function createClickhouseConnection(
     host: config.host,
     port: config.port,
     user: config.user,
-    // 记录实际绑定库：ClickHouse 连接固定单库，供 index.ts 幂等比较（换默认库后重建连接）
-    database: config.databases[0],
+    // 记录 SSL 配置：编辑连接后幂等比较发现差异 → 断开重建（HTTPS URL / 证书策略在建连时生效）
+    ssl: Boolean(config.ssl),
     close: () => client.close(),
     ping: async () => {
       await drainQuery(client, 'SELECT 1');

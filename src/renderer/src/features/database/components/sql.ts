@@ -187,6 +187,29 @@ export function buildDeleteSql(
 }
 
 /**
+ * 按行构建 UPDATE 语句（行编辑提交与「复制 UPDATE 语句」共用）：
+ * - MySQL / PostgreSQL / SQL Server：标准 UPDATE ... SET ... WHERE；
+ * - ClickHouse 无 UPDATE 语句：用 ALTER TABLE ... UPDATE mutation（服务端异步重操作，
+ *   主进程已设 mutations_sync=1 使其同步返回；其 written_rows 不等价受影响行数，
+ *   调用方不得做「0 行受影响」判定）。
+ * assignments 为已序列化的「列 = 值」片段数组（同列多值/同行多列合并进单条语句）。
+ */
+export function buildUpdateSql(
+  kind: DbKind,
+  database: string,
+  table: string,
+  schema: string,
+  assignments: string[],
+  where: string
+): string {
+  const sets = assignments.join(', ');
+  if (kind === 'clickhouse') {
+    return `ALTER TABLE ${tableRef(kind, database, table, schema)} UPDATE ${sets} WHERE ${where}`;
+  }
+  return `UPDATE ${tableRef(kind, database, table, schema)} SET ${sets} WHERE ${where}`;
+}
+
+/**
  * 提取 SQL 语句中引用的表名（FROM / JOIN / INTO / UPDATE / TABLE 后跟的标识符）。
  * 字符串字面量与注释会先被剔除，避免误匹配；反引号 / 双引号标识符保留以便还原。
  * 函数调用（如 FROM unnest(...)）与子查询（FROM (SELECT ...)）不算表引用。

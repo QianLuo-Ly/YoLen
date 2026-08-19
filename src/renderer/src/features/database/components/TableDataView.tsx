@@ -7,6 +7,7 @@ import { TableDataViewFilter } from './TableDataViewFilter';
 import { TableDataViewToolbar } from './TableDataViewToolbar';
 import {
   buildSelectSql,
+  buildUpdateSql,
   buildWhereClause,
   cellText,
   quoteIdent,
@@ -442,11 +443,12 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       sql = `INSERT INTO ${tableRef(kind, database, table, schema)} (${cols}) VALUES (${vals});`;
       label = 'INSERT 语句';
     } else if (action === 'update') {
-      const sets = result.fields
-        .map((f) => `${quoteIdent(kind, f)} = ${sqlLiteral(kind, row[f])}`)
-        .join(', ');
-      sql = `UPDATE ${tableRef(kind, database, table, schema)} SET ${sets} WHERE ${where};`;
-      label = 'UPDATE 语句';
+      const assignments = result.fields.map(
+        (f) => `${quoteIdent(kind, f)} = ${sqlLiteral(kind, row[f])}`
+      );
+      // ClickHouse 无 UPDATE 语句：复制 ALTER TABLE … UPDATE mutation（与提交路径同一生成函数）
+      sql = `${buildUpdateSql(kind, database, table, schema, assignments, where)};`;
+      label = kind === 'clickhouse' ? 'ALTER UPDATE 语句' : 'UPDATE 语句';
     } else if (action === 'where') {
       sql = `WHERE ${where}`;
       label = 'WHERE 条件';

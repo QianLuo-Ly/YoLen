@@ -84,8 +84,12 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       user: parsed.user,
       password: parsed.password,
       databases: parsed.database ? [parsed.database] : prev.databases,
-      // PG/MSSQL 连接串带 SSL 参数时自动勾选（PG 用 sslmode/ssl，MSSQL 用 encrypt；其余类型不覆盖已有设置）
-      ssl: newKind === 'postgres' || newKind === 'mssql' ? (parsed.ssl ?? prev.ssl) : prev.ssl
+      // PG/MSSQL/ClickHouse 连接串带 SSL 参数时自动勾选（PG 用 sslmode/ssl，MSSQL 用 encrypt，
+      // ClickHouse 用 clicks:// 或 ssl 参数；其余类型不覆盖已有设置）
+      ssl:
+        newKind === 'postgres' || newKind === 'mssql' || newKind === 'clickhouse'
+          ? (parsed.ssl ?? prev.ssl)
+          : prev.ssl
     }));
     driver.clearError();
     setTestResult({
@@ -245,8 +249,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
             />
           </FormField>
         )}
-        {/* PostgreSQL SSL 开关：云端实例常强制 SSL，开启后自签名证书也放行 */}
-        {kind === 'postgres' && (
+        {/* SSL 开关（PostgreSQL / ClickHouse）：云端实例常强制 SSL，开启后自签名证书也放行（ClickHouse 走 HTTPS 8443） */}
+        {(kind === 'postgres' || kind === 'clickhouse') && (
           <FormField label="SSL">
             <label className="form-check">
               <input
