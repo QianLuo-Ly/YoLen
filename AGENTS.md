@@ -91,6 +91,8 @@ src/
   （已有范例：terminal 的 parseLog 联动 api-client 复现请求，走共享类型 + 模块事件）
 - **类型安全**：严格模式（strict）已开启，禁止 `any` 绕过；IPC 通道要有类型定义
 - **格式统一**：提交前跑 `npm run format`（Prettier）
+- **更新日志**：发版前按 `docs/CHANGELOG.md` 规范更新根目录 `CHANGELOG.md`——
+  概要描述功能（不写实现细节），格式为「标题 + 引用块 + 分节要点」
 - **安全底线**：保持 `contextIsolation: true` + `sandbox: true` + CSP；不因实现便利降低安全
 - **产品方向**：开发前参考 `docs/PRODUCT.md`（跨模块联动 / 轻量 / 统一配置），
   每个功能自问「它比 VS Code + 插件强在哪」
