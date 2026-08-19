@@ -1,6 +1,6 @@
 {
-  "version": "1.4.5",
-  "notes": "品牌图标全面切换为 DataGrip（IntelliJ Platform）providers 图标集：数据库 6 类 + 消息队列 3 类风格统一并适配深浅主题；图标资产按 db / mq / cloud / platform 分类归档",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.4.5/YoLen-1.4.5-setup.exe",
+  "version": "1.5.0",
+  "notes": "数据库新增第 7 种类型 ClickHouse：连接 / 树形浏览 / SQL 控制台 / 表数据视图全链路支持；Kafka 补齐主题管理 / 拉取预览 / 发布全链路（TLS / SASL 认证）；SQL 控制台补全弹窗与语法高亮升级为 DataGrip 风格",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.5.0/YoLen-1.5.0-setup.exe",
   "sha512": "XrOFzHrANRTnR0ua2w1g0lLPh/s/I6ZiQNqu60GyCYCOSCFLXUfOEHlJp1vkI+Z9rGSiV333aWqUjjhKMri6JA=="
 }
