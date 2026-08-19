@@ -20,9 +20,12 @@ export function Toasts() {
       };
       const id = Date.now() + Math.random();
       setToasts((prev) => [...prev, { id, message, type }]);
-      const timer = window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, type === 'error' ? TOAST_ERROR_DURATION : TOAST_DURATION);
+      const timer = window.setTimeout(
+        () => {
+          setToasts((prev) => prev.filter((t) => t.id !== id));
+        },
+        type === 'error' ? TOAST_ERROR_DURATION : TOAST_DURATION
+      );
       timersRef.current.push(timer);
     };
     window.addEventListener(TOAST_EVENT, onToast);

@@ -74,12 +74,7 @@ export function MqBindingsPanel({ connectionId, exchange, queues }: Props) {
   const handleUnbind = async (b: MqBinding): Promise<void> => {
     setBindError(null);
     try {
-      const res = await window.yolen.unbindMqQueue(
-        connectionId,
-        b.exchange,
-        b.queue,
-        b.routingKey
-      );
+      const res = await window.yolen.unbindMqQueue(connectionId, b.exchange, b.queue, b.routingKey);
       if (!res.ok) {
         setBindError(res.error ?? '解除绑定失败');
         return;

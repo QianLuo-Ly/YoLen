@@ -166,9 +166,7 @@ const CLEANUP_ITEMS: CleanupItem[] = [
 ];
 
 /** 默认勾选：连接数据 + 历史缓存（界面偏好不默认勾选） */
-const DEFAULT_SELECTED = new Set(
-  CLEANUP_ITEMS.filter((i) => i.group !== 'pref').map((i) => i.id)
-);
+const DEFAULT_SELECTED = new Set(CLEANUP_ITEMS.filter((i) => i.group !== 'pref').map((i) => i.id));
 
 /** 设置面板：数据清理（清除本地连接 / 历史 / 缓存，清空后刷新界面） */
 export function DataCleanupSettings() {
@@ -187,10 +185,7 @@ export function DataCleanupSettings() {
   const toggleAll = () =>
     setSelected(allSelected ? new Set() : new Set(CLEANUP_ITEMS.map((i) => i.id)));
 
-  const selectedItems = useMemo(
-    () => CLEANUP_ITEMS.filter((i) => selected.has(i.id)),
-    [selected]
-  );
+  const selectedItems = useMemo(() => CLEANUP_ITEMS.filter((i) => selected.has(i.id)), [selected]);
 
   /** 执行清除：先断开主进程常驻连接（容错），再清 localStorage + 主进程文件 */
   const runCleanup = async () => {
@@ -202,9 +197,7 @@ export function DataCleanupSettings() {
       await Promise.allSettled(loadMqConnections().map((c) => window.yolen.disconnectMq(c.id)));
     }
     if (kinds.has('ssh')) {
-      await Promise.allSettled(
-        loadSshConnections().map((c) => window.yolen.disconnectSsh(c.id))
-      );
+      await Promise.allSettled(loadSshConnections().map((c) => window.yolen.disconnectSsh(c.id)));
     }
     for (const item of selectedItems) {
       if (item.prefix) {
@@ -269,8 +262,8 @@ export function DataCleanupSettings() {
           title="清除选中数据"
           message={
             <>
-              将永久删除选中的 <b>{selectedItems.length}</b> 项本地数据，并断开相关连接。
-              此操作<b>不可恢复</b>，清除后应用将自动刷新。
+              将永久删除选中的 <b>{selectedItems.length}</b> 项本地数据，并断开相关连接。 此操作
+              <b>不可恢复</b>，清除后应用将自动刷新。
             </>
           }
           confirmLabel="清除数据"

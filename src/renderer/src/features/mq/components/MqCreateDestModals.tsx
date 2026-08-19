@@ -22,6 +22,9 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
   const [newQueueArgs, setNewQueueArgs] = useState('');
   // ActiveMQ 目的地类型：队列（ANYCAST 点对点）/ 主题（MULTICAST 广播）
   const [newDestType, setNewDestType] = useState<'queue' | 'topic'>('queue');
+  // Kafka 主题配置：分区数 / 副本数（文本输入，提交时钳制到 1~500）
+  const [kafkaPartitions, setKafkaPartitions] = useState('1');
+  const [kafkaReplication, setKafkaReplication] = useState('1');
   const [newExchangeName, setNewExchangeName] = useState('');
   const [newExchangeType, setNewExchangeType] = useState<MqExchangeType>('direct');
   const [newExchangeDurable, setNewExchangeDurable] = useState(false);
@@ -55,7 +58,13 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
     setCreating(true);
     setCreateError(null);
     try {
-      // ActiveMQ 走管理 API（ANYCAST 队列 / MULTICAST 主题），不支持 durable/扩展参数；RabbitMQ 传完整选项
+      // ActiveMQ 走管理 API（ANYCAST 队列 / MULTICAST 主题），不支持 durable/扩展参数；RabbitMQ 传完整选项；
+      // Kafka 创建主题（topic）：分区数/副本数钳制到 1~500（驱动侧同样钳制）
+      const numPartitions = Math.min(Math.max(Math.floor(Number(kafkaPartitions) || 1), 1), 500);
+      const replicationFactor = Math.min(
+        Math.max(Math.floor(Number(kafkaReplication) || 1), 1),
+        500
+      );
       const res = await window.yolen.createMqQueue(
         connectionId,
         name,
@@ -66,7 +75,9 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
             }
           : kind === 'activemq'
             ? { destType: newDestType }
-            : undefined
+            : kind === 'kafka'
+              ? { numPartitions, replicationFactor }
+              : undefined
       );
       if (!res.ok) {
         setCreateError(res.error ?? '创建失败');
@@ -77,7 +88,9 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
       setNewQueueArgs('');
       setNewQueueDurable(false);
       setNewDestType('queue');
-      showToast(`已创建${newDestType === 'topic' ? '主题' : '队列'} ${name}`);
+      setKafkaPartitions('1');
+      setKafkaReplication('1');
+      showToast(`已创建${kind === 'kafka' || newDestType === 'topic' ? '主题' : '队列'} ${name}`);
       onCreated();
     } catch (e) {
       setCreateError(String(e));
@@ -179,8 +192,35 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
                 </select>
               </FormField>
               <span className="settings-hint">
-                通过管理 API 创建（Artemis createQueue；Classic addQueue/addTopic），需在连接配置中填写管理端口。
-                主题收发用专属前缀：Artemis 为 jms.topic. 前缀、Classic 为 /topic/（列表探测后自动识别）。
+                通过管理 API 创建（Artemis createQueue；Classic
+                addQueue/addTopic），需在连接配置中填写管理端口。 主题收发用专属前缀：Artemis 为
+                jms.topic. 前缀、Classic 为 /topic/（列表探测后自动识别）。
+              </span>
+            </>
+          )}
+          {kind === 'kafka' && (
+            <>
+              <FormField label="分区数（默认 1）">
+                <input
+                  className="text-input"
+                  value={kafkaPartitions}
+                  inputMode="numeric"
+                  spellCheck={false}
+                  onChange={(e) => setKafkaPartitions(e.target.value)}
+                />
+              </FormField>
+              <FormField label="副本数（默认 1）">
+                <input
+                  className="text-input"
+                  value={kafkaReplication}
+                  inputMode="numeric"
+                  spellCheck={false}
+                  onChange={(e) => setKafkaReplication(e.target.value)}
+                />
+              </FormField>
+              <span className="settings-hint">
+                创建 Kafka 主题（topic）。副本数须 ≤ 集群 broker 数；分区数影响并行度与存储分布，
+                无特殊需求建议保持默认 1 分区。
               </span>
             </>
           )}

@@ -90,6 +90,10 @@ export function createMainWindow(): BrowserWindow {
     Menu.buildFromTemplate(template).popup({ window: mainWindow });
   });
 
+  // CSP 由 src/renderer/index.html 的 meta 标签统一声明（单一起源，避免与 header 双重叠加取交集）。
+  // 注意：dev 模式 vite/react-refresh 会注入内联模块脚本，header 注入 script-src 'self'（无 unsafe-inline）
+  // 会拦截它导致黑屏，故不在主进程重复注入 CSP。
+
   // 开发模式走 electron-vite dev server，生产模式加载打包产物
   if (process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']);

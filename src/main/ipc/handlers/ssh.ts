@@ -250,8 +250,11 @@ export function registerSshHandlers(): void {
   ipcMain.handle(
     IpcChannels.SSH_SHELL_RESIZE,
     (_event, connId: string, rows: number, cols: number): void => {
+      // 参数校验：clamp 到合理范围，防恶意/异常值导致 ssh2 分配过大缓冲区
+      const safeRows = Math.min(1000, Math.max(1, Math.round(rows)));
+      const safeCols = Math.min(1000, Math.max(1, Math.round(cols)));
       // setWindow(rows, cols, heightPx, widthPx)：像素按常用字符尺寸估算
-      connections.get(connId)?.shell?.setWindow(rows, cols, rows * 16, cols * 8);
+      connections.get(connId)?.shell?.setWindow(safeRows, safeCols, safeRows * 16, safeCols * 8);
     }
   );
 

@@ -45,8 +45,9 @@ export const MQ_KINDS: MqKindMeta[] = [
     label: 'Kafka',
     defaultPort: 9092,
     needsDriver: true,
-    needsUser: false,
-    needsPassword: false,
+    // 用户名/密码可选：留空为无认证（PLAINTEXT），填写后启用 SASL/PLAIN（托管 Kafka 如 Confluent Cloud 必填）
+    needsUser: true,
+    needsPassword: true,
     userPlaceholder: '（可选）',
     namePlaceholder: 'Kafka 连接',
     description: '端口 9092（broker）',
@@ -96,7 +97,7 @@ export interface MqConnectionConfig {
   password: string;
   /** RabbitMQ vhost（默认 /）；其余类型忽略 */
   vhost?: string;
-  /** 启用 TLS：RabbitMQ 走 amqps + Management https（默认 5671→15671）；其余类型忽略 */
+  /** 启用 TLS：RabbitMQ 走 amqps + Management https（默认 5671→15671）；Kafka 走 SSL 监听（SASL_SSL 端口）；其余类型忽略 */
   ssl?: boolean;
   /** ActiveMQ 管理 API（Jolokia，HTTP 控制台）端口，用于自动列出队列；
    *  STOMP 协议本身无列表能力，未配置/留空时降级为手工输入队列名；仅 activemq 类型生效 */

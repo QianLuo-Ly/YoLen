@@ -47,13 +47,17 @@ export interface MqDriver {
   listBindings?: (exchange: string) => Promise<MqBinding[]>;
   bindQueue?: (exchange: string, queue: string, routingKey: string) => Promise<void>;
   unbindQueue?: (exchange: string, queue: string, routingKey: string) => Promise<void>;
-  /** 创建队列/主题（RabbitMQ / ActiveMQ 实现；ActiveMQ destType 区分队列（ANYCAST）与主题（MULTICAST）） */
+  /** 创建队列/主题（RabbitMQ / ActiveMQ / Kafka 实现；ActiveMQ destType 区分队列（ANYCAST）与主题（MULTICAST）） */
   createQueue?: (
     name: string,
     opts?: {
       durable?: boolean;
       args?: Record<string, unknown>;
       destType?: 'queue' | 'topic';
+      /** Kafka 主题分区数（默认 1） */
+      numPartitions?: number;
+      /** Kafka 主题副本数（默认 1；须 ≤ 分区数，且 ≤ 集群 broker 数，由 broker 校验） */
+      replicationFactor?: number;
     }
   ) => Promise<void>;
   /** 删除队列（RabbitMQ / ActiveMQ 实现，其余类型提示不支持） */

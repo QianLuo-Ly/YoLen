@@ -6,7 +6,10 @@ import { connectRabbit } from './rabbit';
 
 // ── 连接生命周期 ─────────────────────────────────────────────────────
 
-export async function buildDriver(cfg: MqConnectionConfig, onClose?: () => void): Promise<MqDriver> {
+export async function buildDriver(
+  cfg: MqConnectionConfig,
+  onClose?: () => void
+): Promise<MqDriver> {
   switch (cfg.kind) {
     case 'rabbitmq':
       return connectRabbit(cfg, onClose);

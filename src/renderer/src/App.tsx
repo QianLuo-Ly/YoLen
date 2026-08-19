@@ -38,7 +38,7 @@ export default function App() {
       .checkUpdate()
       .then((result) => {
         if (cancelled) return;
-        localStorage.setItem(LAST_CHECK_KEY, String(Date.now()));
+        persistLocal(LAST_CHECK_KEY, String(Date.now()));
         if (result.ok && result.hasUpdate) {
           showToast(`发现新版本 v${result.latestVersion}，可在「设置 → 关于」中下载`);
         }

@@ -57,7 +57,12 @@ export function NewConnectionModal({ onClose, initial }: Props) {
     user: user.trim(),
     // 留空时用已保存密文（主进程连接时解密）
     password: password || (initial?.password ?? ''),
-    ...(kind === 'rabbitmq' ? { vhost: vhost.trim() || '/', ssl } : {}),
+    // RabbitMQ 额外 vhost；RabbitMQ / Kafka 共用 TLS 开关（Kafka 走 SSL/SASL_SSL 监听端口）
+    ...(kind === 'rabbitmq'
+      ? { vhost: vhost.trim() || '/', ssl }
+      : kind === 'kafka'
+        ? { ssl }
+        : {}),
     // ActiveMQ 管理端口（Jolokia）：留空/非法值不写入，主进程自动降级为手工输入队列名
     ...(kind === 'activemq'
       ? {
@@ -206,6 +211,23 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 </span>
               </label>
             </FormField>
+          </>
+        )}
+        {kind === 'kafka' && (
+          <>
+            <FormField label="TLS/SSL">
+              <label className="mq-form-check">
+                <input type="checkbox" checked={ssl} onChange={(e) => setSsl(e.target.checked)} />
+                <span>
+                  使用 TLS 加密连接（SSL/SASL_SSL 监听端口，如 9093/9094；本地未启用 TLS
+                  时请勿勾选）
+                </span>
+              </label>
+            </FormField>
+            <span className="settings-hint">
+              用户名/密码为可选：留空为无认证（PLAINTEXT）；填写后启用 SASL/PLAIN 认证（Confluent
+              Cloud 等托管 Kafka 必填）。
+            </span>
           </>
         )}
         {kind === 'activemq' && (

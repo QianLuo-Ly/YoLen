@@ -2,6 +2,7 @@ import { app, ipcMain } from 'electron';
 import { readFile, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { IpcChannels } from '@shared/types/ipc';
+import { STORE_ALLOWED_KEYS, STORE_ALLOWED_KEY_PREFIXES } from '@shared/types/settings';
 
 /**
  * 通用键值存储：持久化到 userData/yolen-store.json。
@@ -41,30 +42,12 @@ function enqueueWrite(mutate: (map: Record<string, unknown>) => void): Promise<v
   return task;
 }
 
-/** 合法存储 key 白名单（与渲染层 utils/persist.ts 的 FILE_KEYS 对齐：只允许登记过的键写入磁盘） */
-const ALLOWED_KEYS = new Set([
-  'db.connections',
-  'db.treeCache',
-  'db.sqlHistory',
-  'mq.connections',
-  'ssh.connections',
-  'api.requests',
-  'api.history',
-  'api.environments',
-  'api.collections',
-  'api.env',
-  'api.activeEnv',
-  'settings',
-  'theme',
-  'accent',
-  'sidebarWidth'
-]);
-/** 动态 key 前缀白名单（与 FILE_KEY_PREFIXES 对齐，如列宽/列顺序记忆 db.colwidths.<connId>） */
-const ALLOWED_KEY_PREFIXES = ['db.colwidths.', 'db.colorder.'];
+/** 合法存储 key 白名单（单一事实源在 shared/types/settings.ts，新增键只需改那一处） */
+const ALLOWED_KEYS = new Set<string>(STORE_ALLOWED_KEYS);
 
 function isAllowedKey(key: string): boolean {
   if (ALLOWED_KEYS.has(key)) return true;
-  return ALLOWED_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
+  return STORE_ALLOWED_KEY_PREFIXES.some((prefix: string) => key.startsWith(prefix));
 }
 
 export function registerStoreHandlers(): void {

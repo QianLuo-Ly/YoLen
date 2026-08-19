@@ -15,3 +15,30 @@ export const SettingKeys = {
 } as const;
 
 export type SettingKey = (typeof SettingKeys)[keyof typeof SettingKeys];
+
+/**
+ * 主进程键值存储的合法 key 白名单（单一事实源）。
+ * 渲染层 persist.ts 的 FILE_KEYS 与主进程 store handler 共同引用此处，
+ * 新增持久化键只需改这一处，避免两端手动同步遗漏导致静默写入失败。
+ */
+export const STORE_ALLOWED_KEYS = [
+  'db.connections',
+  'db.treeCache',
+  'db.sqlHistory',
+  'mq.connections',
+  'ssh.connections',
+  'api.requests',
+  'api.history',
+  'api.environments',
+  'api.collections',
+  'api.env',
+  'api.activeEnv',
+  'settings',
+  'theme',
+  'accent',
+  'sidebarWidth',
+  'lastUpdateCheckAt'
+] as const;
+
+/** 动态 key 前缀白名单（如列宽/列顺序记忆 db.colwidths.<connId>） */
+export const STORE_ALLOWED_KEY_PREFIXES = ['db.colwidths.', 'db.colorder.'] as const;

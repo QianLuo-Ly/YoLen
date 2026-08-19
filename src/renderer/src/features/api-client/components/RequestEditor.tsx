@@ -75,6 +75,24 @@ export function RequestEditor({ request }: Props) {
   const [codeOpen, setCodeOpen] = useState(false);
   const [loadTestOpen, setLoadTestOpen] = useState(false);
 
+  // 切换请求时同步本地状态（从历史记录/侧栏选中不同请求后编辑器需刷新）。
+  // 采用 React 官方推荐的「render 期间调整状态」模式：比较 prop 引用，仅在变化时重置一次
+  // （替代 effect 内 setState，避免触发 set-state-in-effect 规则与额外渲染）
+  const [prevRequest, setPrevRequest] = useState(request);
+  if (prevRequest !== request) {
+    setPrevRequest(request);
+    setName(request.name);
+    setMethod(request.method);
+    setUrl(request.url);
+    setParams(request.params);
+    setHeaders(request.headers);
+    setBody(request.body);
+    setAuth(request.auth ?? { type: 'none' });
+    setTests(request.tests ?? []);
+    setResult(null);
+    setAssertionResults([]);
+  }
+
   // 当前请求快照（供生成代码 / 导出用）
   const currentRequest: ApiRequestItem = {
     id: request.id,

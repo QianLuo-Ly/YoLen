@@ -1,5 +1,11 @@
 import type { DbConnectionConfig } from '@shared/types';
-import { isEsAlreadyExists, loadDriver, resolvePassword, sanitize, type ActiveConnection } from './util';
+import {
+  isEsAlreadyExists,
+  loadDriver,
+  resolvePassword,
+  sanitize,
+  type ActiveConnection
+} from './util';
 
 /** 创建 Elasticsearch 连接：query 为 DSL body JSON（params[0] = index） */
 export async function createEsConnection(config: DbConnectionConfig): Promise<ActiveConnection> {

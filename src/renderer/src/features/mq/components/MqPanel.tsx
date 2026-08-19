@@ -276,6 +276,17 @@ export function MqPanel({ connection }: Props) {
     setSendError(null);
   }, []);
 
+  /** 从发送区下拉选择目的地：填入目标名并选中（不触发拉取，避免打断查看） */
+  const handlePickDest = useCallback(
+    (name: string) => {
+      if (!name) return;
+      setSendTarget(name);
+      const dest = destinations.find((d) => d.name === name && d.type !== 'exchange');
+      if (dest) setSelected(`${dest.type}:${dest.name}`);
+    },
+    [destinations]
+  );
+
   /** 删除队列/交换机（确认后执行，成功后刷新列表并清除选中态） */
   const handleDeleteDest = async (): Promise<void> => {
     const target = deleteTarget;
@@ -291,7 +302,11 @@ export function MqPanel({ connection }: Props) {
       setMessages([]);
     }
     setDeleteTarget(null);
-    showToast(`已删除${target.type === 'queue' ? '队列' : '交换机'} ${target.name}`);
+    showToast(
+      `已删除${
+        connection.kind === 'kafka' ? '主题' : target.type === 'queue' ? '队列' : '交换机'
+      } ${target.name}`
+    );
     void loadDestinations();
   };
 
@@ -351,9 +366,17 @@ export function MqPanel({ connection }: Props) {
         <MqDestList
           destinations={destinations}
           loadingList={loadingList}
-          // 新建队列/删除队列：RabbitMQ / ActiveMQ 支持；交换机管理与删除仅 RabbitMQ
-          canCreateQueue={connection.kind === 'rabbitmq' || connection.kind === 'activemq'}
-          canDeleteQueue={connection.kind === 'rabbitmq' || connection.kind === 'activemq'}
+          // 新建/删除目的地：RabbitMQ / ActiveMQ 为队列，Kafka 为主题（topic）；交换机管理仅 RabbitMQ
+          canCreateQueue={
+            connection.kind === 'rabbitmq' ||
+            connection.kind === 'activemq' ||
+            connection.kind === 'kafka'
+          }
+          canDeleteQueue={
+            connection.kind === 'rabbitmq' ||
+            connection.kind === 'activemq' ||
+            connection.kind === 'kafka'
+          }
           canManageExchange={connection.kind === 'rabbitmq'}
           selectedKey={selected}
           onRefresh={() => void loadDestinations()}
@@ -491,6 +514,8 @@ export function MqPanel({ connection }: Props) {
           <MqSendForm
             isExchange={selectedDest?.type === 'exchange'}
             isRabbit={connection.kind === 'rabbitmq'}
+            destinations={destinations}
+            onPickDest={handlePickDest}
             sendTarget={sendTarget}
             sendKey={sendKey}
             sendBody={sendBody}
@@ -531,15 +556,26 @@ export function MqPanel({ connection }: Props) {
         onCreated={() => void loadDestinations()}
       />
 
-      {/* 删除队列/交换机确认弹窗（不可恢复） */}
+      {/* 删除队列/主题/交换机确认弹窗（不可恢复） */}
       {deleteTarget && (
         <ConfirmActionModal
-          title={`删除${deleteTarget.type === 'queue' ? '队列' : '交换机'}`}
+          title={`删除${
+            connection.kind === 'kafka' ? '主题' : deleteTarget.type === 'queue' ? '队列' : '交换机'
+          }`}
           message={
             <>
-              确定删除{deleteTarget.type === 'queue' ? '队列' : '交换机'}{' '}
+              确定删除
+              {connection.kind === 'kafka'
+                ? '主题'
+                : deleteTarget.type === 'queue'
+                  ? '队列'
+                  : '交换机'}{' '}
               <code>{deleteTarget.name}</code> 吗？该操作不可恢复
-              {deleteTarget.type === 'queue' ? '，队列中的全部消息将丢失' : '，队列绑定将一并移除'}
+              {connection.kind === 'kafka'
+                ? '，主题中的全部消息将丢失'
+                : deleteTarget.type === 'queue'
+                  ? '，队列中的全部消息将丢失'
+                  : '，队列绑定将一并移除'}
               。
             </>
           }

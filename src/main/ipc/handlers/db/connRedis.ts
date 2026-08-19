@@ -48,6 +48,10 @@ export async function createRedisConnection(config: DbConnectionConfig): Promise
             `[redis] 连接错误（${config.name ?? config.host} db${key}）:`,
             err?.message ?? err
           );
+          // 异步错误（服务端断开/网络中断）标记该 db client 失效，
+          // 下次 getClient 时自动重建而非持续失败（与查询 catch 中的 dead 标记对齐）
+          const entry = clients.get(key);
+          if (entry) entry.dead = true;
         }
       );
       await client.connect();

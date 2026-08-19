@@ -1,5 +1,11 @@
 import type { DbConnectionConfig } from '@shared/types';
-import { isNamespaceExists, loadDriver, resolvePassword, sanitize, type ActiveConnection } from './util';
+import {
+  isNamespaceExists,
+  loadDriver,
+  resolvePassword,
+  sanitize,
+  type ActiveConnection
+} from './util';
 
 /** mongodb FindCursor 最小链式类型：maxTimeMS/skip/limit 均返回自身，支持连续链式调用 */
 interface MongoFindCursor {
@@ -45,9 +51,10 @@ export async function createMongoConnection(config: DbConnectionConfig): Promise
   // - 避免空用户名 + 密码产生 `:pass@` 无效 URI（驱动抛 MongoParseError）
   // - 避免用户名非空 + 空密码产生 `user:@` 空凭据段，向无认证服务器误发凭据触发 Authentication failed
   // - 服务器开启认证时用户需填写用户名和密码（表单已支持）
-  const auth = config.user && password
-    ? `${encodeURIComponent(config.user)}:${encodeURIComponent(password)}@`
-    : '';
+  const auth =
+    config.user && password
+      ? `${encodeURIComponent(config.user)}:${encodeURIComponent(password)}@`
+      : '';
   const uri = `mongodb://${auth}${config.host}:${config.port}/`;
   const client = new driver.MongoClient(uri, {
     connectTimeoutMS: 10_000,

@@ -297,6 +297,7 @@ export async function importDriverEsm(spec: DriverSpec): Promise<unknown> {
     version?: string;
   };
   const entry = pathToFileURL(join(pkgDir, pkgJson.main ?? 'index.js')).href;
-  // 版本查询串：驱动重装升级后 URL 变化 → 强制重新加载（ESM import 缓存无法主动清除）
-  return import(`${entry}?v=${pkgJson.version ?? ''}`);
+  // 时间戳查询串：每次加载 URL 都不同 → 强制绕过 ESM import 缓存；
+  // 仅用版本号时同版本重装（如修复损坏安装）缓存不会刷新，时间戳彻底消除该问题
+  return import(`${entry}?t=${Date.now()}`);
 }

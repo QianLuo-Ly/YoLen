@@ -549,6 +549,14 @@
   min-width: 0;
 }
 
+/* 发送区目的地下拉（列表为空时仅显示占位项） */
+.mq-send-dest-select {
+  flex: 0 1 200px;
+  min-width: 0;
+  max-width: 240px;
+  font-size: 13px;
+}
+
 .mq-send-key {
   flex: 1;
   min-width: 0;

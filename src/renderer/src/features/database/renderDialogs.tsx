@@ -25,6 +25,217 @@ export function DbContextDialog(props: {
   return <>{renderDbContextDialog(props.item, props.onClose, props.dialogKey)}</>;
 }
 
+/** 策略模式：dialogKey → 渲染函数映射（替代巨型 switch，易维护、易测试） */
+type DialogContext = {
+  conn: ReturnType<typeof loadConnection>;
+  dbName: string;
+  table: string;
+  item: ModuleItem;
+  onClose: () => void;
+  reloadNode: (nodeId: string) => void;
+};
+
+type DialogRenderer = (ctx: DialogContext) => ReactNode | null;
+
+const DIALOG_MAP: Record<string, DialogRenderer> = {
+  'create-db': ({ item, onClose }) =>
+    loadConnection(item.id) ? <CreateDatabaseModal connId={item.id} onClose={onClose} /> : null,
+
+  'create-collection': ({ conn, dbName, onClose }) =>
+    conn && dbName ? (
+      <CreateCollectionModal connId={conn.id} database={dbName} onClose={onClose} />
+    ) : null,
+
+  'create-key': ({ conn, dbName, onClose }) =>
+    conn ? <NewRedisKeyModal connId={conn.id} database={dbName} onClose={onClose} /> : null,
+
+  'delete-collection': ({ conn, dbName, table, onClose, reloadNode }) =>
+    conn && dbName && table ? (
+      <ConfirmActionModal
+        title="删除集合"
+        message={
+          <>
+            确定删除集合 <code>{table}</code> 吗？集合内全部文档将一并删除且不可恢复。
+          </>
+        }
+        onConfirm={async () => {
+          const res = await window.yolen.mongoWrite(conn.id, 'dropCollection', dbName, table, null);
+          if (!res.ok) throw new Error(res.error ?? '删除集合失败');
+          reloadNode(dbNodeId(conn.id, dbName));
+          onClose();
+        }}
+        onClose={onClose}
+      />
+    ) : null,
+
+  'delete-index': ({ conn, dbName, onClose, reloadNode }) =>
+    conn && dbName ? (
+      <ConfirmActionModal
+        title="删除索引"
+        message={
+          <>
+            确定删除索引 <code>{dbName}</code> 吗？索引及其全部文档将一并删除且不可恢复。
+          </>
+        }
+        onConfirm={async () => {
+          const res = await window.yolen.esWrite(conn.id, 'deleteIndex', dbName, null);
+          if (!res.ok) throw new Error(res.error ?? '删除索引失败');
+          reloadNode(conn.id);
+          onClose();
+        }}
+        onClose={onClose}
+      />
+    ) : null,
+
+  'delete-db': ({ conn, dbName, onClose, reloadNode }) =>
+    conn && dbName ? (
+      <ConfirmActionModal
+        title="删除数据库"
+        message={
+          <>
+            确定删除数据库 <code>{dbName}</code> 吗？该操作不可恢复。
+          </>
+        }
+        onConfirm={async () => {
+          if (conn.kind === 'mongodb') {
+            const res = await window.yolen.mongoWrite(conn.id, 'dropDatabase', dbName, '', null);
+            if (!res.ok) throw new Error(res.error ?? '删除数据库失败');
+          } else {
+            const ident = quoteIdent(conn.kind, dbName);
+            const res = await window.yolen.queryDb(conn.id, `DROP DATABASE ${ident}`);
+            if (!res.ok) throw new Error(res.error ?? '删除数据库失败');
+          }
+          reloadNode(conn.id);
+          onClose();
+        }}
+        onClose={onClose}
+      />
+    ) : null,
+
+  'truncate-table': renderTableMutationDialog(true),
+  'drop-table': renderTableMutationDialog(false),
+
+  'delete-key': ({ conn, dbName, table, onClose, reloadNode }) =>
+    conn && table ? (
+      <ConfirmActionModal
+        title="删除 Key"
+        message={
+          <>
+            确定删除 Redis Key <code>{table}</code> 吗？
+          </>
+        }
+        onConfirm={async () => {
+          const res = await window.yolen.queryDb(conn.id, `DEL ${redisArg(table)}`, dbName);
+          if (!res.ok) throw new Error(res.error ?? '删除失败');
+          reloadNode(dbNodeId(conn.id, dbName));
+          onClose();
+        }}
+        onClose={onClose}
+      />
+    ) : null
+};
+
+/** 表清空/删除对话框渲染器（PG/MSSQL/ClickHouse 需先判定对象类型） */
+function renderTableMutationDialog(isTruncate: boolean): DialogRenderer {
+  return ({ conn, item, onClose, reloadNode }) => {
+    const parsed = parseTableTab(item.id);
+    if (!conn || !parsed) return null;
+    const target = tableRef(conn.kind, parsed.database, parsed.table, parsed.schema);
+    return (
+      <ConfirmActionModal
+        title={isTruncate ? '清空表' : '删除表'}
+        message={
+          <>
+            确定{isTruncate ? '清空' : '删除'}表 <code>{parsed.table}</code> 吗？
+            {isTruncate ? '将删除全部数据（保留表结构）。' : '表结构与数据将一并删除且不可恢复。'}
+          </>
+        }
+        confirmLabel={isTruncate ? '确认清空' : '确认删除'}
+        onConfirm={async () => {
+          // PostgreSQL：先判定对象类型（表/视图/物化视图）
+          if (conn.kind === 'postgres') {
+            const reg = `${quoteIdent('postgres', parsed.schema || 'public')}.${quoteIdent('postgres', parsed.table)}`;
+            const typeRes = await window.yolen.queryDb(
+              conn.id,
+              'SELECT c.relkind AS kind FROM pg_class c WHERE c.oid = $1::regclass',
+              reg
+            );
+            if (typeRes.ok && typeRes.rows.length > 0) {
+              const objKind = String(typeRes.rows[0]?.kind ?? '');
+              if (isTruncate && (objKind === 'v' || objKind === 'm')) {
+                throw new Error('视图/物化视图不支持清空（TRUNCATE），请对基表操作或删除视图');
+              }
+              if (!isTruncate && (objKind === 'v' || objKind === 'm')) {
+                const verb = objKind === 'm' ? 'DROP MATERIALIZED VIEW' : 'DROP VIEW';
+                const res = await window.yolen.queryDb(conn.id, `${verb} ${target}`);
+                if (!res.ok) throw new Error(res.error ?? '删除失败');
+                reloadNode(dbNodeId(conn.id, parsed.database));
+                onClose();
+                return;
+              }
+            }
+          }
+          // SQL Server：视图用 DROP VIEW、清空视图直接拒绝
+          if (conn.kind === 'mssql') {
+            const dbRef = quoteIdent('mssql', parsed.database);
+            const schemaLit = `'${escapeSql('mssql', parsed.schema || 'dbo')}'`;
+            const tableLit = `'${escapeSql('mssql', parsed.table)}'`;
+            const typeRes = await window.yolen.queryDb(
+              conn.id,
+              `SELECT o.type AS kind FROM ${dbRef}.sys.objects o
+               WHERE o.schema_id = SCHEMA_ID(${schemaLit}) AND o.name = ${tableLit}`
+            );
+            if (typeRes.ok && typeRes.rows.length > 0) {
+              const objKind = String(typeRes.rows[0]?.kind ?? '');
+              if (isTruncate && objKind === 'V') {
+                throw new Error('视图不支持清空（TRUNCATE），请对基表操作或删除视图');
+              }
+              if (!isTruncate && objKind === 'V') {
+                const res = await window.yolen.queryDb(conn.id, `DROP VIEW ${target}`);
+                if (!res.ok) throw new Error(res.error ?? '删除失败');
+                reloadNode(dbNodeId(conn.id, parsed.database));
+                onClose();
+                return;
+              }
+            }
+          }
+          // ClickHouse：system.tables 的 engine 区分表/视图
+          if (conn.kind === 'clickhouse') {
+            const dbLit = `'${escapeSql('clickhouse', parsed.database)}'`;
+            const tableLit = `'${escapeSql('clickhouse', parsed.table)}'`;
+            const typeRes = await window.yolen.queryDb(
+              conn.id,
+              `SELECT engine AS kind FROM system.tables WHERE database = ${dbLit} AND name = ${tableLit}`
+            );
+            if (typeRes.ok && typeRes.rows.length > 0) {
+              const engine = String(typeRes.rows[0]?.kind ?? '');
+              const isView = engine === 'View' || engine === 'MaterializedView';
+              if (isTruncate && isView) {
+                throw new Error('视图/物化视图不支持清空（TRUNCATE），请对基表操作或删除视图');
+              }
+              if (!isTruncate && isView) {
+                const res = await window.yolen.queryDb(conn.id, `DROP VIEW ${target}`);
+                if (!res.ok) throw new Error(res.error ?? '删除失败');
+                reloadNode(dbNodeId(conn.id, parsed.database));
+                onClose();
+                return;
+              }
+            }
+          }
+          const res = await window.yolen.queryDb(
+            conn.id,
+            `${isTruncate ? 'TRUNCATE TABLE' : 'DROP TABLE'} ${target}`
+          );
+          if (!res.ok) throw new Error(res.error ?? (isTruncate ? '清空失败' : '删除失败'));
+          reloadNode(dbNodeId(conn.id, parsed.database));
+          onClose();
+        }}
+        onClose={onClose}
+      />
+    );
+  };
+}
+
 export function renderDbContextDialog(
   item: ModuleItem,
   onClose: () => void,
@@ -40,212 +251,15 @@ export function renderDbContextDialog(
   const reloadNode = (nodeId: string) => {
     window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: nodeId }));
   };
-  switch (dialogKey) {
-    case 'create-db':
-      return loadConnection(item.id) ? (
-        <CreateDatabaseModal connId={item.id} onClose={onClose} />
-      ) : null;
-    case 'create-collection':
-      return conn && dbName ? (
-        <CreateCollectionModal connId={conn.id} database={dbName} onClose={onClose} />
-      ) : null;
-    case 'create-key':
-      return conn ? (
-        <NewRedisKeyModal connId={conn.id} database={dbName} onClose={onClose} />
-      ) : null;
-    case 'delete-collection':
-      return conn && dbName && table ? (
-        <ConfirmActionModal
-          title="删除集合"
-          message={
-            <>
-              确定删除集合 <code>{table}</code> 吗？集合内全部文档将一并删除且不可恢复。
-            </>
-          }
-          onConfirm={async () => {
-            const res = await window.yolen.mongoWrite(
-              conn.id,
-              'dropCollection',
-              dbName,
-              table,
-              null
-            );
-            if (!res.ok) throw new Error(res.error ?? '删除集合失败');
-            reloadNode(dbNodeId(conn.id, dbName));
-            onClose();
-          }}
-          onClose={onClose}
-        />
-      ) : null;
-    case 'delete-index':
-      return conn && dbName ? (
-        <ConfirmActionModal
-          title="删除索引"
-          message={
-            <>
-              确定删除索引 <code>{dbName}</code> 吗？索引及其全部文档将一并删除且不可恢复。
-            </>
-          }
-          onConfirm={async () => {
-            const res = await window.yolen.esWrite(conn.id, 'deleteIndex', dbName, null);
-            if (!res.ok) throw new Error(res.error ?? '删除索引失败');
-            reloadNode(conn.id);
-            onClose();
-          }}
-          onClose={onClose}
-        />
-      ) : null;
-    case 'delete-db':
-      return conn && dbName ? (
-        <ConfirmActionModal
-          title="删除数据库"
-          message={
-            <>
-              确定删除数据库 <code>{dbName}</code> 吗？该操作不可恢复。
-            </>
-          }
-          onConfirm={async () => {
-            if (conn.kind === 'mongodb') {
-              // MongoDB：dropDatabase（连同所有集合一并删除）
-              const res = await window.yolen.mongoWrite(conn.id, 'dropDatabase', dbName, '', null);
-              if (!res.ok) throw new Error(res.error ?? '删除数据库失败');
-            } else {
-              const ident = quoteIdent(conn.kind, dbName);
-              const res = await window.yolen.queryDb(conn.id, `DROP DATABASE ${ident}`);
-              if (!res.ok) throw new Error(res.error ?? '删除数据库失败');
-            }
-            reloadNode(conn.id);
-            onClose();
-          }}
-          onClose={onClose}
-        />
-      ) : null;
-    case 'truncate-table':
-    case 'drop-table': {
-      const parsed = parseTableTab(item.id);
-      if (!conn || !parsed) return null;
-      const isTruncate = dialogKey === 'truncate-table';
-      const target = tableRef(conn.kind, parsed.database, parsed.table, parsed.schema);
-      return (
-        <ConfirmActionModal
-          title={isTruncate ? '清空表' : '删除表'}
-          message={
-            <>
-              确定{isTruncate ? '清空' : '删除'}表 <code>{parsed.table}</code> 吗？
-              {isTruncate ? '将删除全部数据（保留表结构）。' : '表结构与数据将一并删除且不可恢复。'}
-            </>
-          }
-          confirmLabel={isTruncate ? '确认清空' : '确认删除'}
-          onConfirm={async () => {
-            // PostgreSQL：先判定对象类型（表/视图/物化视图）——视图用 DROP VIEW、
-            // 物化视图用 DROP MATERIALIZED VIEW、清空视图直接拒绝，避免对视图执行 DROP TABLE 报原生错
-            if (conn.kind === 'postgres') {
-              const reg = `${quoteIdent('postgres', parsed.schema || 'public')}.${quoteIdent('postgres', parsed.table)}`;
-              const typeRes = await window.yolen.queryDb(
-                conn.id,
-                'SELECT c.relkind AS kind FROM pg_class c WHERE c.oid = $1::regclass',
-                reg
-              );
-              if (typeRes.ok && typeRes.rows.length > 0) {
-                const objKind = String(typeRes.rows[0]?.kind ?? '');
-                if (isTruncate && (objKind === 'v' || objKind === 'm')) {
-                  throw new Error('视图/物化视图不支持清空（TRUNCATE），请对基表操作或删除视图');
-                }
-                if (!isTruncate && (objKind === 'v' || objKind === 'm')) {
-                  const verb = objKind === 'm' ? 'DROP MATERIALIZED VIEW' : 'DROP VIEW';
-                  const res = await window.yolen.queryDb(conn.id, `${verb} ${target}`);
-                  if (!res.ok) throw new Error(res.error ?? '删除失败');
-                  reloadNode(dbNodeId(conn.id, parsed.database));
-                  onClose();
-                  return;
-                }
-              }
-              // 类型查询失败或未知类型：保持按表处理（数据库会给出原生错误）
-            }
-            // SQL Server：视图用 DROP VIEW、清空视图直接拒绝（sys.objects.type：U=用户表，V=视图）
-            if (conn.kind === 'mssql') {
-              const dbRef = quoteIdent('mssql', parsed.database);
-              const schemaLit = `'${escapeSql('mssql', parsed.schema || 'dbo')}'`;
-              const tableLit = `'${escapeSql('mssql', parsed.table)}'`;
-              const typeRes = await window.yolen.queryDb(
-                conn.id,
-                `SELECT o.type AS kind FROM ${dbRef}.sys.objects o
-                 WHERE o.schema_id = SCHEMA_ID(${schemaLit}) AND o.name = ${tableLit}`
-              );
-              if (typeRes.ok && typeRes.rows.length > 0) {
-                const objKind = String(typeRes.rows[0]?.kind ?? '');
-                if (isTruncate && objKind === 'V') {
-                  throw new Error('视图不支持清空（TRUNCATE），请对基表操作或删除视图');
-                }
-                if (!isTruncate && objKind === 'V') {
-                  const res = await window.yolen.queryDb(conn.id, `DROP VIEW ${target}`);
-                  if (!res.ok) throw new Error(res.error ?? '删除失败');
-                  reloadNode(dbNodeId(conn.id, parsed.database));
-                  onClose();
-                  return;
-                }
-              }
-              // 类型查询失败或未知类型：保持按表处理（数据库会给出原生错误）
-            }
-            // ClickHouse：system.tables 的 engine 区分表/视图（View / MaterializedView 用 DROP VIEW，且不支持 TRUNCATE）
-            if (conn.kind === 'clickhouse') {
-              const dbLit = `'${escapeSql('clickhouse', parsed.database)}'`;
-              const tableLit = `'${escapeSql('clickhouse', parsed.table)}'`;
-              const typeRes = await window.yolen.queryDb(
-                conn.id,
-                `SELECT engine AS kind FROM system.tables WHERE database = ${dbLit} AND name = ${tableLit}`
-              );
-              if (typeRes.ok && typeRes.rows.length > 0) {
-                const engine = String(typeRes.rows[0]?.kind ?? '');
-                const isView = engine === 'View' || engine === 'MaterializedView';
-                if (isTruncate && isView) {
-                  throw new Error('视图/物化视图不支持清空（TRUNCATE），请对基表操作或删除视图');
-                }
-                if (!isTruncate && isView) {
-                  const res = await window.yolen.queryDb(conn.id, `DROP VIEW ${target}`);
-                  if (!res.ok) throw new Error(res.error ?? '删除失败');
-                  reloadNode(dbNodeId(conn.id, parsed.database));
-                  onClose();
-                  return;
-                }
-              }
-              // 类型查询失败或未知类型：保持按表处理（数据库会给出原生错误）
-            }
-            const res = await window.yolen.queryDb(
-              conn.id,
-              `${isTruncate ? 'TRUNCATE TABLE' : 'DROP TABLE'} ${target}`
-            );
-            if (!res.ok) throw new Error(res.error ?? (isTruncate ? '清空失败' : '删除失败'));
-            reloadNode(dbNodeId(conn.id, parsed.database));
-            onClose();
-          }}
-          onClose={onClose}
-        />
-      );
-    }
-    case 'delete-key':
-      return conn && table ? (
-        <ConfirmActionModal
-          title="删除 Key"
-          message={
-            <>
-              确定删除 Redis Key <code>{table}</code> 吗？
-            </>
-          }
-          onConfirm={async () => {
-            // context = db 编号：不传则恒在 db0 执行，可能误删 db0 同名 key 或静默失败
-            const res = await window.yolen.queryDb(conn.id, `DEL ${redisArg(table)}`, dbName);
-            if (!res.ok) throw new Error(res.error ?? '删除失败');
-            reloadNode(dbNodeId(conn.id, dbName));
-            onClose();
-          }}
-          onClose={onClose}
-        />
-      ) : null;
-    default:
-      // 编辑连接（仅连接节点）
-      return conn && loadConnection(item.id) ? (
-        <NewConnectionModal initial={conn} onClose={onClose} />
-      ) : null;
+
+  // 策略查找：匹配则调用渲染器，否则回退到默认「编辑连接」
+  const renderer = dialogKey ? DIALOG_MAP[dialogKey] : undefined;
+  if (renderer) {
+    return renderer({ conn, dbName, table, item, onClose, reloadNode });
   }
+
+  // 默认：编辑连接（仅连接节点）
+  return conn && loadConnection(item.id) ? (
+    <NewConnectionModal initial={conn} onClose={onClose} />
+  ) : null;
 }

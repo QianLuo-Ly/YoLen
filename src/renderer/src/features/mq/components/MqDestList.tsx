@@ -61,7 +61,7 @@ export function MqDestList({
             onClick={onRefresh}
           />
           {canCreateQueue && (
-            <ToolbarButton icon={QueueIcon} title="新建队列" onClick={onCreateQueue} />
+            <ToolbarButton icon={QueueIcon} title="新建队列/主题" onClick={onCreateQueue} />
           )}
           {canManageExchange && (
             <ToolbarButton icon={ExchangeIcon} title="新建交换机" onClick={onCreateExchange} />
@@ -191,7 +191,7 @@ export function MqDestList({
                   {canDeleteQueue && (
                     <button
                       className="mq-dest-del"
-                      title={`删除队列 ${d.name}（不可恢复）`}
+                      title={`删除队列/主题 ${d.name}（不可恢复）`}
                       onClick={(e) => {
                         e.stopPropagation(); // 阻止 chip 的拉取行为
                         onDelete({ type: 'queue', name: d.name });

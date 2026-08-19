@@ -53,9 +53,7 @@ interface VersionManifest {
   sha512?: unknown;
 }
 
-type ManifestResult =
-  | { ok: true; manifest: VersionManifest }
-  | { ok: false; error: string };
+type ManifestResult = { ok: true; manifest: VersionManifest } | { ok: false; error: string };
 
 /**
  * 拉取版本清单（带 cache-busting 防 Gitee CDN 缓存旧内容）。
@@ -314,7 +312,9 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
 
     // 完整性校验（清单提供 sha512 时强制校验，防下载损坏/被篡改）
     if (typeof sha512 === 'string' && sha512) {
-      const digest = createHash('sha512').update(await readFile(targetPath)).digest('base64');
+      const digest = createHash('sha512')
+        .update(await readFile(targetPath))
+        .digest('base64');
       if (digest !== sha512) {
         await rm(targetPath, { force: true }).catch(() => {});
         throw new Error('安装包完整性校验失败（sha512 不匹配），已删除，请重试');

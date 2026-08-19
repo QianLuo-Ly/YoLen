@@ -202,7 +202,13 @@ declare global {
       createMqQueue: (
         id: string,
         name: string,
-        opts?: { durable?: boolean; args?: Record<string, unknown>; destType?: 'queue' | 'topic' }
+        opts?: {
+          durable?: boolean;
+          args?: Record<string, unknown>;
+          destType?: 'queue' | 'topic';
+          numPartitions?: number;
+          replicationFactor?: number;
+        }
       ) => Promise<{ ok: boolean; error?: string }>;
       deleteMqQueue: (id: string, name: string) => Promise<{ ok: boolean; error?: string }>;
       createMqExchange: (

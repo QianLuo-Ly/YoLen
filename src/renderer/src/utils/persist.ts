@@ -5,7 +5,13 @@
  * origin 变化导致的配置"丢失"（localStorage 按 origin 隔离，端口一变就读不到）。
  */
 
-/** localStorage key → 主进程文件 key 映射（需双写的数据统一登记在这里） */
+import { STORE_ALLOWED_KEY_PREFIXES } from '@shared/types/settings';
+
+/**
+ * localStorage key → 主进程文件 key 映射。
+ * file key 必须与 shared/types/settings.ts 的 STORE_ALLOWED_KEYS 对齐（单一事实源），
+ * 新增持久化键时两处同步修改（此处加映射 + shared 加白名单）。
+ */
 const FILE_KEYS: Record<string, string> = {
   'yolen.db.connections': 'db.connections',
   'yolen.db.treeCache': 'db.treeCache',
@@ -21,14 +27,15 @@ const FILE_KEYS: Record<string, string> = {
   'yolen.settings': 'settings',
   'yolen.theme': 'theme',
   'yolen.accent': 'accent',
-  'yolen.sidebarWidth': 'sidebarWidth'
+  'yolen.sidebarWidth': 'sidebarWidth',
+  'yolen.lastUpdateCheckAt': 'lastUpdateCheckAt'
 };
 
-/** 动态 key 前缀 → 主进程文件 key 前缀（如列宽/列顺序记忆 yolen.db.colwidths.<connId>） */
-const FILE_KEY_PREFIXES: [string, string][] = [
-  ['yolen.db.colwidths.', 'db.colwidths.'],
-  ['yolen.db.colorder.', 'db.colorder.']
-];
+/** 动态 key 前缀 → 主进程文件 key 前缀（前缀与 STORE_ALLOWED_KEY_PREFIXES 对齐） */
+const FILE_KEY_PREFIXES: [string, string][] = STORE_ALLOWED_KEY_PREFIXES.map((p) => [
+  `yolen.${p}`,
+  p
+]);
 
 /** 由 localStorage key 推导主进程文件 key（静态映射优先，其次前缀映射） */
 function fileKeyOf(localKey: string): string | null {

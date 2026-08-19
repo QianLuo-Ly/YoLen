@@ -101,17 +101,23 @@ export function TerminalView({ connId }: Props) {
       });
     });
 
-    // 尺寸变化 → fit + 通知主进程调整 shell 行列
-    const resizeObserver = new ResizeObserver(() => {
-      try {
-        fit.fit();
-        void window.yolen.sshShellResize(connId, term.rows, term.cols).catch(() => {
-          // 会话可能已断开，忽略
-        });
-      } catch {
-        // 容器不可见（display:none）时忽略
-      }
-    });
+    // 尺寸变化 → fit + 通知主进程调整 shell 行列（节流 100ms：窗口拖拽期间避免大量无效 IPC）
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    const onResize = () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        try {
+          fit.fit();
+          void window.yolen.sshShellResize(connId, term.rows, term.cols).catch(() => {
+            // 会话可能已断开，忽略
+          });
+        } catch {
+          // 容器不可见（display:none）时忽略
+        }
+      }, 100);
+    };
+    const resizeObserver = new ResizeObserver(onResize);
     resizeObserver.observe(container);
 
     // 初始尺寸同步（首次 fit 后通知主进程）
@@ -124,6 +130,7 @@ export function TerminalView({ connId }: Props) {
     }
 
     return () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
       resizeObserver.disconnect();
       disposeData.dispose();
       unsubscribe();

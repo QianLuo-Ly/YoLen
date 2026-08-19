@@ -113,6 +113,9 @@ export async function createConnection(config: DbConnectionConfig): Promise<Acti
     'error',
     (err: Error) => {
       console.error(`[pg] 连接错误（${config.name ?? config.host}）:`, err?.message ?? err);
+      // 连接已失效：从池中移除（与 MySQL 对齐；残留死连接会让后续查询反复失败，
+      // 下次操作走 connectDb 的 ping 活性探测 → 自动重建）
+      void disconnect(config.id);
     }
   );
   await client.connect();

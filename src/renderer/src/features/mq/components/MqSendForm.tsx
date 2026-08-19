@@ -1,10 +1,16 @@
+import type { MqDestination } from '@shared/types';
 import { SendIcon } from '@/components/icons';
+import { Select } from '@/components/ui/Select';
 
 interface Props {
   /** 目标类型为交换机：提示消息按 key（路由键）转发 */
   isExchange: boolean;
   /** RabbitMQ 才显示「持久化」勾选 */
   isRabbit: boolean;
+  /** 已加载的队列/主题列表（发送区下拉选择用；仅列消息落点，不含交换机） */
+  destinations: MqDestination[];
+  /** 从下拉选择目的地：填入目标名（不触发拉取） */
+  onPickDest: (name: string) => void;
   sendTarget: string;
   sendKey: string;
   sendBody: string;
@@ -20,10 +26,12 @@ interface Props {
   onPublish: () => void;
 }
 
-/** 消息发送区：目标名 + key + 消息体 + 自定义头 + 发送按钮 */
+/** 消息发送区：目的地下拉 + 目标名 + key + 消息体 + 自定义头 + 发送按钮 */
 export function MqSendForm({
   isExchange,
   isRabbit,
+  destinations,
+  onPickDest,
   sendTarget,
   sendKey,
   sendBody,
@@ -38,9 +46,22 @@ export function MqSendForm({
   onPersistChange,
   onPublish
 }: Props) {
+  // 下拉仅列消息落点（队列/主题，不含交换机）；目标名与列表项一致时回显选中态
+  const pickableDests = destinations.filter((d) => d.type !== 'exchange');
+  const pickValue = pickableDests.some((d) => d.name === sendTarget) ? sendTarget : '';
   return (
     <div className="mq-send">
       <div className="mq-send-row">
+        <Select
+          ariaLabel="选择队列/主题"
+          className="mq-send-dest-select"
+          value={pickValue}
+          onChange={onPickDest}
+          options={[
+            { value: '', label: '选择队列/主题…' },
+            ...pickableDests.map((d) => ({ value: d.name, label: d.name }))
+          ]}
+        />
         <input
           className="text-input mq-send-target"
           value={sendTarget}

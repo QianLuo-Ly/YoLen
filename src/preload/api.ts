@@ -348,14 +348,20 @@ export const api = {
     routingKey: string
   ): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IpcChannels.MQ_UNBIND_QUEUE, id, exchange, queue, routingKey),
-  /** 创建队列（仅 RabbitMQ 支持；args 为扩展参数如 x-message-ttl / x-dead-letter-*） */
+  /** 创建队列/主题（RabbitMQ / ActiveMQ / Kafka；args 为扩展参数如 x-message-ttl / x-dead-letter-*；Kafka 用 numPartitions/replicationFactor） */
   createMqQueue: (
     id: string,
     name: string,
-    opts?: { durable?: boolean; args?: Record<string, unknown>; destType?: 'queue' | 'topic' }
+    opts?: {
+      durable?: boolean;
+      args?: Record<string, unknown>;
+      destType?: 'queue' | 'topic';
+      numPartitions?: number;
+      replicationFactor?: number;
+    }
   ): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IpcChannels.MQ_CREATE_QUEUE, id, name, opts),
-  /** 删除队列（仅 RabbitMQ 支持） */
+  /** 删除队列/主题（RabbitMQ / ActiveMQ / Kafka 支持） */
   deleteMqQueue: (id: string, name: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IpcChannels.MQ_DELETE_QUEUE, id, name),
   /** 创建交换机（仅 RabbitMQ 支持；type 为 direct/fanout/topic/headers） */

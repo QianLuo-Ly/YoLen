@@ -218,7 +218,10 @@ export function registerMqHandlers(): void {
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.createQueue)
-        return { ok: false, error: '当前消息队列类型不支持创建队列（支持 RabbitMQ / ActiveMQ）' };
+        return {
+          ok: false,
+          error: '当前消息队列类型不支持创建队列/主题（支持 RabbitMQ / ActiveMQ / Kafka）'
+        };
       // 名称校验（非空/长度上限）在服务端调用前拦截，防止空名误操作 vhost 根路径
       const nameErr = validateDestName(name);
       if (nameErr) return { ok: false, error: nameErr };
@@ -240,7 +243,10 @@ export function registerMqHandlers(): void {
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.deleteQueue)
-        return { ok: false, error: '当前消息队列类型不支持删除队列（支持 RabbitMQ / ActiveMQ）' };
+        return {
+          ok: false,
+          error: '当前消息队列类型不支持删除队列/主题（支持 RabbitMQ / ActiveMQ / Kafka）'
+        };
       const nameErr = validateDestName(name);
       if (nameErr) return { ok: false, error: nameErr };
       try {

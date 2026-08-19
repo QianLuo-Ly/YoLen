@@ -59,9 +59,7 @@ export function MultiSelectListModal({
       onSelectedChange(selected.includes(item) ? [] : [item]);
       return;
     }
-    const next = selected.includes(item)
-      ? selected.filter((i) => i !== item)
-      : [...selected, item];
+    const next = selected.includes(item) ? selected.filter((i) => i !== item) : [...selected, item];
     // 超出上限：忽略新选择（保持已选项不变）
     if (maxSelected && next.length > maxSelected) return;
     onSelectedChange(next);
