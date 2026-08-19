@@ -1524,6 +1524,138 @@
   user-select: text;
 }
 
+/* ===== 补全弹窗（DataGrip 风格） ===== */
+.sql-console .cm-tooltip.cm-tooltip-autocomplete {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  font-size: 13px;
+}
+
+[data-theme='dark'] .sql-console .cm-tooltip.cm-tooltip-autocomplete {
+  background: #21252b;
+}
+
+[data-theme='light'] .sql-console .cm-tooltip.cm-tooltip-autocomplete {
+  background: #fff;
+}
+
+.sql-console .cm-tooltip-autocomplete > ul {
+  /* DataGrip 补全列表用 UI 字体而非等宽 */
+  font-family: var(--font-ui, system-ui, sans-serif);
+  min-width: 280px;
+  max-height: 320px;
+  padding: 4px;
+}
+
+.sql-console .cm-tooltip-autocomplete ul li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  line-height: 1.6;
+}
+
+.sql-console .cm-completionLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 选中行：浅蓝底 + 正常文字色（不像默认那样整行反白） */
+[data-theme='dark'] .sql-console .cm-tooltip-autocomplete ul li[aria-selected] {
+  background: rgba(97, 175, 239, 0.22);
+  color: #e6e6e9;
+}
+
+[data-theme='light'] .sql-console .cm-tooltip-autocomplete ul li[aria-selected] {
+  background: #d6e9ff;
+  color: #1f2328;
+}
+
+/* 已输入前缀：加粗高亮（替换默认下划线） */
+.sql-console .cm-completionMatchedText {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* 右侧类型说明：右对齐 + 弱化 */
+.sql-console .cm-completionDetail {
+  margin-left: auto;
+  padding-left: 14px;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+/* 图标：彩色圆角小徽标（替换默认 emoji/字母），按补全类型分色 */
+.sql-console .cm-completionIcon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  opacity: 1;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+.sql-console .cm-completionIcon:after {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.sql-console .cm-completionIcon-keyword {
+  background: #cc7832;
+}
+.sql-console .cm-completionIcon-keyword:after {
+  content: 'K';
+}
+.sql-console .cm-completionIcon-function {
+  background: #61afef;
+}
+.sql-console .cm-completionIcon-function:after {
+  content: 'ƒ';
+}
+.sql-console .cm-completionIcon-type {
+  background: #56b6c2;
+}
+.sql-console .cm-completionIcon-type:after {
+  content: 'T';
+}
+.sql-console .cm-completionIcon-variable {
+  background: #d19a66;
+}
+.sql-console .cm-completionIcon-variable:after {
+  content: '𝑥';
+}
+.sql-console .cm-completionIcon-property {
+  background: #98c379;
+}
+.sql-console .cm-completionIcon-property:after {
+  content: '□';
+}
+.sql-console .cm-completionIcon-constant {
+  background: #c678dd;
+}
+.sql-console .cm-completionIcon-constant:after {
+  content: 'C';
+}
+.sql-console .cm-completionIcon-text {
+  background: #9ca3af;
+}
+.sql-console .cm-completionIcon-text:after {
+  content: 'a';
+}
+
 /* 结果区：可滚动，单条结果撑满 */
 .sql-console-results {
   flex: 1;

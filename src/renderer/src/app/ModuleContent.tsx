@@ -57,20 +57,29 @@ export default function ModuleContent({
   // 多表标签页：仅在数据库模块下渲染（切到其他模块不显示表视图，但标签保留）
   const activeTab = module.key === 'database' ? tabs.find((t) => t.id === activeTabId) : undefined;
 
+  // 标签栏条目：SQL 控制台标签显示所属连接的数据库品牌 logo；表标签显示表格图标
+  const toTabMeta = (t: TableTab) => {
+    const kind = t.type === 'console' ? loadConnectionById(t.connId)?.kind : undefined;
+    return {
+      id: t.id,
+      label: t.label,
+      description: t.comment,
+      icon:
+        t.type === 'console' && kind ? (
+          <DbBrandIcon kind={kind} size={14} />
+        ) : (
+          <TableIcon size={13} />
+        )
+    };
+  };
+
   // SQL 控制台标签：大编辑区 + 结果区（无表名标题行）
   if (activeTab?.type === 'console') {
     return (
       <ViewSuspense>
         <section className="module-page module-page--full">
           <TabBar
-            tabs={tabs.map((t) => {
-              return {
-                id: t.id,
-                label: t.label,
-                description: t.comment,
-                icon: <TableIcon size={13} />
-              };
-            })}
+            tabs={tabs.map(toTabMeta)}
             activeId={activeTabId}
             onActivate={onActivateTab}
             onClose={onCloseTab}
@@ -110,14 +119,7 @@ export default function ModuleContent({
             </div>
           </header>
           <TabBar
-            tabs={tabs.map((t) => {
-              return {
-                id: t.id,
-                label: t.label,
-                description: t.comment,
-                icon: <TableIcon size={13} />
-              };
-            })}
+            tabs={tabs.map(toTabMeta)}
             activeId={activeTabId}
             onActivate={onActivateTab}
             onClose={onCloseTab}
