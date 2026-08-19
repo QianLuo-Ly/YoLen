@@ -94,8 +94,9 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
   const kafka = new Kafka({
     clientId: 'yolen',
     brokers: [`${cfg.host}:${cfg.port}`],
-    // 启用 TLS：Kafka 监听 SSL/SASL_SSL 端口时勾选（如 9093/9094）；普通 Kafka 不配置
-    ssl: cfg.ssl === true,
+    // 启用 TLS：Kafka 监听 SSL/SASL_SSL 端口时勾选（如 9093/9094）；
+    // 放行自签名证书（对齐 PG/MSSQL/ClickHouse 的「自签名也放行」语义；本地开发未启用 TLS 时勿勾选）
+    ssl: cfg.ssl ? { rejectUnauthorized: false } : false,
     // 用户名填写时启用 SASL/PLAIN 认证（密码支持 enc: 密文，主进程内解密）
     ...(cfg.user
       ? {

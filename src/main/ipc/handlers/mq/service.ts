@@ -36,7 +36,7 @@ export async function testMqConnection(cfg: MqConnectionConfig): Promise<MqConne
     return { ok: true };
   } catch (error) {
     // 人性化错误提示：连接拒绝/超时/认证失败等映射为可操作中文说明
-    return { ok: false, error: friendlyMqError(error) ?? '连接失败' };
+    return { ok: false, error: friendlyMqError(error, cfg.kind) ?? '连接失败' };
   }
 }
 
@@ -51,7 +51,7 @@ export async function connectMq(cfg: MqConnectionConfig): Promise<MqConnectResul
     return { ok: true };
   } catch (error) {
     // 人性化错误提示：连接拒绝/超时/认证失败等映射为可操作中文说明
-    return { ok: false, error: friendlyMqError(error) ?? '连接失败' };
+    return { ok: false, error: friendlyMqError(error, cfg.kind) ?? '连接失败' };
   }
 }
 

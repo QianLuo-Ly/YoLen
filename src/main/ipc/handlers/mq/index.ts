@@ -213,7 +213,7 @@ export function registerMqHandlers(): void {
       _e,
       id: string,
       name: string,
-      opts?: { durable?: boolean; args?: Record<string, unknown> }
+      opts?: { durable?: boolean; args?: Record<string, unknown>; destType?: 'queue' | 'topic'; numPartitions?: number; replicationFactor?: number }
     ): Promise<{ ok: boolean; error?: string }> => {
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };

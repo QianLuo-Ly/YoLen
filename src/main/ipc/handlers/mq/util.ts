@@ -155,10 +155,10 @@ export function safeString(v: unknown): string | undefined {
 }
 
 /**
- * 底层错误 → 人性化提示：把 amqplib/网络栈的原始报错（ECONNREFUSED、认证拒绝等）
- * 映射为可操作的中文说明，避免把英文错误码直接甩给用户；未匹配的兜底保留原始信息。
+ * 底层错误 → 人性化提示：映射为可操作的中文说明；未匹配的兜底保留原始信息。
+ * kind 可选：用于生成类型特有的引导提示（如 Kafka 的 SASL/PLAIN）。
  */
-export function friendlyMqError(error: unknown): string {
+export function friendlyMqError(error: unknown, kind?: MqKind): string {
   const raw = safeString(error) ?? '';
   const msg = raw.toLowerCase();
   // 网络层错误（所有 MQ 类型通用）
@@ -182,7 +182,9 @@ export function friendlyMqError(error: unknown): string {
     msg.includes('not authorized') ||
     (msg.includes('403') && msg.includes('access'))
   ) {
-    return '认证失败：用户名或密码不正确（RabbitMQ 默认账号为 guest，密码同为 guest；ActiveMQ 默认 artemis/artemis）';
+    // Kafka 的 SASL/PLAIN 认证与其余 MQ 不同；留空 = PLAINTEXT 无认证，填写后启用 SASL
+    const hint = kind === 'kafka' ? 'Kafka 留空为无认证（PLAINTEXT），填写后启用 SASL/PLAIN 认证' : 'RabbitMQ 默认账号 guest / 密码 guest；ActiveMQ 默认 artemis/artemis';
+    return `认证失败：用户名或密码不正确（${hint}）`;
   }
   // 协议级错误（RabbitMQ）
   if (msg.includes('precondition-failed') || msg.includes('precondition failed')) {
