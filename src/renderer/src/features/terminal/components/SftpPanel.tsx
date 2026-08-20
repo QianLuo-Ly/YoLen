@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SftpItem, SftpProgress } from '@shared/types';
 import {
   ArrowUpIcon,
   DownloadIcon,
   FolderIcon,
+  PencilIcon,
   PlusIcon,
   RefreshIcon,
   TrashIcon,
@@ -47,6 +48,17 @@ export function SftpPanel({ connId }: Props) {
   // 新建目录弹窗（sandbox 渲染层无 window.prompt）
   const [mkdirOpen, setMkdirOpen] = useState(false);
   const [mkdirName, setMkdirName] = useState('new-folder');
+  // 重命名弹窗
+  const [renameTarget, setRenameTarget] = useState<SftpItem | null>(null);
+  const [renameName, setRenameName] = useState('');
+  // 文本编辑器弹窗
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorPath, setEditorPath] = useState('');
+  const [editorContent, setEditorContent] = useState('');
+  const [editorLoading, setEditorLoading] = useState(false);
+  // 拖拽上传高亮
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
 
   /** 纯列目录请求（供 effect 与按钮共用，不 setState） */
   const fetchList = useCallback(
@@ -167,13 +179,112 @@ export function SftpPanel({ connId }: Props) {
     }, `已创建 ${trimmed}`);
   };
 
+  /** 确认重命名后真正执行 */
+  const doRename = async () => {
+    if (!renameTarget) return;
+    const trimmed = renameName.trim();
+    if (!trimmed || trimmed === renameTarget.name) {
+      setRenameTarget(null);
+      return;
+    }
+    setRenameTarget(null);
+    const newPath = joinRemotePath(parentOf(renameTarget.path), trimmed);
+    await run(async () => {
+      const res = await window.yolen.sftpRename(connId, renameTarget.path, newPath);
+      if (!res.ok) throw new Error(res.error ?? '重命名失败');
+    }, `已重命名为 ${trimmed}`);
+  };
+
+  /** 打开文本编辑器 */
+  const openEditor = async (item: SftpItem) => {
+    setEditorLoading(true);
+    setEditorPath(item.path);
+    setEditorContent('');
+    setEditorOpen(true);
+    try {
+      const res = await window.yolen.sftpReadText(connId, item.path);
+      if (!res.ok) throw new Error(res.error ?? '读取失败');
+      setEditorContent(res.data ?? '');
+    } catch (e) {
+      showToast(String(e), 'error');
+      setEditorOpen(false);
+    } finally {
+      setEditorLoading(false);
+    }
+  };
+
+  /** 保存编辑内容 */
+  const saveEditor = async () => {
+    if (!editorPath) return;
+    await run(async () => {
+      const res = await window.yolen.sftpWriteText(connId, editorPath, editorContent);
+      if (!res.ok) throw new Error(res.error ?? '保存失败');
+    }, '文件已保存');
+    setEditorOpen(false);
+  };
+
   const enterDir = (item: SftpItem) => {
-    if (!item.isDirectory) return;
-    loadDir(item.path);
+    if (item.isDirectory) loadDir(item.path);
+    else void openEditor(item);
+  };
+
+  /**
+   * 拖拽上传：渲染层拿不到本地绝对路径，经 preload 的 webUtils.getPathForFile 解析后
+   * 直传主进程（不弹选择框），目标为当前浏览目录。
+   */
+  const handleDragEnter = (e: React.DragEvent) => {
+    if (e.dataTransfer.types.includes('Files')) {
+      e.preventDefault();
+      dragDepth.current += 1;
+      setDragging(true);
+    }
+  };
+  const handleDragLeave = () => {
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  };
+  const handleDragOver = (e: React.DragEvent) => {
+    if (e.dataTransfer.types.includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  };
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    if (busy) return;
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
+    // 目录无法经 SFTP fastPut 直传，仅保留可解析出真实路径的文件条目
+    const paths = files
+      .map((f) => window.yolen.getPathForFile(f))
+      .filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
+    if (paths.length === 0) {
+      showToast('拖入的内容无法解析（目录暂不支持拖拽上传）', 'error');
+      return;
+    }
+    void run(async () => {
+      const res = await window.yolen.sftpUploadPaths(connId, path, paths);
+      if (!res.ok) throw new Error(res.error ?? '上传失败');
+    }, `已上传 ${paths.length} 个文件`);
   };
 
   return (
-    <div className="sftp-panel">
+    <div
+      className="sftp-panel"
+      onDragEnter={handleDragEnter}
+      onDragLeave={handleDragLeave}
+      onDragOver={handleDragOver}
+      onDrop={handleDrop}
+    >
+      {/* 拖拽上传高亮浮层（pointer-events:none，仅视觉提示） */}
+      {dragging && (
+        <div className="sftp-drop-overlay">
+          <UploadIcon size={40} />
+          <span>松开以上传到 {path === '/' ? '根目录' : path}</span>
+        </div>
+      )}
       <Toolbar>
         <ToolbarButton
           icon={ArrowUpIcon}
@@ -254,6 +365,16 @@ export function SftpPanel({ connId }: Props) {
                 />
               )}
               <ToolbarButton
+                icon={PencilIcon}
+                title="重命名"
+                iconSize={14}
+                disabled={busy}
+                onClick={() => {
+                  setRenameTarget(item);
+                  setRenameName(item.name);
+                }}
+              />
+              <ToolbarButton
                 icon={TrashIcon}
                 variant="danger"
                 title="删除"
@@ -299,6 +420,55 @@ export function SftpPanel({ connId }: Props) {
               onChange={(e) => setMkdirName(e.target.value)}
             />
           </FormField>
+        </FormModal>
+      )}
+
+      {/* 重命名弹窗 */}
+      {renameTarget && (
+        <FormModal
+          title="重命名"
+          width={420}
+          onClose={() => setRenameTarget(null)}
+          onSubmit={() => void doRename()}
+          submitLabel="确认"
+          confirmVariant="save"
+          submitDisabled={!renameName.trim() || renameName.trim() === renameTarget.name}
+          compact
+        >
+          <FormField label="新名称">
+            <input
+              className="text-input"
+              value={renameName}
+              autoFocus
+              spellCheck={false}
+              onChange={(e) => setRenameName(e.target.value)}
+            />
+          </FormField>
+        </FormModal>
+      )}
+
+      {/* 文本编辑器弹窗 */}
+      {editorOpen && (
+        <FormModal
+          title={`编辑 - ${editorPath.split('/').pop()}`}
+          width={800}
+          onClose={() => setEditorOpen(false)}
+          onSubmit={() => void saveEditor()}
+          submitLabel="保存"
+          confirmVariant="save"
+          submitDisabled={editorLoading}
+        >
+          {editorLoading ? (
+            <div style={{ padding: 20, textAlign: 'center' }}>加载中...</div>
+          ) : (
+            <textarea
+              className="text-input"
+              style={{ width: '100%', height: 400, fontFamily: 'monospace', fontSize: 13, resize: 'vertical' }}
+              value={editorContent}
+              spellCheck={false}
+              onChange={(e) => setEditorContent(e.target.value)}
+            />
+          )}
         </FormModal>
       )}
     </div>

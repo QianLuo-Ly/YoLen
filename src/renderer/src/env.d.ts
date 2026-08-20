@@ -148,15 +148,25 @@ declare global {
       startSshShell: (connId: string) => Promise<SshConnectResult>;
       sshShellInput: (connId: string, data: string) => Promise<void>;
       sshShellResize: (connId: string, rows: number, cols: number) => Promise<void>;
+      sshExec: (connId: string, command: string) => Promise<SftpResult<string>>;
+      getPathForFile: (file: File) => string;
       onSshEvent: (listener: (event: SshEvent) => void) => () => void;
       sftpList: (connId: string, path: string) => Promise<SftpResult<SftpItem[]>>;
       sftpUpload: (connId: string, remoteDir: string) => Promise<SftpResult<{ uploaded: number }>>;
+      sftpUploadPaths: (
+        connId: string,
+        remoteDir: string,
+        localPaths: string[]
+      ) => Promise<SftpResult<{ uploaded: number }>>;
       sftpDownload: (
         connId: string,
         remotePath: string
       ) => Promise<SftpResult<{ savedTo: string } | null>>;
       sftpDelete: (connId: string, item: SftpItem) => Promise<SftpResult<null>>;
       sftpMkdir: (connId: string, path: string) => Promise<SftpResult<null>>;
+      sftpRename: (connId: string, oldPath: string, newPath: string) => Promise<SftpResult<null>>;
+      sftpReadText: (connId: string, path: string) => Promise<SftpResult<string>>;
+      sftpWriteText: (connId: string, path: string, content: string) => Promise<SftpResult<null>>;
       ensureMqDriver: (kind: MqKind) => Promise<{ ok: boolean; error?: string }>;
       listMqDrivers: () => Promise<Array<{ kind: MqKind; installed: boolean }>>;
       testMq: (config: MqConnectionConfig) => Promise<MqConnectResult>;

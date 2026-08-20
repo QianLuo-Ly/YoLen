@@ -15,7 +15,7 @@ src/
 │   ├── drivers/     #   运行时驱动管理（registry.ts 驱动→官方包映射 / install.ts 按需直装 / loader.ts 加载）
 │   └── ipc/         #   IPC 注册中心
 │       ├── index.ts #     注册中心（先装 trust.ts 可信来源守卫）
-│       └── handlers/ #    业务 handler 一模块一文件：db / mq / api / sse / websocket / ssh / k8s / store
+│       └── handlers/ #    业务 handler：db/ / mq/ 为子目录（按职责拆分），其余一模块一文件（api / sse / websocket / ssh / k8s / store / updater / bg）
 ├── preload/         # contextBridge 桥接
 │   ├── api.ts       #   API 定义（受 shared 类型约束，window.yolen 分组）
 │   └── index.ts     #   桥接入口

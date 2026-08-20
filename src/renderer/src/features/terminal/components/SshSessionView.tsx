@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { TerminalView } from './TerminalView';
 import { SftpPanel } from './SftpPanel';
+import { ServerMonitorPanel } from './ServerMonitorPanel';
 import { getCurrentSshId, loadSshConnection, resolveSshConfig, setCurrentSshId } from '../store';
 import { formatConnAddress } from '@/utils/connectionString';
 
@@ -19,7 +20,7 @@ export function SshSessionView({ connId }: Props) {
   const config = loadSshConnection(connId);
   const [status, setStatus] = useState<SessionStatus>('disconnected');
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'terminal' | 'files'>('terminal');
+  const [tab, setTab] = useState<'terminal' | 'files' | 'monitor'>('terminal');
   // 重连触发：递增后 effect 重新执行自动连接
   const [retryTick, setRetryTick] = useState(0);
 
@@ -143,6 +144,14 @@ export function SshSessionView({ connId }: Props) {
             >
               文件
             </button>
+            <button
+              role="tab"
+              aria-selected={tab === 'monitor'}
+              className={`ssh-tab${tab === 'monitor' ? ' active' : ''}`}
+              onClick={() => setTab('monitor')}
+            >
+              监控
+            </button>
           </div>
         )}
         <span className="ssh-session-actions">
@@ -168,6 +177,9 @@ export function SshSessionView({ connId }: Props) {
         </div>
         <div className={`ssh-pane${tab === 'files' ? ' active' : ''}`}>
           <SftpPanel connId={connId} />
+        </div>
+        <div className={`ssh-pane${tab === 'monitor' ? ' active' : ''}`}>
+          {tab === 'monitor' && <ServerMonitorPanel connId={connId} />}
         </div>
       </div>
     </div>

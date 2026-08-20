@@ -1,4 +1,4 @@
-import { ipcRenderer } from 'electron';
+import { ipcRenderer, webUtils } from 'electron';
 import {
   IpcChannels,
   type ApiFileResult,
@@ -248,6 +248,11 @@ export const api = {
   /** 调整 shell 终端尺寸 */
   sshShellResize: (connId: string, rows: number, cols: number): Promise<void> =>
     ipcRenderer.invoke(IpcChannels.SSH_SHELL_RESIZE, connId, rows, cols),
+  /** 在已建立的 SSH 连接上执行单条命令并返回 stdout（监控面板用） */
+  sshExec: (connId: string, command: string): Promise<SftpResult<string>> =>
+    ipcRenderer.invoke(IpcChannels.SSH_EXEC, connId, command),
+  /** 拖拽上传：将渲染层 File 对象解析为本地绝对路径（sandbox 渲染层只有 webUtils 能取到） */
+  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
   /** 订阅 SSH 会话事件推送，返回取消订阅函数 */
   onSshEvent: (listener: (event: SshEvent) => void): (() => void) => {
     const handler = (_event: unknown, payload: SshEvent) => listener(payload);
@@ -260,6 +265,13 @@ export const api = {
   /** SFTP 上传本地文件到远程（主进程弹选择框） */
   sftpUpload: (connId: string, remoteDir: string): Promise<SftpResult<{ uploaded: number }>> =>
     ipcRenderer.invoke(IpcChannels.SFTP_UPLOAD, connId, remoteDir),
+  /** SFTP 按本地路径直传列表（拖拽上传，不弹选择框） */
+  sftpUploadPaths: (
+    connId: string,
+    remoteDir: string,
+    localPaths: string[]
+  ): Promise<SftpResult<{ uploaded: number }>> =>
+    ipcRenderer.invoke(IpcChannels.SFTP_UPLOAD_PATHS, connId, remoteDir, localPaths),
   /** SFTP 下载远程文件到本地（主进程弹保存框） */
   sftpDownload: (
     connId: string,
@@ -272,6 +284,15 @@ export const api = {
   /** SFTP 新建远程目录 */
   sftpMkdir: (connId: string, path: string): Promise<SftpResult<null>> =>
     ipcRenderer.invoke(IpcChannels.SFTP_MKDIR, connId, path),
+  /** SFTP 重命名远程文件/目录 */
+  sftpRename: (connId: string, oldPath: string, newPath: string): Promise<SftpResult<null>> =>
+    ipcRenderer.invoke(IpcChannels.SFTP_RENAME, connId, oldPath, newPath),
+  /** SFTP 读取远程文本文件内容 */
+  sftpReadText: (connId: string, path: string): Promise<SftpResult<string>> =>
+    ipcRenderer.invoke(IpcChannels.SFTP_READ_TEXT, connId, path),
+  /** SFTP 保存文本内容到远程文件 */
+  sftpWriteText: (connId: string, path: string, content: string): Promise<SftpResult<null>> =>
+    ipcRenderer.invoke(IpcChannels.SFTP_WRITE_TEXT, connId, path, content),
   /** 下载消息队列驱动（用户点击触发；从官方 npm registry 下载） */
   ensureMqDriver: (kind: MqKind): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IpcChannels.MQ_ENSURE_DRIVER, kind),

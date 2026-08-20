@@ -60,6 +60,8 @@ export function TerminalView({ connId }: Props) {
       fontSize: 13,
       fontFamily: "'Cascadia Code', 'Consolas', 'Menlo', monospace",
       scrollback: 5000,
+      // 粗体字符走亮色（默认开启，显式声明保证粗体命令输出仍鲜艳）
+      drawBoldTextInBrightColors: true,
       // 终端固定深色（输出颜色在浅色下不可读）；背景 rgba(30,30,30,0.6) 半透明，
       // 透出内容区背景图（约 6%）。注意：xterm.css 的 .xterm-viewport 默认 background:#000
       // 会盖住半透明背景，需在 global.css 覆盖为 transparent（见 .ssh-terminal .xterm-viewport）
@@ -67,7 +69,24 @@ export function TerminalView({ connId }: Props) {
         background: 'rgba(30, 30, 30, 0.6)',
         foreground: '#cccccc',
         cursor: '#38bdf8',
-        selectionBackground: 'rgba(56, 189, 248, 0.25)'
+        selectionBackground: 'rgba(56, 189, 248, 0.25)',
+        // 显式 ANSI 16 色（VS Code 内置终端配色）：深底上对比度高，ls/git 等彩色输出清晰
+        black: '#000000',
+        red: '#cd3131',
+        green: '#0dbc79',
+        yellow: '#e5e510',
+        blue: '#2472c8',
+        magenta: '#bc3fbc',
+        cyan: '#11a8cd',
+        white: '#e5e5e5',
+        brightBlack: '#666666',
+        brightRed: '#f14c4c',
+        brightGreen: '#23d18b',
+        brightYellow: '#f5f543',
+        brightBlue: '#3b8eea',
+        brightMagenta: '#d670d6',
+        brightCyan: '#29b8db',
+        brightWhite: '#e5e5e5'
       }
     });
     termRef.current = term;

@@ -95,18 +95,28 @@ export const IpcChannels = {
   SSH_SHELL_INPUT: 'ssh:shell-input',
   /** 调整 shell 终端尺寸（行列） */
   SSH_SHELL_RESIZE: 'ssh:shell-resize',
+  /** 在已建立的 SSH 连接上执行单条命令（返回 stdout；监控面板/批量命令用） */
+  SSH_EXEC: 'ssh:exec',
   /** 主进程 → 渲染进程：SSH 会话事件（输出/状态/错误） */
   SSH_EVENT: 'ssh:event',
   /** SFTP：列出远程目录 */
   SFTP_LIST: 'sftp:list',
   /** SFTP：上传本地文件到远程（主进程弹选择框） */
   SFTP_UPLOAD: 'sftp:upload',
+  /** SFTP：按本地路径直传列表到远程（拖拽上传，不再弹选择框） */
+  SFTP_UPLOAD_PATHS: 'sftp:upload-paths',
   /** SFTP：下载远程文件到本地（主进程弹保存框） */
   SFTP_DOWNLOAD: 'sftp:download',
   /** SFTP：删除远程文件/目录 */
   SFTP_DELETE: 'sftp:delete',
   /** SFTP：新建远程目录 */
   SFTP_MKDIR: 'sftp:mkdir',
+  /** SFTP：重命名远程文件/目录 */
+  SFTP_RENAME: 'sftp:rename',
+  /** SFTP：读取文本文件内容（用于在线预览/编辑） */
+  SFTP_READ_TEXT: 'sftp:read-text',
+  /** SFTP：保存文本文件内容 */
+  SFTP_WRITE_TEXT: 'sftp:write-text',
   /** 测试消息队列连接 */
   MQ_TEST: 'mq:test',
   /** 下载消息队列驱动（用户点击触发；从官方 npm registry 下载） */

@@ -60,7 +60,7 @@ src/
 │   ├── drivers/               #   运行时驱动管理（registry 映射 / install 按需直装 / loader 加载）
 │   └── ipc/
 │       ├── index.ts           #   IPC 注册中心（可信来源守卫 + handler 挂载）
-│       └── handlers/          #   业务 handler：db / mq / api / sse / websocket / ssh / k8s / store
+│       └── handlers/          #   业务 handler：db/ / mq/ 为子目录（按职责拆分），其余一模块一文件（api / sse / websocket / ssh / k8s / store / updater / bg）
 ├── preload/
 │   ├── api.ts                 #   暴露给渲染进程的 API 定义（受 shared 类型约束）
 │   └── index.ts               #   contextBridge 桥接入口

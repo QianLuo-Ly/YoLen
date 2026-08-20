@@ -1,0 +1,244 @@
+/**
+ * 服务器监控解析：通过 SSH 执行一组只读命令（/proc 系），解析 CPU / 内存 / 磁盘 / 负载。
+ * 依赖 Linux /proc（非 Linux 系统解析失败时上层显示「不支持」提示）。
+ */
+
+/** CPU 采样（/proc/stat 首行 "cpu user nice system idle iowait irq softirq steal ..."） */
+export interface CpuSample {
+  /** 所有时间片之和（jiffies） */
+  total: number;
+  /** 空闲时间片（idle + iowait） */
+  idle: number;
+}
+
+/** 网络采样（/proc/net/dev 累计字节） */
+export interface NetworkSample {
+  rxBytes: number;
+  txBytes: number;
+}
+
+/** 一次轮询解析出的监控指标（null = 该项暂不可用） */
+export interface MonitorStats {
+  /** CPU 使用率（0-100，需要两次采样差值，首次为 null） */
+  cpuPct: number | null;
+  memUsedMb: number | null;
+  memTotalMb: number | null;
+  diskUsedKb: number | null;
+  diskTotalKb: number | null;
+  load1: number | null;
+  load5: number | null;
+  load15: number | null;
+  /** 系统已运行秒数（/proc/uptime） */
+  uptimeSec: number | null;
+  /** 网络接收速率（字节/秒，需要两次采样差值，首次为 null） */
+  netRxRate: number | null;
+  /** 网络发送速率（字节/秒，需要两次采样差值，首次为 null） */
+  netTxRate: number | null;
+  /** 主机名 */
+  hostname: string | null;
+  /** 内核版本 */
+  kernel: string | null;
+  /** CPU 核数 */
+  cpuCores: number | null;
+  /** 操作系统类型（如 CentOS Stream 9） */
+  osRelease: string | null;
+  /** CPU 架构（如 x86_64） */
+  arch: string | null;
+}
+
+/** 解析结果：指标 + 本次 CPU/网络采样（供下一次差值计算） */
+export interface MonitorSample {
+  stats: MonitorStats;
+  cpu: CpuSample | null;
+  net: NetworkSample | null;
+}
+
+/** 一次轮询执行的组合命令（--xxx-- 成对分段，便于按块解析；均为只读 POSIX 命令） */
+export const MONITOR_CMD = [
+  "echo '--cpu--'; head -1 /proc/stat",
+  "echo '--mem--'; grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree' /proc/meminfo 2>/dev/null",
+  "echo '--df--'; df -kP / 2>/dev/null | tail -1",
+  "echo '--load--'; cat /proc/loadavg 2>/dev/null",
+  "echo '--uptime--'; cut -d. -f1 /proc/uptime 2>/dev/null",
+  "echo '--net--'; cat /proc/net/dev 2>/dev/null",
+  "echo '--hostname--'; uname -n 2>/dev/null",
+  "echo '--kernel--'; uname -r 2>/dev/null",
+  "echo '--cores--'; nproc 2>/dev/null",
+  "echo '--os--'; grep PRETTY_NAME /etc/os-release 2>/dev/null | cut -d'\"' -f2",
+  "echo '--arch--'; uname -m 2>/dev/null",
+  "echo '--done--'"
+].join('; ');
+
+/** 解析 /proc/stat 首行 → CPU 采样；格式不合法返回 null */
+export function parseCpuSample(line: string): CpuSample | null {
+  const parts = line.trim().split(/\s+/);
+  if (parts.length < 5 || parts[0] !== 'cpu') return null;
+  const nums = parts.slice(1).map(Number);
+  if (nums.some((n) => Number.isNaN(n))) return null;
+  // 内核文档：第 4 项 idle、第 5 项 iowait 均计入空闲
+  const idle = (nums[3] ?? 0) + (nums[4] ?? 0);
+  const total = nums.reduce((a, b) => a + b, 0);
+  if (total <= 0) return null;
+  return { total, idle };
+}
+
+/** 两次 CPU 采样差值 → 使用率（0-100）；间隔无效返回 null */
+export function cpuUsage(prev: CpuSample, cur: CpuSample): number | null {
+  const dTotal = cur.total - prev.total;
+  const dIdle = cur.idle - prev.idle;
+  if (dTotal <= 0 || dIdle < 0) return null;
+  return Math.max(0, Math.min(100, ((dTotal - dIdle) / dTotal) * 100));
+}
+
+/** 从 "MemTotal: 16384000 kB" 行提取 kB 数值 */
+function parseMemKb(line: string): number | null {
+  const m = line.match(/(\d+)\s*kB/i);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+/** 解析 /proc/meminfo 中的 MemTotal / MemAvailable → MB；缺任一字段返回 null */
+export function parseMeminfo(text: string): { totalMb: number; availableMb: number } | null {
+  let total = 0;
+  let available = 0;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('MemTotal:')) total = parseMemKb(line) ?? 0;
+    else if (line.startsWith('MemAvailable:')) available = parseMemKb(line) ?? 0;
+  }
+  if (total <= 0 || available <= 0) return null;
+  return { totalMb: Math.round(total / 1024), availableMb: Math.round(available / 1024) };
+}
+
+/** 解析 df -kP 输出行的根分区行（1024-blocks Used）→ KB；格式不合法返回 null */
+export function parseDfKb(line: string): { usedKb: number; totalKb: number } | null {
+  const parts = line.trim().split(/\s+/);
+  if (parts.length < 5) return null;
+  const total = Number(parts[1]);
+  const used = Number(parts[2]);
+  if (Number.isNaN(total) || Number.isNaN(used) || total <= 0) return null;
+  return { usedKb: used, totalKb: total };
+}
+
+/** 解析 /proc/loadavg 前三个字段 → 1/5/15 分钟平均负载 */
+export function parseLoadavg(line: string): { load1: number; load5: number; load15: number } | null {
+  const parts = line.trim().split(/\s+/);
+  if (parts.length < 3) return null;
+  const [l1, l5, l15] = parts.map(Number);
+  if ([l1, l5, l15].some((n) => Number.isNaN(n))) return null;
+  return { load1: l1, load5: l5, load15: l15 };
+}
+
+/** 解析 /proc/uptime 首个字段（秒） */
+export function parseUptimeSec(line: string): number | null {
+  const m = line.trim().match(/^(\d+)/);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+/** 解析 /proc/net/dev → 累计接收/发送字节（排除 lo 回环） */
+export function parseNetDev(text: string): NetworkSample | null {
+  let rx = 0;
+  let tx = 0;
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('Inter') || trimmed.startsWith('face')) continue;
+    const parts = trimmed.split(/\s+/);
+    if (parts.length < 10) continue;
+    const iface = parts[0].replace(':', '');
+    if (iface === 'lo') continue; // 跳过回环
+    rx += parseInt(parts[1], 10) || 0;
+    tx += parseInt(parts[9], 10) || 0;
+  }
+  if (rx === 0 && tx === 0) return null;
+  return { rxBytes: rx, txBytes: tx };
+}
+
+/** 两次网络采样差值 → 速率（字节/秒）；间隔无效返回 null */
+export function netRate(
+  prev: NetworkSample,
+  cur: NetworkSample,
+  intervalSec: number
+): { rxRate: number | null; txRate: number | null } {
+  if (intervalSec <= 0) return { rxRate: null, txRate: null };
+  const dRx = cur.rxBytes - prev.rxBytes;
+  const dTx = cur.txBytes - prev.txBytes;
+  return {
+    rxRate: dRx >= 0 ? dRx / intervalSec : null,
+    txRate: dTx >= 0 ? dTx / intervalSec : null
+  };
+}
+
+/** 按 --name-- 分段标记切分组合命令输出 */
+function splitSections(raw: string): Map<string, string> {
+  const map = new Map<string, string>();
+  let current = '';
+  for (const line of raw.split('\n')) {
+    const m = line.match(/^--([a-z]+)--$/);
+    if (m) {
+      current = m[1];
+      map.set(current, '');
+      continue;
+    }
+    if (current) map.set(current, `${map.get(current) ?? ''}${line}\n`);
+  }
+  return map;
+}
+
+/**
+ * 解析一次组合命令输出 → 指标 + 本次 CPU/网络采样。
+ * prevCpu/prevNet 为上一次轮询的采样（用于差值）；首轮传 null（cpuPct/netRxRate 为 null）。
+ * intervalSec 为轮询间隔秒数（用于网络速率计算）。
+ * 完全无可解析数据（例如非 Linux）返回 null。
+ */
+export function parseMonitorOutput(
+  raw: string,
+  prevCpu: CpuSample | null,
+  prevNet: NetworkSample | null,
+  intervalSec: number
+): MonitorSample | null {
+  const sections = splitSections(raw);
+  const cpuLine = sections.get('cpu')?.trim();
+  const memText = sections.get('mem');
+  const dfLine = sections.get('df')?.trim();
+  const loadLine = sections.get('load')?.trim();
+  const uptimeLine = sections.get('uptime')?.trim();
+  const netText = sections.get('net');
+  const hostnameLine = sections.get('hostname')?.trim();
+  const kernelLine = sections.get('kernel')?.trim();
+  const coresLine = sections.get('cores')?.trim();
+  const osLine = sections.get('os')?.trim();
+  const archLine = sections.get('arch')?.trim();
+  if (!cpuLine && !memText && !dfLine && !loadLine) return null;
+
+  const cpu = cpuLine ? parseCpuSample(cpuLine) : null;
+  const mem = memText ? parseMeminfo(memText) : null;
+  const disk = dfLine ? parseDfKb(dfLine) : null;
+  const load = loadLine ? parseLoadavg(loadLine) : null;
+  const uptimeSec = uptimeLine ? parseUptimeSec(uptimeLine) : null;
+  const net = netText ? parseNetDev(netText) : null;
+  const hostname = hostnameLine && hostnameLine.length > 0 ? hostnameLine : null;
+  const kernel = kernelLine && kernelLine.length > 0 ? kernelLine : null;
+  const cpuCores = coresLine ? parseInt(coresLine, 10) : null;
+  const osRelease = osLine && osLine.length > 0 ? osLine : null;
+  const arch = archLine && archLine.length > 0 ? archLine : null;
+
+  const netRates = prevNet && net ? netRate(prevNet, net, intervalSec) : { rxRate: null, txRate: null };
+
+  const stats: MonitorStats = {
+    cpuPct: prevCpu && cpu ? cpuUsage(prevCpu, cpu) : null,
+    memUsedMb: mem ? mem.totalMb - mem.availableMb : null,
+    memTotalMb: mem ? mem.totalMb : null,
+    diskUsedKb: disk ? disk.usedKb : null,
+    diskTotalKb: disk ? disk.totalKb : null,
+    load1: load?.load1 ?? null,
+    load5: load?.load5 ?? null,
+    load15: load?.load15 ?? null,
+    uptimeSec,
+    netRxRate: netRates.rxRate,
+    netTxRate: netRates.txRate,
+    hostname,
+    kernel,
+    cpuCores: Number.isFinite(cpuCores) ? cpuCores : null,
+    osRelease,
+    arch
+  };
+  return { stats, cpu, net };
+}
