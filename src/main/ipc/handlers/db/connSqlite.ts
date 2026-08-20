@@ -5,8 +5,15 @@ import type { DbConnectionConfig } from '@shared/types';
 import { loadDriver, sanitize, type ActiveConnection } from './util';
 
 /**
- * SQLite 驱动接口（sql.js 纯 JS/WASM）。
- * sql.js 通过 new Database() 在内存中打开数据库；写入后需显式 export() 并写回文件。
+ * SQLite 驱动（sql.js 纯 JS/WASM 实现）。
+ *
+ * 架构限制（sql.js 设计决定，非 YoLen 实现）：
+ * - 全内存运行：数据库文件在连接时完整加载到内存，关闭时写回磁盘。
+ *   大文件（>100MB）会占用大量内存，不适合生产级大数据场景。
+ * - 单连接独占：同一 .db 文件的多个连接各自持有独立内存副本，
+ *   A 连接的写入对 B 连接不可见，直到 B 重新连接重新加载文件。
+ *   建议对同一 SQLite 文件只保持一个活跃连接。
+ * - 写后持久化：每次写操作和关闭连接时都会将内存数据库导出写回文件。
  */
 interface SqlJsDatabase {
   close: () => void;
@@ -33,8 +40,26 @@ interface SqlJsModule {
 
 /** 创建 SQLite 连接：文件路径作为 database，全部数据在内存中操作，写入后持久化 */
 export async function createSqliteConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
-  const filePath = config.filePath?.trim();
-  if (!filePath) throw new Error('SQLite 连接缺少文件路径');
+  const rawPath = config.filePath?.trim();
+  if (!rawPath) throw new Error('SQLite 连接缺少文件路径');
+
+  // 路径安全校验：规范化为绝对路径，拒绝明显的路径穿越
+  const filePath = isAbsolute(rawPath) ? rawPath : resolve(rawPath);
+  // 防止路径穿越到敏感目录（仅做基本检查；Electron 沙箱已限制文件访问范围）
+  const normalized = filePath.replace(/\\/g, '/');
+  if (normalized.includes('..')) {
+    throw new Error(`SQLite 文件路径不允许包含路径穿越（..）：${rawPath}`);
+  }
+
+  // 文件不存在时检查父目录是否可写（提前报错而非等到首次写入才失败）
+  if (!existsSync(filePath)) {
+    const parentDir = dirname(filePath);
+    try {
+      statSync(parentDir);
+    } catch {
+      throw new Error(`SQLite 文件的父目录不存在：${parentDir}`);
+    }
+  }
 
   const driver = (await loadSqliteDriver()) as SqlJsModule;
   const data = existsSync(filePath) ? await readFile(filePath) : undefined;
@@ -103,12 +128,19 @@ export async function createSqliteConnection(config: DbConnectionConfig): Promis
 
 /** 加载 sql.js 驱动（CJS 入口返回 Promise 化的 init 结果） */
 async function loadSqliteDriver(): Promise<unknown> {
-  const mod = loadDriver('sqlite');
-  // sql.js CJS 入口 exports 一个函数，调用后返回 { Database }
-  if (typeof mod === 'function') {
-    return (mod as () => Promise<unknown>)();
+  try {
+    const mod = loadDriver('sqlite');
+    // sql.js CJS 入口 exports 一个函数，调用后返回 { Database }
+    if (typeof mod === 'function') {
+      return (mod as () => Promise<unknown>)();
+    }
+    return mod;
+  } catch (error) {
+    throw new Error(
+      `SQLite 驱动加载失败：${error instanceof Error ? error.message : String(error)}。请确认 sql.js 已正确安装（WASM 文件需与主模块同目录）。`,
+      { cause: error }
+    );
   }
-  return mod;
 }
 
 /** 把内存数据库写回文件 */

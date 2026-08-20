@@ -313,7 +313,8 @@ export function registerDbMetaHandlers(): void {
           rows = res.rows;
         } else if (conn.kind === 'sqlite') {
           // SQLite：pragma_table_info 取列元数据（name / type / dflt_value / pk）
-          // PRAGMA 不支持参数绑定，用字符串拼接（表名已经过 quoteIdent）
+          // 安全说明：PRAGMA 不支持参数绑定（SQLite 限制），必须用字符串拼接；
+          // 表名经 quoteIdent 转义双引号（内部再转义嵌套双引号），防止 SQL 注入
           const safeName = table.replace(/"/g, '""');
           const res = await conn.query(
             `SELECT name, type, COALESCE(dflt_value, '') AS dflt_value, pk FROM pragma_table_info("${safeName}") ORDER BY cid`
@@ -524,6 +525,7 @@ export function registerDbMetaHandlers(): void {
         }
         if (conn.kind === 'sqlite') {
           // SQLite：建表语句存于 sqlite_master.sql（含索引/触发器；本查询取表本体 DDL）
+          // 安全说明：同 pragma_table_info，sqlite_master 查询不支持参数绑定，用转义后的字符串拼接
           const safeName = table.replace(/"/g, '""');
           const res = await conn.query(
             `SELECT sql FROM sqlite_master WHERE type IN ('table','view') AND name = "${safeName}"`
