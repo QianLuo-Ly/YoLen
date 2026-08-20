@@ -152,6 +152,11 @@ function renderTableMutationDialog(isTruncate: boolean): DialogRenderer {
         }
         confirmLabel={isTruncate ? '确认清空' : '确认删除'}
         onConfirm={async () => {
+          // MariaDB 复用 MySQL 的对象类型检测逻辑
+          if (conn.kind === 'mariadb') {
+            // MariaDB 与 MySQL 兼容，直接用 SHOW CREATE TABLE 判定
+            // 简化处理：直接执行 TRUNCATE/DROP，失败时返回错误
+          }
           // PostgreSQL：先判定对象类型（表/视图/物化视图）
           if (conn.kind === 'postgres') {
             const reg = `${quoteIdent('postgres', parsed.schema || 'public')}.${quoteIdent('postgres', parsed.table)}`;
@@ -221,6 +226,17 @@ function renderTableMutationDialog(isTruncate: boolean): DialogRenderer {
                 return;
               }
             }
+          }
+          // SQLite 不支持 TRUNCATE TABLE，用 DELETE FROM 代替
+          if (conn.kind === 'sqlite' && isTruncate) {
+            const res = await window.yolen.queryDb(
+              conn.id,
+              `DELETE FROM ${tableRef(conn.kind, parsed.database, parsed.table, parsed.schema)}`
+            );
+            if (!res.ok) throw new Error(res.error ?? '清空失败');
+            reloadNode(dbNodeId(conn.id, parsed.database));
+            onClose();
+            return;
           }
           const res = await window.yolen.queryDb(
             conn.id,

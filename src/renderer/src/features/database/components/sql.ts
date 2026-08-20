@@ -1,7 +1,14 @@
 import type { DbKind } from '@shared/types';
 
 /** 支持 SQL 控制台的数据库类型（mongo/es/redis 走各自的 JSON filter / 命令 / DSL 视图） */
-export const SQL_CONSOLE_KINDS = new Set<DbKind>(['mysql', 'postgres', 'mssql', 'clickhouse']);
+export const SQL_CONSOLE_KINDS = new Set<DbKind>([
+  'mysql',
+  'mariadb',
+  'postgres',
+  'mssql',
+  'clickhouse',
+  'sqlite'
+]);
 
 /**
  * SQL 字符串字面量转义（企业级：按数据库类型处理）。
@@ -41,11 +48,15 @@ export { quoteIdent } from '@shared/utils';
  * 不依赖当前 USE 状态（schema 缺省为 dbo）。
  */
 export function tableRef(kind: DbKind, database: string, table: string, schema?: string): string {
-  if (kind === 'mysql' || kind === 'clickhouse') {
+  if (kind === 'mysql' || kind === 'mariadb' || kind === 'clickhouse') {
     return `${quoteIdent(kind, database)}.${quoteIdent(kind, table)}`;
   }
   if (kind === 'mssql') {
     return `${quoteIdent(kind, database)}.${quoteIdent(kind, schema || 'dbo')}.${quoteIdent(kind, table)}`;
+  }
+  // SQLite 无库/schema 概念（固定 main），表引用仅表名
+  if (kind === 'sqlite') {
+    return quoteIdent(kind, table);
   }
   return `${quoteIdent(kind, schema || 'public')}.${quoteIdent(kind, table)}`;
 }

@@ -10,11 +10,14 @@ export interface ParsedConnectionString {
   password: string;
   /** 是否启用 SSL（PG 的 sslmode/ssl 参数；ClickHouse 的 clicks:// 或 ssl 参数；未指定为 undefined） */
   ssl?: boolean;
+  /** 文件型数据库路径（SQLite jdbc:sqlite:...） */
+  filePath?: string;
 }
 
 /** 支持的连接串协议 → 数据库类型 */
 const SCHEME_RE: Array<[RegExp, DbKind]> = [
   [/^jdbc:mysql:\/\//i, 'mysql'],
+  [/^jdbc:mariadb:\/\//i, 'mariadb'],
   [/^jdbc:postgres(?:ql)?:\/\//i, 'postgres'],
   [/^rediss?:\/\//i, 'redis'],
   [/^mongodb(?:\+srv)?:\/\//i, 'mongodb'],
@@ -23,7 +26,9 @@ const SCHEME_RE: Array<[RegExp, DbKind]> = [
   [/^jdbc:clickhouse:\/\//i, 'clickhouse'],
   [/^clickhouse:\/\//i, 'clickhouse'],
   [/^clicks:\/\//i, 'clickhouse'],
-  [/^https?:\/\//i, 'es']
+  [/^https?:\/\//i, 'es'],
+  // SQLite JDBC 连接串：jdbc:sqlite:/path/to/db（无协议 URL 格式，直接文件路径）
+  [/^jdbc:sqlite:/i, 'sqlite']
 ];
 
 /**
@@ -92,6 +97,20 @@ export function parseConnectionString(input: string): ParsedConnectionString | n
   // SQL Server JDBC 走分号参数格式（独立分支）
   if (/^jdbc:sqlserver:\/\//i.test(s)) {
     return parseSqlServer(s);
+  }
+  // SQLite JDBC：jdbc:sqlite:/path/to/db（文件路径，无 host/port）
+  if (/^jdbc:sqlite:/i.test(s)) {
+    const filePath = s.replace(/^jdbc:sqlite:/i, '').trim();
+    return {
+      kind: 'sqlite',
+      host: '',
+      port: 0,
+      database: '',
+      user: '',
+      password: '',
+      ssl: undefined,
+      filePath
+    };
   }
   for (const [re, kind] of SCHEME_RE) {
     if (!re.test(s)) continue;

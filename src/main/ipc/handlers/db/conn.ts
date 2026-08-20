@@ -12,9 +12,11 @@ import { createMongoConnection } from './connMongo';
 import { createMssqlConnection } from './connMssql';
 import { createRedisConnection } from './connRedis';
 import { createClickhouseConnection } from './connClickhouse';
+import { createSqliteConnection } from './connSqlite';
 
 export async function createConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
-  if (config.kind === 'mysql') {
+  // MariaDB 协议与 MySQL 兼容，复用 mysql2 连接逻辑
+  if (config.kind === 'mysql' || config.kind === 'mariadb') {
     const driver = loadDriver('mysql') as {
       createConnection: (opts: Record<string, unknown>) => Promise<{
         end: () => Promise<void>;
@@ -45,7 +47,7 @@ export async function createConnection(config: DbConnectionConfig): Promise<Acti
       void disconnect(config.id);
     });
     return {
-      kind: 'mysql',
+      kind: config.kind,
       host: config.host,
       port: config.port,
       user: config.user,
@@ -83,6 +85,7 @@ export async function createConnection(config: DbConnectionConfig): Promise<Acti
   if (config.kind === 'es') return createEsConnection(config);
   if (config.kind === 'mssql') return createMssqlConnection(config);
   if (config.kind === 'clickhouse') return createClickhouseConnection(config);
+  if (config.kind === 'sqlite') return createSqliteConnection(config);
 
   // PostgreSQL 专用分支（显式守卫：后续新增类型不得误走 pg 连接逻辑）
   if (config.kind !== 'postgres') {

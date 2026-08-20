@@ -24,13 +24,17 @@ export interface DriverSpec {
 export const DB_DRIVERS: Record<DbKind, DriverSpec> = {
   // mysql2 主入口是回调风格（query 不返回 Promise），必须走 /promise 子路径
   mysql: { package: 'mysql2', version: '^3.23.2', entry: 'mysql2/promise' },
+  // MariaDB 协议与 MySQL 兼容，复用同一 mysql2 驱动；entry 也走 /promise
+  mariadb: { package: 'mysql2', version: '^3.23.2', entry: 'mysql2/promise' },
   postgres: { package: 'pg', version: '^8.22.0' },
   redis: { package: 'ioredis', version: '^6.0.0' },
   mongodb: { package: 'mongodb', version: '^7.5.0' },
   es: { package: '@elastic/elasticsearch', version: '^9.5.0' },
   mssql: { package: 'mssql', version: '^12.7.0' },
   // 官方 Node.js 客户端（HTTP 接口 8123；版本范围与 package.json devDependencies 同步维护）
-  clickhouse: { package: '@clickhouse/client', version: '^1.10.0' }
+  clickhouse: { package: '@clickhouse/client', version: '^1.10.0' },
+  // SQLite：纯 JS/WASM 实现（避免原生绑定在 Electron 主进程运行时直装下的 ABI 问题）
+  sqlite: { package: 'sql.js', version: '^1.12.0' }
 };
 
 /**

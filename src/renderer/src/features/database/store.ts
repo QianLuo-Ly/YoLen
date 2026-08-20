@@ -106,11 +106,13 @@ export function notifyDriversChanged(): void {
 export const DEFAULT_PORTS: Record<DbKind, number> = {
   mssql: dbKindMeta('mssql').defaultPort,
   mysql: dbKindMeta('mysql').defaultPort,
+  mariadb: dbKindMeta('mariadb').defaultPort,
   postgres: dbKindMeta('postgres').defaultPort,
   redis: dbKindMeta('redis').defaultPort,
   mongodb: dbKindMeta('mongodb').defaultPort,
   es: dbKindMeta('es').defaultPort,
-  clickhouse: dbKindMeta('clickhouse').defaultPort
+  clickhouse: dbKindMeta('clickhouse').defaultPort,
+  sqlite: dbKindMeta('sqlite').defaultPort
 };
 
 /** 连接配置读取规范化：旧版单值 database → databases 数组迁移 */
@@ -238,10 +240,10 @@ export function createBlankConfig(
     id: createConnectionId(),
     name: '',
     kind,
-    host: 'localhost',
+    host: meta.fileBased ? '' : 'localhost',
     port: meta.defaultPort,
     user: meta.needsUser
-      ? kind === 'mysql'
+      ? kind === 'mysql' || kind === 'mariadb'
         ? 'root'
         : kind === 'postgres'
           ? 'postgres'
@@ -251,6 +253,7 @@ export function createBlankConfig(
       : '',
     password: '',
     databases: [],
+    filePath: meta.fileBased ? '' : undefined,
     ...init
   };
 }

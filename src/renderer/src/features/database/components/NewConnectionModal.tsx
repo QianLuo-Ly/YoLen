@@ -84,6 +84,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       user: parsed.user,
       password: parsed.password,
       databases: parsed.database ? [parsed.database] : prev.databases,
+      filePath: parsed.filePath ?? prev.filePath,
       // PG/MSSQL/ClickHouse 连接串带 SSL 参数时自动勾选（PG 用 sslmode/ssl，MSSQL 用 encrypt，
       // ClickHouse 用 clicks:// 或 ssl 参数；其余类型不覆盖已有设置）
       ssl:
@@ -185,82 +186,102 @@ export function NewConnectionModal({ onClose, initial }: Props) {
             onChange={(e) => update({ name: e.target.value })}
           />
         </FormField>
-        {/* 主机 | 端口 */}
-        <div className="setting-fields">
-          <FormField label="主机">
-            <input
-              className="text-input"
-              value={config.host}
-              placeholder="localhost"
-              spellCheck={false}
-              onChange={(e) => update({ host: e.target.value })}
-            />
-          </FormField>
-          <FormField label="端口">
-            <input
-              type="number"
-              className="text-input"
-              value={config.port}
-              min={1}
-              max={65535}
-              onChange={(e) => update({ port: Number(e.target.value) || 0 })}
-            />
-          </FormField>
-        </div>
-        {/* 用户名 | 密码 */}
-        <div className="setting-fields">
-          {meta.needsUser && (
-            <FormField label="用户名">
+        {/* 文件型数据库（SQLite）用文件路径，其余类型展示主机/端口 */}
+        {meta.fileBased ? (
+          <>
+            <FormField label="文件路径">
               <input
                 className="text-input"
-                value={config.user}
-                placeholder={meta.userPlaceholder}
+                value={config.filePath ?? ''}
+                placeholder="如 /path/to/data.db 或 C:\Users\...\data.db"
                 spellCheck={false}
-                onChange={(e) => update({ user: e.target.value })}
+                onChange={(e) => update({ filePath: e.target.value })}
               />
             </FormField>
-          )}
-          <FormField
-            label={isEdit ? '密码（留空保持不变）' : meta.needsPassword ? '密码' : '密码（可选）'}
-          >
-            <input
-              type="password"
-              className="text-input"
-              value={config.password}
-              placeholder={
-                isEdit ? '留空保持不变' : meta.needsPassword ? '••••••••' : '留空表示无认证'
-              }
-              autoComplete="new-password"
-              onChange={(e) => update({ password: e.target.value })}
-            />
-          </FormField>
-        </div>
-        {/* 数据库（Redis = db 编号；ES 无库概念） */}
-        {kind !== 'es' && (
-          <FormField label={kind === 'redis' ? 'DB 编号' : '数据库'}>
-            <input
-              className="text-input"
-              value={config.databases[0] ?? ''}
-              placeholder={
-                kind === 'redis' ? 'db 编号（0-15，留空默认 0）' : '数据库名（可选，可稍后多选）'
-              }
-              spellCheck={false}
-              onChange={(e) => update({ databases: e.target.value ? [e.target.value] : [] })}
-            />
-          </FormField>
-        )}
-        {/* SSL 开关（PostgreSQL / ClickHouse）：云端实例常强制 SSL，开启后自签名证书也放行（ClickHouse 走 HTTPS 8443） */}
-        {(kind === 'postgres' || kind === 'clickhouse') && (
-          <FormField label="SSL">
-            <label className="form-check">
-              <input
-                type="checkbox"
-                checked={Boolean(config.ssl)}
-                onChange={(e) => update({ ssl: e.target.checked })}
-              />
-              <span>启用 SSL（允许自签名证书）</span>
-            </label>
-          </FormField>
+            <p className="modal-confirm-text">
+              SQLite 文件型数据库：连接时指定 .db 文件路径；若文件不存在，首次写入后自动创建。
+            </p>
+          </>
+        ) : (
+          <>
+            {/* 主机 | 端口 */}
+            <div className="setting-fields">
+              <FormField label="主机">
+                <input
+                  className="text-input"
+                  value={config.host}
+                  placeholder="localhost"
+                  spellCheck={false}
+                  onChange={(e) => update({ host: e.target.value })}
+                />
+              </FormField>
+              <FormField label="端口">
+                <input
+                  type="number"
+                  className="text-input"
+                  value={config.port}
+                  min={1}
+                  max={65535}
+                  onChange={(e) => update({ port: Number(e.target.value) || 0 })}
+                />
+              </FormField>
+            </div>
+            {/* 用户名 | 密码 */}
+            <div className="setting-fields">
+              {meta.needsUser && (
+                <FormField label="用户名">
+                  <input
+                    className="text-input"
+                    value={config.user}
+                    placeholder={meta.userPlaceholder}
+                    spellCheck={false}
+                    onChange={(e) => update({ user: e.target.value })}
+                  />
+                </FormField>
+              )}
+              <FormField
+                label={isEdit ? '密码（留空保持不变）' : meta.needsPassword ? '密码' : '密码（可选）'}
+              >
+                <input
+                  type="password"
+                  className="text-input"
+                  value={config.password}
+                  placeholder={
+                    isEdit ? '留空保持不变' : meta.needsPassword ? '••••••••' : '留空表示无认证'
+                  }
+                  autoComplete="new-password"
+                  onChange={(e) => update({ password: e.target.value })}
+                />
+              </FormField>
+            </div>
+            {/* 数据库（Redis = db 编号；ES 无库概念） */}
+            {kind !== 'es' && (
+              <FormField label={kind === 'redis' ? 'DB 编号' : '数据库'}>
+                <input
+                  className="text-input"
+                  value={config.databases[0] ?? ''}
+                  placeholder={
+                    kind === 'redis' ? 'db 编号（0-15，留空默认 0）' : '数据库名（可选，可稍后多选）'
+                  }
+                  spellCheck={false}
+                  onChange={(e) => update({ databases: e.target.value ? [e.target.value] : [] })}
+                />
+              </FormField>
+            )}
+            {/* SSL 开关（PostgreSQL / ClickHouse）：云端实例常强制 SSL，开启后自签名证书也放行（ClickHouse 走 HTTPS 8443） */}
+            {(kind === 'postgres' || kind === 'clickhouse') && (
+              <FormField label="SSL">
+                <label className="form-check">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.ssl)}
+                    onChange={(e) => update({ ssl: e.target.checked })}
+                  />
+                  <span>启用 SSL（允许自签名证书）</span>
+                </label>
+              </FormField>
+            )}
+          </>
         )}
 
         {testResult && (

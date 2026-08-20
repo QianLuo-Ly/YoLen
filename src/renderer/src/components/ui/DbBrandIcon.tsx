@@ -2,6 +2,8 @@ import type { DbKind } from '@shared/types';
 import { useTheme } from '@/providers/ThemeProvider';
 import sqlServerLogo from '@/assets/db-logos/sqlServer.svg';
 import elasticLogo from '@/assets/db-logos/elasticsearch.svg';
+import mariadbLogo from '@/assets/db-logos/mariadb.svg';
+import mariadbDarkLogo from '@/assets/db-logos/mariadb_dark.svg';
 import mysqlLogo from '@/assets/db-logos/mysql.svg';
 import mysqlDarkLogo from '@/assets/db-logos/mysql_dark.svg';
 import postgresqlLogo from '@/assets/db-logos/postgresql.svg';
@@ -10,6 +12,8 @@ import redisLogo from '@/assets/db-logos/redis.svg';
 import redisDarkLogo from '@/assets/db-logos/redis_dark.svg';
 import mongoLogo from '@/assets/db-logos/mongoDB.svg';
 import clickHouseLogo from '@/assets/db-logos/clickHouse.svg';
+import sqliteLogo from '@/assets/db-logos/sqlite.svg';
+import sqliteDarkLogo from '@/assets/db-logos/sqlite_dark.svg';
 
 /**
  * 数据库品牌图标（DataGrip providers 图标集，正式采用）
@@ -22,18 +26,22 @@ import clickHouseLogo from '@/assets/db-logos/clickHouse.svg';
 const LOGOS: Record<DbKind, string> = {
   mssql: sqlServerLogo,
   mysql: mysqlLogo,
+  mariadb: mariadbLogo,
   postgres: postgresqlLogo,
   redis: redisLogo,
   mongodb: mongoLogo,
   es: elasticLogo,
-  clickhouse: clickHouseLogo
+  clickhouse: clickHouseLogo,
+  sqlite: sqliteLogo
 };
 
-/** 深色主题变体（仅 mysql / postgresql / redis 有官方 _dark 图标，其余固定品牌色两种主题通用） */
+/** 深色主题变体（仅 mysql / mariadb / postgresql / redis / sqlite 有 _dark 图标，其余固定品牌色两种主题通用） */
 const DARK_LOGOS: Partial<Record<DbKind, string>> = {
   mysql: mysqlDarkLogo,
+  mariadb: mariadbDarkLogo,
   postgres: postgresqlDarkLogo,
-  redis: redisDarkLogo
+  redis: redisDarkLogo,
+  sqlite: sqliteDarkLogo
 };
 
 interface Props {

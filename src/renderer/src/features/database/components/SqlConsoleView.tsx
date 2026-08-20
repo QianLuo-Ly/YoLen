@@ -156,9 +156,9 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
     return map;
   }, [connectionId, kind, dbSel, schemaSel, isRelational]);
 
-  // SQL 方言：MySQL / PostgreSQL / SQL Server（T-SQL）/ 其余回退标准 SQL（ClickHouse 无专属方言）
+  // SQL 方言：MySQL / MariaDB / PostgreSQL / SQL Server（T-SQL）/ 其余回退标准 SQL（ClickHouse 无专属方言，SQLite 用标准 SQL）
   const dialect =
-    kind === 'mysql'
+    kind === 'mysql' || kind === 'mariadb'
       ? MySQL
       : kind === 'postgres'
         ? PostgreSQL
@@ -175,6 +175,8 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
     const db = dbSel.trim();
     const schema = schemaSel.trim();
     if (!db && !schema) return { sql: null };
+    // SQLite 无跨库概念（文件即数据库），无需切库
+    if (kind === 'sqlite') return { sql: null };
     if (kind === 'postgres') {
       // PG 连接固定单库：跨库无法切换（提示不阻断——可写全限定名执行）
       const bound = conn?.databases?.[0];
@@ -196,7 +198,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
     // ClickHouse 的 USE 依赖会话（session_id 由 consoleId 派生）；无会话时不切换
     // （正常路径 ModuleContent 恒传 consoleId，此分支仅为组件被误用时兜底）
     if (kind === 'clickhouse' && !consoleId) return { sql: null };
-    // MySQL / ClickHouse：会话内 USE（mysql 单连接持久；clickhouse 依赖标签级 session_id）
+    // MySQL / MariaDB / ClickHouse：会话内 USE（mysql 单连接持久；clickhouse 依赖标签级 session_id）
     return { sql: `USE ${quoteIdent(kind, db)}` };
   }, [kind, dbSel, schemaSel, isRelational, conn, consoleId]);
 

@@ -69,6 +69,7 @@
     "pg": "^8.22.0",
     "prettier": "^3.9.6",
     "simple-icons": "^16.28.0",
+    "sql.js": "^1.12.0",
     "stompit": "^1.0.0",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.66.0",

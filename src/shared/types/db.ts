@@ -1,5 +1,14 @@
 /** 数据库类型 */
-export type DbKind = 'mysql' | 'postgres' | 'redis' | 'mongodb' | 'es' | 'mssql' | 'clickhouse';
+export type DbKind =
+  | 'mysql'
+  | 'mariadb'
+  | 'postgres'
+  | 'redis'
+  | 'mongodb'
+  | 'es'
+  | 'mssql'
+  | 'clickhouse'
+  | 'sqlite';
 
 /** 数据库类型元数据（连接表单 / 驱动下载 / 默认端口，主进程与渲染层共用） */
 export interface DbKindMeta {
@@ -20,6 +29,8 @@ export interface DbKindMeta {
   namePlaceholder: string;
   /** 连接卡片描述 */
   description: string;
+  /** 是否为文件型数据库（SQLite：用文件路径而非 host/port 连接，表单切换为路径输入） */
+  fileBased?: boolean;
 }
 
 /** 全部支持类型（MySQL → PG → SQL Server → ClickHouse → Redis → MongoDB → ES） */
@@ -33,6 +44,18 @@ export const DB_KINDS: DbKindMeta[] = [
     needsPassword: true,
     userPlaceholder: 'root',
     namePlaceholder: 'MySQL 连接',
+    description: '端口 3306'
+  },
+  {
+    kind: 'mariadb',
+    // MariaDB 与 MySQL 协议兼容，后端复用 mysql2 驱动与全部 mysql 链路，仅 UI 品牌区分
+    label: 'MariaDB',
+    defaultPort: 3306,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'root',
+    namePlaceholder: 'MariaDB 连接',
     description: '端口 3306'
   },
   {
@@ -103,6 +126,19 @@ export const DB_KINDS: DbKindMeta[] = [
     userPlaceholder: '（可选）',
     namePlaceholder: 'Elasticsearch 连接',
     description: '端口 9200'
+  },
+  {
+    kind: 'sqlite',
+    // 文件型数据库：无 host/port，连接配置用 filePath；关系型视图（SQL 控制台 / 表数据）全复用
+    label: 'SQLite',
+    defaultPort: 0,
+    needsDriver: true,
+    needsUser: false,
+    needsPassword: false,
+    userPlaceholder: '（不需要）',
+    namePlaceholder: 'SQLite 连接',
+    description: '文件型数据库',
+    fileBased: true
   }
 ];
 
@@ -142,6 +178,8 @@ export interface DbConnectionConfig {
   schemas?: Record<string, string[]>;
   /** 是否启用 SSL（PostgreSQL / SQL Server / ClickHouse：自签名证书也放行，兼容云端强制 SSL 的实例） */
   ssl?: boolean;
+  /** 文件型数据库路径（SQLite：连接配置核心字段，代替 host/port） */
+  filePath?: string;
 }
 
 /** 连接测试 / 建立连接的结果 */

@@ -153,9 +153,11 @@ export default function ModuleContent({
           )}
           {(!kind ||
             kind === 'mysql' ||
+            kind === 'mariadb' ||
             kind === 'postgres' ||
             kind === 'mssql' ||
-            kind === 'clickhouse') && (
+            kind === 'clickhouse' ||
+            kind === 'sqlite') && (
             <TableDataView
               key={activeTab.id}
               connectionId={activeTab.connId}

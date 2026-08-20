@@ -10,6 +10,7 @@ import type { KeyValuePair } from './types';
 export function quoteIdent(kind: DbKind, name: string): string {
   if (kind === 'mysql' || kind === 'clickhouse') return `\`${name.replace(/`/g, '``')}\``;
   if (kind === 'mssql') return `[${name.replace(/]/g, ']]')}]`;
+  // SQLite / PostgreSQL 用双引号包裹标识符（SQLite 也兼容反引号，双引号更符合标准 SQL）
   return `"${name.replace(/"/g, '""')}"`;
 }
 

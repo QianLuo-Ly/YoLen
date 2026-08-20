@@ -73,12 +73,19 @@ export const databaseModule: ModuleMeta = {
   items: [],
   getDynamicItems: () => {
     // 状态点反映「实际已建立」的连接池（多连接可同时在线），不再受「当前连接」单点语义限制
-    return loadConnections().map((c) => ({
-      id: c.id,
-      name: c.name,
-      status: isDbConnectedLocal(c.id) ? ('online' as const) : ('offline' as const),
-      description: `${c.user}@${c.host}:${c.port}/${c.databases.length ? c.databases.join('、') : '(未选库)'}`
-    }));
+    return loadConnections().map((c) => {
+      // SQLite 文件型数据库：侧栏描述用文件路径（无 user@host:port 概念）
+      const description =
+        c.kind === 'sqlite'
+          ? (c.filePath || '(未指定文件)')
+          : `${c.user}@${c.host}:${c.port}/${c.databases.length ? c.databases.join('、') : '(未选库)'}`;
+      return {
+        id: c.id,
+        name: c.name,
+        status: isDbConnectedLocal(c.id) ? ('online' as const) : ('offline' as const),
+        description
+      };
+    });
   },
   subscribeItems: (listener) => {
     // 连接配置变更 + 连接池状态变更都触发侧栏刷新（状态点多连接联动）
@@ -217,7 +224,10 @@ export const databaseModule: ModuleMeta = {
         items.push({ label: '新建 SQL 控制台', onSelect: () => openSqlConsole(conn.id) });
       }
       items.push(
-        { label: '新建数据库', kind: 'dialog', dialogKey: 'create-db' },
+        // SQLite 文件即数据库，无需"新建数据库"操作
+        ...(conn.kind !== 'sqlite'
+          ? [{ label: '新建数据库', kind: 'dialog' as const, dialogKey: 'create-db' }]
+          : []),
         // 驱动未安装时可从此处直接下载（已安装则置灰）
         {
           label: driverInstalled ? '驱动已就绪' : '下载驱动',
@@ -276,7 +286,10 @@ export const databaseModule: ModuleMeta = {
           label: '新建 SQL 控制台',
           onSelect: () => openSqlConsole(c.id, dbName)
         },
-        { label: '删除数据库', danger: true, kind: 'dialog', dialogKey: 'delete-db' }
+        // SQLite 文件即库，无需删除数据库操作
+        ...(c.kind !== 'sqlite'
+          ? [{ label: '删除数据库', danger: true, kind: 'dialog' as const, dialogKey: 'delete-db' }]
+          : [])
       ];
     }
     // schema 节点（PostgreSQL / SQL Server）：右键新建控制台并绑定该 schema
@@ -308,9 +321,11 @@ export const databaseModule: ModuleMeta = {
       // mysql / postgres / mssql / clickhouse 表节点（mssql 含视图，删除时按对象类型判定 DROP TABLE/VIEW）
       if (
         c.kind === 'mysql' ||
+        c.kind === 'mariadb' ||
         c.kind === 'postgres' ||
         c.kind === 'mssql' ||
-        c.kind === 'clickhouse'
+        c.kind === 'clickhouse' ||
+        c.kind === 'sqlite'
       ) {
         return [
           { label: '清空表', danger: true, kind: 'dialog', dialogKey: 'truncate-table' },
@@ -329,7 +344,9 @@ export const databaseModule: ModuleMeta = {
   ),
   // 侧栏节点右侧操作按钮：连接节点 = 选库；PG/mssql 库节点 = 选 schema（其余节点不显示）
   renderItemAction: (item) => {
-    if (loadConnection(item.id)) return <PickDbButton connId={item.id} />;
+    const conn = loadConnection(item.id);
+    // SQLite 文件即数据库，无需选库按钮
+    if (conn && conn.kind !== 'sqlite') return <PickDbButton connId={item.id} />;
     if (item.id.startsWith('db|')) {
       const [, connId, database] = item.id.split('|');
       const c = connId ? loadConnection(connId) : undefined;

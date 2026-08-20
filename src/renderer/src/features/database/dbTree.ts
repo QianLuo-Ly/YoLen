@@ -27,7 +27,14 @@ export function parseTableEntries(
   kind: DbKind,
   items: string[]
 ): { schema: string; table: string }[] {
-  if (kind === 'mysql' || kind === 'clickhouse' || kind === 'mongodb' || kind === 'redis') {
+  if (
+    kind === 'mysql' ||
+    kind === 'mariadb' ||
+    kind === 'clickhouse' ||
+    kind === 'mongodb' ||
+    kind === 'redis' ||
+    kind === 'sqlite'
+  ) {
     return items.map((t) => ({ schema: '', table: t }));
   }
   return items.map((t) => {

@@ -28,7 +28,7 @@ export function registerDbMetaHandlers(): void {
         if (conn.listDatabases) {
           return { ok: true, items: await conn.listDatabases() };
         }
-        if (conn.kind === 'mysql') {
+        if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
           const res = await conn.query('SHOW DATABASES');
           // 过滤系统库（information_schema/mysql/performance_schema/sys），与 pg/mssql 一致；
           // 大小写不敏感匹配（MySQL 系统库名恒为小写，防御自定义大小写变体）
@@ -68,8 +68,8 @@ export function registerDbMetaHandlers(): void {
         if (conn.listTables) {
           return { ok: true, items: await conn.listTables(database) };
         }
-        if (conn.kind === 'mysql') {
-          const res = await conn.query(`SHOW TABLES FROM ${quoteIdent('mysql', database)}`);
+        if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
+          const res = await conn.query(`SHOW TABLES FROM ${quoteIdent(conn.kind, database)}`);
           return { ok: true, items: res.rows.map((r) => String(Object.values(r)[0])) };
         }
         if (conn.kind !== 'postgres') {
@@ -198,18 +198,20 @@ export function registerDbMetaHandlers(): void {
     ): Promise<DbFieldsResult> => {
       const conn = connections.get(id);
       if (!conn) return { ok: false, fields: [], error: '连接未建立' };
-      // 非关系型无字段元数据概念
+      // 非关系型无字段元数据概念；SQLite 字段走下方独立分支
       if (
         conn.kind !== 'mysql' &&
+        conn.kind !== 'mariadb' &&
         conn.kind !== 'postgres' &&
         conn.kind !== 'mssql' &&
-        conn.kind !== 'clickhouse'
+        conn.kind !== 'clickhouse' &&
+        conn.kind !== 'sqlite'
       ) {
         return { ok: true, fields: [] };
       }
       try {
         let rows: Record<string, unknown>[] = [];
-        if (conn.kind === 'mysql') {
+        if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
           const res = await conn.query(
             `SHOW FULL COLUMNS FROM ${quoteIdent('mysql', database)}.${quoteIdent('mysql', table)}`
           );
@@ -309,6 +311,14 @@ export function registerDbMetaHandlers(): void {
             [schemaName, table]
           );
           rows = res.rows;
+        } else if (conn.kind === 'sqlite') {
+          // SQLite：pragma_table_info 取列元数据（name / type / dflt_value / pk）
+          // PRAGMA 不支持参数绑定，用字符串拼接（表名已经过 quoteIdent）
+          const safeName = table.replace(/"/g, '""');
+          const res = await conn.query(
+            `SELECT name, type, COALESCE(dflt_value, '') AS dflt_value, pk FROM pragma_table_info("${safeName}") ORDER BY cid`
+          );
+          rows = res.rows;
         } else if (conn.kind === 'clickhouse') {
           // ClickHouse：system.columns 取列元数据（类型/注释/主键标记/默认表达式）。
           // 默认表达式列（DEFAULT/MATERIALIZED/ALIAS）由服务器生成，新增行无需填写（视同自增列）
@@ -328,9 +338,13 @@ export function registerDbMetaHandlers(): void {
         }
         const fields: DbFieldInfo[] = rows.map((r) => {
           // PG/mssql SQL 别名为 is_primary（PG 返回 boolean / mssql 返回 1-0），MySQL 用 Key=PRI 标记
+          // SQLite 的 pk 为数字 0/1/2...（联合主键递增），非 0 即主键列
+          const sqlitePk = Number(r['pk'] ?? 0);
           const isPrimary =
-            r['is_primary'] != null ? Boolean(r['is_primary']) : String(r['Key'] ?? '') === 'PRI';
-          const rawOrder = r['primary_order'] ?? r['__pk_order'];
+            r['is_primary'] != null
+              ? Boolean(r['is_primary'])
+              : sqlitePk > 0 || String(r['Key'] ?? '') === 'PRI';
+          const rawOrder = r['primary_order'] ?? r['__pk_order'] ?? (isPrimary ? sqlitePk : undefined);
           const primaryOrder = rawOrder != null && rawOrder !== '' ? Number(rawOrder) : undefined;
           // 自增列判定：PG identity（YES）/ 序列默认值；SQL Server is_identity（bit 可能为 true/1/'1'）；MySQL Extra 含 auto_increment；
           // ClickHouse default_kind 非空（DEFAULT/MATERIALIZED/ALIAS）→ 服务器生成列，新增行无需填写
@@ -375,18 +389,20 @@ export function registerDbMetaHandlers(): void {
     ): Promise<DbTableCommentResult> => {
       const conn = connections.get(id);
       if (!conn) return { ok: false, comment: '', error: '连接未建立' };
-      // 非关系型无表注释概念
+      // 非关系型无表注释概念；SQLite 走下方独立分支
       if (
         conn.kind !== 'mysql' &&
+        conn.kind !== 'mariadb' &&
         conn.kind !== 'postgres' &&
         conn.kind !== 'mssql' &&
-        conn.kind !== 'clickhouse'
+        conn.kind !== 'clickhouse' &&
+        conn.kind !== 'sqlite'
       ) {
         return { ok: true, comment: '' };
       }
       try {
         let comment: string;
-        if (conn.kind === 'mysql') {
+        if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
           const res = await conn.query(
             `SELECT TABLE_COMMENT AS comment FROM information_schema.TABLES
              WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
@@ -414,6 +430,9 @@ export function registerDbMetaHandlers(): void {
             [database, table]
           );
           comment = String(res.rows[0]?.['comment'] ?? '');
+        } else if (conn.kind === 'sqlite') {
+          // SQLite 无表注释概念
+          comment = '';
         } else {
           const res = await conn.query(
             `SELECT COALESCE(obj_description((quote_ident($1) || '.' || quote_ident($2))::regclass, ''), '') AS comment`,
@@ -439,19 +458,21 @@ export function registerDbMetaHandlers(): void {
     ): Promise<DbDdlResult> => {
       const conn = connections.get(id);
       if (!conn) return { ok: false, sql: '', error: '连接未建立' };
-      // 非关系型无 DDL 概念
+      // 非关系型无 DDL 概念；SQLite 走下方独立分支
       if (
         conn.kind !== 'mysql' &&
+        conn.kind !== 'mariadb' &&
         conn.kind !== 'postgres' &&
         conn.kind !== 'mssql' &&
-        conn.kind !== 'clickhouse'
+        conn.kind !== 'clickhouse' &&
+        conn.kind !== 'sqlite'
       ) {
         return { ok: true, sql: '' };
       }
       try {
-        if (conn.kind === 'mysql') {
+        if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
           const res = await conn.query(
-            `SHOW CREATE TABLE ${quoteIdent('mysql', database)}.${quoteIdent('mysql', table)}`
+            `SHOW CREATE TABLE ${quoteIdent(conn.kind, database)}.${quoteIdent(conn.kind, table)}`
           );
           const create = res.rows[0]?.['Create Table'] ?? res.rows[0]?.['Create View'];
           if (typeof create !== 'string') {
@@ -496,6 +517,18 @@ export function registerDbMetaHandlers(): void {
             `SHOW CREATE TABLE ${quoteIdent('clickhouse', database)}.${quoteIdent('clickhouse', table)}`
           );
           const create = res.rows[0]?.['statement'] ?? res.rows[0]?.['create_table_query'];
+          if (typeof create !== 'string') {
+            return { ok: false, sql: '', error: '未获取到建表语句' };
+          }
+          return { ok: true, sql: `${create};` };
+        }
+        if (conn.kind === 'sqlite') {
+          // SQLite：建表语句存于 sqlite_master.sql（含索引/触发器；本查询取表本体 DDL）
+          const safeName = table.replace(/"/g, '""');
+          const res = await conn.query(
+            `SELECT sql FROM sqlite_master WHERE type IN ('table','view') AND name = "${safeName}"`
+          );
+          const create = res.rows[0]?.['sql'];
           if (typeof create !== 'string') {
             return { ok: false, sql: '', error: '未获取到建表语句' };
           }
