@@ -13,7 +13,7 @@ export const SQL_CONSOLE_KINDS = new Set<DbKind>([
 /**
  * SQL 字符串字面量转义（企业级：按数据库类型处理）。
  * - 通用（PG 等，standard_conforming_strings=on）：单引号双写（''），反斜杠是字面量不转义；
- * - MySQL：'' 双写 + 反斜杠双写——反斜杠是转义符，`\` 可中和 '' 转义导致注入
+ * - MySQL / MariaDB：'' 双写 + 反斜杠双写——反斜杠是转义符，`\` 可中和 '' 转义导致注入
  *   （如 `a\' OR 1=1 --`），必须同时把 `\` 转义为 `\\`；
  * - ClickHouse：反斜杠转义风格（与官方 @clickhouse/client 的字符串格式化一致）：
  *   `\` → `\\`、`'` → `\'`，不依赖 '' 双写语义，任意值都能安全闭合字面量。
@@ -23,7 +23,7 @@ export function escapeSql(kind: DbKind, value: string): string {
     return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   }
   let s = value.replace(/'/g, "''");
-  if (kind === 'mysql') {
+  if (kind === 'mysql' || kind === 'mariadb') {
     s = s.replace(/\\/g, '\\\\');
   }
   return s;

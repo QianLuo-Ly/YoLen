@@ -350,7 +350,10 @@ export function registerDbMetaHandlers(): void {
           // 自增列判定：PG identity（YES）/ 序列默认值；SQL Server is_identity（bit 可能为 true/1/'1'）；MySQL Extra 含 auto_increment；
           // ClickHouse default_kind 非空（DEFAULT/MATERIALIZED/ALIAS）→ 服务器生成列，新增行无需填写
           const rawIdentity = r['is_identity'];
+          // SQLite：INTEGER PRIMARY KEY（含 AUTOINCREMENT）即 rowid 别名，自动生成，新增行无需填写
+          const sqliteAutoInc = conn.kind === 'sqlite' && sqlitePk > 0 && /integer/i.test(String(r['type'] ?? ''));
           const isAutoIncrement = Boolean(
+            sqliteAutoInc ||
             rawIdentity === true ||
             rawIdentity === 1 ||
             rawIdentity === 'YES' ||

@@ -19,6 +19,8 @@ interface Props {
   hasSelection: boolean;
   ddlLoading: boolean;
   hasResult: boolean;
+  /** 是否支持生成 API 请求（SQLite 文件型数据库无 host/port，禁用） */
+  canApi: boolean;
   onRefresh: () => void;
   onInsert: () => void;
   onToggleDelete: () => void;
@@ -39,6 +41,7 @@ export function TableDataViewToolbar({
   hasSelection,
   ddlLoading,
   hasResult,
+  canApi,
   onRefresh,
   onInsert,
   onToggleDelete,
@@ -115,8 +118,8 @@ export function TableDataViewToolbar({
         <ToolbarButton
           icon={LinkIcon}
           variant="accent"
-          title="生成 API 请求（跨模块联动）"
-          disabled={!ready || !hasResult}
+          title={canApi ? '生成 API 请求（跨模块联动）' : 'SQLite 文件型数据库不支持生成 API 请求'}
+          disabled={!ready || !hasResult || !canApi}
           onClick={onToApi}
         />
       </ToolbarGroup>

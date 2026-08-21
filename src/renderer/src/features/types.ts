@@ -94,6 +94,8 @@ export function parseTableTab(id: string): Omit<TableTab, 'id' | 'label'> | null
 /** 侧栏右键菜单项 */
 export interface ContextMenuItem {
   label: string;
+  /** 菜单项前装饰图标（ReactNode，如数据库品牌 logo） */
+  icon?: ReactNode;
   /** 危险操作（删除等）用红色标示 */
   danger?: boolean;
   /** 禁用（如驱动已安装时「下载驱动」不可点），禁用项点击不触发 */

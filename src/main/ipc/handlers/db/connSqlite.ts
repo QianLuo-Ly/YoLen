@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'fs/promises';
 import { existsSync, statSync } from 'fs';
 import { resolve, dirname, isAbsolute } from 'path';
 import type { DbConnectionConfig } from '@shared/types';
-import { loadDriver, sanitize, type ActiveConnection } from './util';
+import { loadDriver, sanitize, type ActiveConnection, QUERY_ROW_LIMIT } from './util';
 
 /**
  * SQLite 驱动（sql.js 纯 JS/WASM 实现）。
@@ -14,6 +14,8 @@ import { loadDriver, sanitize, type ActiveConnection } from './util';
  *   A 连接的写入对 B 连接不可见，直到 B 重新连接重新加载文件。
  *   建议对同一 SQLite 文件只保持一个活跃连接。
  * - 写后持久化：每次写操作和关闭连接时都会将内存数据库导出写回文件。
+ * - 无超时中断：sql.js 为同步 WASM 执行，无法像 mysql/pg 那样设置语句超时。
+ *   极端查询（如无限递归 CTE）会阻塞主进程直至执行完成，请在 SQL 控制台谨慎执行。
  */
 interface SqlJsDatabase {
   close: () => void;
@@ -51,8 +53,20 @@ export async function createSqliteConnection(config: DbConnectionConfig): Promis
     throw new Error(`SQLite 文件路径不允许包含路径穿越（..）：${rawPath}`);
   }
 
-  // 文件不存在时检查父目录是否可写（提前报错而非等到首次写入才失败）
-  if (!existsSync(filePath)) {
+  // 路径存在性检查：
+  // - 路径不存在：检查父目录是否存在（提前报错而非等到首次写入才失败）
+  // - 路径存在：必须是普通文件（目录/设备文件 readFile 会抛 EISDIR，需给出明确提示）
+  if (existsSync(filePath)) {
+    let isFile = false;
+    try {
+      isFile = statSync(filePath).isFile();
+    } catch {
+      // stat 失败（权限/设备错误）由后续 readFile 自然报错
+    }
+    if (!isFile) {
+      throw new Error(`SQLite 路径不是数据库文件（指向目录或特殊设备）：${filePath}`);
+    }
+  } else {
     const parentDir = dirname(filePath);
     try {
       statSync(parentDir);
@@ -88,20 +102,29 @@ export async function createSqliteConnection(config: DbConnectionConfig): Promis
       const isExplain = trimmed.startsWith('explain');
       if (isSelect || isExplain) {
         const stmt = db.prepare(sql);
-        stmt.bind((params ?? []) as unknown[]);
-        const rows: Record<string, unknown>[] = [];
-        const keys = new Set<string>();
-        while (stmt.step()) {
-          const row = stmt.getAsObject();
-          rows.push(row);
-          Object.keys(row).forEach((k) => keys.add(k));
+        try {
+          stmt.bind((params ?? []) as unknown[]);
+          const rows: Record<string, unknown>[] = [];
+          const keys = new Set<string>();
+          // 行数上限：与关系型驱动（QUERY_ROW_LIMIT = 1000）一致，
+          // 防大表全量拉取冻结内存/UI（sql.js 全内存运行，大结果集代价更高）
+          while (stmt.step() && rows.length < QUERY_ROW_LIMIT) {
+            const row = stmt.getAsObject();
+            rows.push(row);
+            Object.keys(row).forEach((k) => keys.add(k));
+          }
+          // 是否还有更多：上限处再探测一次（与 mysql/pg 的 normalizeRows hasMore 语义一致）
+          const hasMore = rows.length >= QUERY_ROW_LIMIT && stmt.step();
+          return {
+            fields: [...keys],
+            rows: sanitize(rows) as Record<string, unknown>[],
+            rowCount: rows.length,
+            hasMore
+          };
+        } finally {
+          // 异常路径也必须释放 statement，否则 sql.js 的 WASM 内存持续泄漏
+          stmt.free();
         }
-        stmt.free();
-        return {
-          fields: [...keys],
-          rows: sanitize(rows) as Record<string, unknown>[],
-          rowCount: rows.length
-        };
       }
       const res = db.run(sql, (params ?? []) as unknown[]);
       // 写操作后持久化到文件（SQLite 在内存中运行，显式保存避免数据丢失）

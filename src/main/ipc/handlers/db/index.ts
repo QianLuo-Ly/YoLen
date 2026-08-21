@@ -1,4 +1,5 @@
-import { app, ipcMain, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage } from 'electron';
+import { resolve, isAbsolute } from 'path';
 import { ENC_PREFIX, messageOf } from '@shared/utils';
 import { isTrustedSender } from '../../trust';
 import { DB_DRIVERS } from '../../../drivers/registry';
@@ -55,6 +56,25 @@ export function registerDatabaseHandlers(): void {
   // 已建立的连接池（id 列表）：渲染层挂载时拉取，弥补 HMR/重载丢状态
   ipcMain.handle(IpcChannels.DB_LIST_CONNECTED, (): string[] => [...connections.keys()]);
 
+  // 选择 SQLite 数据库文件（文件对话框）：返回选中文件路径；取消返回空串
+  ipcMain.handle(IpcChannels.DB_PICK_SQLITE_FILE, async (): Promise<string> => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const opts = {
+      title: '选择 SQLite 数据库文件',
+      properties: ['openFile'] as Array<'openFile'>,
+      filters: [
+        { name: 'SQLite 数据库', extensions: ['db', 'sqlite', 'sqlite3', 'db3'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    };
+    if (win) {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, opts);
+      return canceled || !filePaths[0] ? '' : filePaths[0];
+    }
+    const { canceled, filePaths } = await dialog.showOpenDialog(opts);
+    return canceled || !filePaths[0] ? '' : filePaths[0];
+  });
+
   // —— 元数据类（列表 / 字段 / 注释 / DDL / 建库） ——
   registerDbMetaHandlers();
 
@@ -82,9 +102,18 @@ export function registerDatabaseHandlers(): void {
       // 2) 连接建立中 → 复用同一 in-flight promise，避免并发 createConnection 重复建连接泄漏
       const existing = connections.get(config.id);
       if (existing) {
+        // SQLite 为文件型连接：connSqlite 内部把 filePath resolve 成绝对路径存入 existing.host，
+        // 此处对 config.filePath 做同样规范化后再比较，避免相对路径每次都不匹配导致反复重连
+        const sqlitePath = config.filePath?.trim();
+        const hostMatch =
+          existing.kind === 'sqlite'
+            ? sqlitePath
+              ? existing.host === (isAbsolute(sqlitePath) ? sqlitePath : resolve(sqlitePath))
+              : existing.host === config.host
+            : existing.host === config.host;
         const same =
           existing.kind === config.kind &&
-          existing.host === config.host &&
+          hostMatch &&
           existing.port === config.port &&
           existing.user === config.user &&
           // SSL 是连接级配置（建连时生效）：PG/MSSQL/ClickHouse（HTTPS URL/证书策略）变更后必须重建；其余类型无该配置恒相等

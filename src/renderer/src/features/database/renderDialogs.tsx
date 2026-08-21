@@ -4,6 +4,7 @@ import type { ModuleItem } from '@shared/types';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import { CreateCollectionModal } from './components/CreateCollectionModal';
 import { CreateDatabaseModal } from './components/CreateDatabaseModal';
+import { CreateTableModal } from './components/CreateTableModal';
 import { NewConnectionModal } from './components/NewConnectionModal';
 import { NewRedisKeyModal } from './components/NewRedisKeyModal';
 import { escapeSql, tableRef, quoteIdent } from './components/sql';
@@ -29,6 +30,8 @@ export function DbContextDialog(props: {
 type DialogContext = {
   conn: ReturnType<typeof loadConnection>;
   dbName: string;
+  /** schema 节点右键时所属 schema（PG/MSSQL；其余为空） */
+  schema: string;
   table: string;
   item: ModuleItem;
   onClose: () => void;
@@ -40,6 +43,11 @@ type DialogRenderer = (ctx: DialogContext) => ReactNode | null;
 const DIALOG_MAP: Record<string, DialogRenderer> = {
   'create-db': ({ item, onClose }) =>
     loadConnection(item.id) ? <CreateDatabaseModal connId={item.id} onClose={onClose} /> : null,
+
+  'create-table': ({ conn, dbName, schema, onClose }) =>
+    conn ? (
+      <CreateTableModal connId={conn.id} database={dbName} schema={schema} onClose={onClose} />
+    ) : null,
 
   'create-collection': ({ conn, dbName, onClose }) =>
     conn && dbName ? (
@@ -256,8 +264,13 @@ export function renderDbContextDialog(
   const connId = loadConnection(item.id) ? item.id : (item.id.split('|')[1] ?? null);
   const conn = connId ? loadConnection(connId) : undefined;
   // 名称段在节点 id 中经 encodeIdPart 编码（兼容名称含 |），此处还原
-  const [, , dbOrIndex, , tableName] = item.id.split('|');
+  // schema 节点 id 为 schema|connId|database|schema（第四段为 schema 名）
+  const [, , dbOrIndex, schemaOrTable, tableName] = item.id.split('|');
   const dbName = decodeIdPart(dbOrIndex ?? '');
+  // schema 节点：第三段是 database、第四段是 schema；其余节点第三段是 table
+  const schema = item.id.startsWith('schema|')
+    ? decodeIdPart(schemaOrTable ?? '')
+    : '';
   const table = decodeIdPart(tableName ?? '');
   const reloadNode = (nodeId: string) => {
     window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: nodeId }));
@@ -266,7 +279,7 @@ export function renderDbContextDialog(
   // 策略查找：匹配则调用渲染器，否则回退到默认「编辑连接」
   const renderer = dialogKey ? DIALOG_MAP[dialogKey] : undefined;
   if (renderer) {
-    return renderer({ conn, dbName, table, item, onClose, reloadNode });
+    return renderer({ conn, dbName, schema, table, item, onClose, reloadNode });
   }
 
   // 默认：编辑连接（仅连接节点）

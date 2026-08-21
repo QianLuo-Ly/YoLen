@@ -71,6 +71,8 @@ export const IpcChannels = {
   DB_DISCONNECT: 'db:disconnect',
   /** 新建数据库（MySQL/PG 建库、MongoDB 建集合隐式建库、ES 建索引） */
   DB_CREATE_DATABASE: 'db:create-database',
+  /** 选择 SQLite 数据库文件（文件对话框，返回 .db 文件路径；取消返回空串） */
+  DB_PICK_SQLITE_FILE: 'db:pick-sqlite-file',
   /** MongoDB 文档写操作（insert / update / delete） */
   DB_MONGO_WRITE: 'db:mongo-write',
   /** Elasticsearch 文档写操作（index / update / delete） */

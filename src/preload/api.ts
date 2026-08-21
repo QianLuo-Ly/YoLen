@@ -204,6 +204,9 @@ export const api = {
   /** 新建数据库（MySQL/PG 建库、MongoDB 建集合隐式建库、ES 建索引） */
   createDb: (id: string, name: string): Promise<DbCreateResult> =>
     ipcRenderer.invoke(IpcChannels.DB_CREATE_DATABASE, id, name),
+  /** 选择 SQLite 数据库文件（文件对话框；取消返回空串） */
+  pickSqliteFile: (): Promise<string> =>
+    ipcRenderer.invoke(IpcChannels.DB_PICK_SQLITE_FILE),
   /** MongoDB 文档写操作（insert / update / delete） */
   mongoWrite: (
     id: string,

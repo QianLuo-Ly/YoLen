@@ -297,3 +297,113 @@
 .curl-textarea:focus {
   border-color: var(--accent);
 }
+
+/* —— 新建表弹窗：字段编辑表格 —— */
+.create-table-fields {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.create-table-head,
+.create-table-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+}
+
+.create-table-head {
+  background: var(--bg-active);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.create-table-row {
+  border-bottom: 1px solid var(--border);
+}
+
+.create-table-row:last-child {
+  border-bottom: none;
+}
+
+/* 列宽分配：列名 / 类型 等宽拉满，勾选项定宽居中，删除按钮定宽 */
+.create-table-head > span,
+.create-table-row > input,
+.create-table-row > button {
+  flex-shrink: 0;
+}
+
+.ct-col-name {
+  flex: 1.2;
+  min-width: 90px;
+}
+
+.ct-col-type {
+  flex: 1.4;
+  min-width: 110px;
+}
+
+.ct-col-pk,
+.ct-col-auto,
+.ct-col-nn {
+  width: 44px;
+}
+
+/* checkbox 在窄列内水平居中（margin auto 对 checkbox 更可靠） */
+.create-table-row input[type='checkbox'] {
+  margin: 0 auto;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ct-col-def {
+  flex: 1;
+  min-width: 80px;
+}
+
+.ct-col-del {
+  width: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+  padding: 2px;
+}
+
+.ct-col-del:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.ct-col-del:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+/* 表头勾选列标签（主键/自增/非空）在窄列内居中 */
+.create-table-head .ct-col-pk,
+.create-table-head .ct-col-auto,
+.create-table-head .ct-col-nn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+}
+
+.create-table-actions {
+  display: flex;
+  margin-top: 8px;
+}
+
+.create-table-actions .btn-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  padding: 4px 12px;
+}

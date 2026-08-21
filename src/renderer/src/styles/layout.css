@@ -429,7 +429,9 @@ body.resizing {
 }
 
 .ctx-menu-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   padding: 7px 12px;
   border: none;
@@ -439,6 +441,17 @@ body.resizing {
   font-size: 15px;
   text-align: left;
   cursor: pointer;
+}
+
+/* 菜单项前装饰图标（如数据库品牌 logo） */
+.ctx-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ctx-menu-icon img {
+  display: block;
 }
 
 .ctx-menu-item:hover {

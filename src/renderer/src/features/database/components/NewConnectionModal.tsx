@@ -190,16 +190,30 @@ export function NewConnectionModal({ onClose, initial }: Props) {
         {meta.fileBased ? (
           <>
             <FormField label="文件路径">
-              <input
-                className="text-input"
-                value={config.filePath ?? ''}
-                placeholder="如 /path/to/data.db 或 C:\Users\...\data.db"
-                spellCheck={false}
-                onChange={(e) => update({ filePath: e.target.value })}
-              />
+              <div className="conn-str-row">
+                <input
+                  className="text-input"
+                  value={config.filePath ?? ''}
+                  placeholder="如 C:\Users\...\data.db（选择 .db 数据库文件）"
+                  spellCheck={false}
+                  onChange={(e) => update({ filePath: e.target.value })}
+                />
+                <button
+                  className="btn-save"
+                  type="button"
+                  title="浏览选择 SQLite 数据库文件"
+                  onClick={() => {
+                    void window.yolen.pickSqliteFile().then((path) => {
+                      if (path) update({ filePath: path });
+                    });
+                  }}
+                >
+                  浏览
+                </button>
+              </div>
             </FormField>
             <p className="modal-confirm-text">
-              SQLite 文件型数据库：连接时指定 .db 文件路径；若文件不存在，首次写入后自动创建。
+              SQLite 文件型数据库：请选择 .db 数据库文件（不是 SQLite 软件安装目录）；若文件不存在，首次写入后自动创建。
             </p>
           </>
         ) : (

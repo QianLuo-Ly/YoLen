@@ -122,6 +122,8 @@ declare global {
       isDbConnected: (id: string) => Promise<boolean>;
       disconnectDb: (id: string) => Promise<void>;
       createDb: (id: string, name: string) => Promise<DbCreateResult>;
+      /** 选择 SQLite 数据库文件（文件对话框；取消返回空串） */
+      pickSqliteFile: () => Promise<string>;
       mongoWrite: (
         id: string,
         op: MongoWriteOp,

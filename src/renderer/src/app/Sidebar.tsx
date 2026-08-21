@@ -236,7 +236,8 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
               disabled={entry.disabled}
               onClick={() => handleCtxItem(entry)}
             >
-              {entry.label}
+              {entry.icon && <span className="ctx-menu-icon">{entry.icon}</span>}
+              <span>{entry.label}</span>
             </button>
           ))}
         </div>

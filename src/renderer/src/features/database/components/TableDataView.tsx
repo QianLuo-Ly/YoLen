@@ -399,6 +399,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
 
   /** 跨模块联动：将当前表（或主键定位的单行）生成 GET 请求，交给 API 客户端 */
   const buildApiRequest = (row: Record<string, unknown> | undefined) => {
+    // SQLite 文件型数据库无 host/port，无法生成有效的 HTTP 请求地址，禁用该联动
+    if (kind === 'sqlite') return;
     const pk = primaryCols();
     // 从连接配置取 host/port（不再硬编码 localhost:3000）
     const conn = loadConnection(connectionId);
@@ -508,6 +510,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         onExport={() => setExportOpen(true)}
         onCopySql={() => void handleCopySql()}
         onToApi={handleToApi}
+        canApi={kind !== 'sqlite'}
       />
 
       {/* DataGrip 两段式筛选：WHERE + ORDER BY（回车提交生效，仅限查询当前表数据） */}

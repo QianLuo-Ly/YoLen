@@ -119,10 +119,14 @@ const CLICKHOUSE: FnDef[] = [
 
 /** 类型 → 独有函数集（未列出的类型（如 redis/mongo/es）不进入控制台，无需处理） */
 const KIND_FUNCTIONS: Partial<Record<DbKind, FnDef[]>> = {
+  // MariaDB 与 MySQL 语法兼容，复用同一函数补全集
   mysql: MYSQL,
+  mariadb: MYSQL,
   postgres: POSTGRES,
   mssql: MSSQL,
-  clickhouse: CLICKHOUSE
+  clickhouse: CLICKHOUSE,
+  // SQLite 无独立方言补全，标准集 COMMON 已覆盖其常用函数
+  sqlite: []
 };
 
 function toCompletions(defs: FnDef[]): Completion[] {

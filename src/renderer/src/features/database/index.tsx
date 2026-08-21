@@ -10,7 +10,16 @@ import {
 } from '../types';
 import { dbKindMeta } from '@shared/types';
 import type { DbConnectionConfig } from '@shared/types';
-import { DatabaseIcon, TableIcon, TerminalIcon } from '@/components/icons';
+import {
+  CheckIcon,
+  DatabaseIcon,
+  DownloadIcon,
+  KeyIcon,
+  PencilIcon,
+  TableIcon,
+  TerminalIcon,
+  TrashIcon
+} from '@/components/icons';
 import { showToast } from '@/utils/toast';
 import {
   notifyDriverDownloadDone,
@@ -221,16 +230,28 @@ export const databaseModule: ModuleMeta = {
       // 关系型连接：右键可直接新建 SQL 控制台（控制台固定服务该连接，不跨连接切换）
       const items: ContextMenuItem[] = [];
       if (SQL_CONSOLE_KINDS.has(conn.kind)) {
-        items.push({ label: '新建 SQL 控制台', onSelect: () => openSqlConsole(conn.id) });
+        items.push({
+          label: '新建 SQL 控制台',
+          icon: <TerminalIcon size={14} />,
+          onSelect: () => openSqlConsole(conn.id)
+        });
       }
       items.push(
         // SQLite 文件即数据库，无需"新建数据库"操作
         ...(conn.kind !== 'sqlite'
-          ? [{ label: '新建数据库', kind: 'dialog' as const, dialogKey: 'create-db' }]
+          ? [
+              {
+                label: '新建数据库',
+                icon: <DatabaseIcon size={14} />,
+                kind: 'dialog' as const,
+                dialogKey: 'create-db'
+              }
+            ]
           : []),
         // 驱动未安装时可从此处直接下载（已安装则置灰）
         {
           label: driverInstalled ? '驱动已就绪' : '下载驱动',
+          icon: driverInstalled ? <CheckIcon size={14} /> : <DownloadIcon size={14} />,
           disabled: driverInstalled,
           onSelect: () => {
             void (async () => {
@@ -252,9 +273,10 @@ export const databaseModule: ModuleMeta = {
             })();
           }
         },
-        { label: '属性', kind: 'dialog' },
+        { label: '属性', kind: 'dialog', icon: <PencilIcon size={14} /> },
         {
           label: '删除连接',
+          icon: <TrashIcon size={14} />,
           danger: true,
           onSelect: () => {
             // 先断开主进程真实连接（防泄漏，与 SSH 模块删除行为一致），再删配置
@@ -271,28 +293,70 @@ export const databaseModule: ModuleMeta = {
       const c = connId ? loadConnection(connId) : undefined;
       if (!c || !name) return null;
       if (c.kind === 'es') {
-        return [{ label: '删除索引', danger: true, kind: 'dialog', dialogKey: 'delete-index' }];
+        return [
+          {
+            label: '删除索引',
+            icon: <TrashIcon size={14} />,
+            danger: true,
+            kind: 'dialog',
+            dialogKey: 'delete-index'
+          }
+        ];
       }
       if (c.kind === 'mongodb') {
-        return [{ label: '新建集合', kind: 'dialog', dialogKey: 'create-collection' }];
+        return [
+          {
+            label: '新建集合',
+            icon: <TableIcon size={14} />,
+            kind: 'dialog',
+            dialogKey: 'create-collection'
+          }
+        ];
       }
       if (c.kind === 'redis') {
-        return [{ label: '新建 Key', kind: 'dialog', dialogKey: 'create-key' }];
+        return [
+          {
+            label: '新建 Key',
+            icon: <KeyIcon size={14} />,
+            kind: 'dialog',
+            dialogKey: 'create-key'
+          }
+        ];
       }
-      // mysql / postgres / mssql / clickhouse
+      // mysql / postgres / mssql / clickhouse / sqlite
       const dbName = decodeIdPart(name);
       return [
+        // PG/MSSQL 的表挂在 schema 下，db 节点不提供「新建表」（在 schema 节点右键）
+        ...(c.kind === 'postgres' || c.kind === 'mssql'
+          ? []
+          : [
+              {
+                label: '新建表',
+                icon: <TableIcon size={14} />,
+                kind: 'dialog' as const,
+                dialogKey: 'create-table'
+              }
+            ]),
         {
           label: '新建 SQL 控制台',
+          icon: <TerminalIcon size={14} />,
           onSelect: () => openSqlConsole(c.id, dbName)
         },
         // SQLite 文件即库，无需删除数据库操作
         ...(c.kind !== 'sqlite'
-          ? [{ label: '删除数据库', danger: true, kind: 'dialog' as const, dialogKey: 'delete-db' }]
+          ? [
+              {
+                label: '删除数据库',
+                icon: <TrashIcon size={14} />,
+                danger: true,
+                kind: 'dialog' as const,
+                dialogKey: 'delete-db'
+              }
+            ]
           : [])
       ];
     }
-    // schema 节点（PostgreSQL / SQL Server）：右键新建控制台并绑定该 schema
+    // schema 节点（PostgreSQL / SQL Server）：右键新建控制台 / 新建表（绑定该 schema）
     if (item.id.startsWith('schema|')) {
       const [, connId, database, schema] = item.id.split('|');
       const c = connId ? loadConnection(connId) : undefined;
@@ -300,7 +364,14 @@ export const databaseModule: ModuleMeta = {
       if (c.kind !== 'postgres' && c.kind !== 'mssql') return null;
       return [
         {
+          label: '新建表',
+          icon: <TableIcon size={14} />,
+          kind: 'dialog',
+          dialogKey: 'create-table'
+        },
+        {
           label: '新建 SQL 控制台',
+          icon: <TerminalIcon size={14} />,
           onSelect: () => openSqlConsole(c.id, decodeIdPart(database), decodeIdPart(schema))
         }
       ];
@@ -312,11 +383,25 @@ export const databaseModule: ModuleMeta = {
       if (!c || !parsed) return null;
       if (c.kind === 'mongodb') {
         return [
-          { label: '删除集合', danger: true, kind: 'dialog', dialogKey: 'delete-collection' }
+          {
+            label: '删除集合',
+            icon: <TrashIcon size={14} />,
+            danger: true,
+            kind: 'dialog',
+            dialogKey: 'delete-collection'
+          }
         ];
       }
       if (c.kind === 'redis') {
-        return [{ label: '删除 Key', danger: true, kind: 'dialog', dialogKey: 'delete-key' }];
+        return [
+          {
+            label: '删除 Key',
+            icon: <TrashIcon size={14} />,
+            danger: true,
+            kind: 'dialog',
+            dialogKey: 'delete-key'
+          }
+        ];
       }
       // mysql / postgres / mssql / clickhouse 表节点（mssql 含视图，删除时按对象类型判定 DROP TABLE/VIEW）
       if (
@@ -328,8 +413,20 @@ export const databaseModule: ModuleMeta = {
         c.kind === 'sqlite'
       ) {
         return [
-          { label: '清空表', danger: true, kind: 'dialog', dialogKey: 'truncate-table' },
-          { label: '删除表', danger: true, kind: 'dialog', dialogKey: 'drop-table' }
+          {
+            label: '清空表',
+            icon: <TableIcon size={14} />,
+            danger: true,
+            kind: 'dialog',
+            dialogKey: 'truncate-table'
+          },
+          {
+            label: '删除表',
+            icon: <TrashIcon size={14} />,
+            danger: true,
+            kind: 'dialog',
+            dialogKey: 'drop-table'
+          }
         ];
       }
     }
