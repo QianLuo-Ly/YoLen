@@ -31,7 +31,7 @@ src/
     ├── utils/       #   通用工具（不含业务）
     ├── features/    #   业务模块（feature-based，一模块一目录）
     │   ├── terminal/    #   终端：SSH 远程终端 + SFTP + 日志联动（本地 shell 规划中，parseLog.ts）
-    │   ├── database/    #   数据库：7 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES 视图
+    │   ├── database/    #   数据库：9 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES 视图
     │   ├── api-client/  #   API 客户端：HTTP / WS / SSE / Socket.IO / GraphQL / 压测 / 代码生成
     │   ├── mq/          #   消息队列：RabbitMQ / Kafka / ActiveMQ
     │   ├── k8s/         #   Kubernetes：kubeconfig + Pod/Deployment/Service/日志

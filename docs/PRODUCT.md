@@ -1,6 +1,6 @@
 # YoLen 产品定位与最终设计稿
 
-> 最后更新：2026-08-19
+> 最后更新：2026-08-24
 > 本文档是产品方向的**最高指导原则**，定义「最终产品蓝图（设计稿）」并对照当前实现进度。
 > 开发任何功能前先读本文档：功能必须服务于蓝图中的终态，而非临时堆叠。
 >
@@ -59,8 +59,8 @@ DB / MQ / K8s 驱动运行时直装不进安装包；SQL 查询行数上限 1000
 
 | 模块 | 当前已实现（2026-08） | 二期候选深化 |
 |---|---|---|
-| 终端 | SSH 远程终端（xterm.js + ssh2）、SFTP 文件管理、日志解析 → 复现 API | + 本地 shell（node-pty）、多会话、会话主题 |
-| 数据库 | 7 类型（MySQL/PostgreSQL/SQL Server/ClickHouse/Redis/MongoDB/Elasticsearch）、树形浏览、SQL 控制台、表数据编辑、Redis/Mongo/ES 视图、DDL、建库、导出 CSV/SQL/JSON、表转 API | + ER 图、数据导入、更多类型（Oracle / SQLite） |
+| 终端 | SSH 远程终端（xterm.js + ssh2）、SFTP 文件管理、服务器监控、日志解析 → 复现 API | + 本地 shell（node-pty）、多会话、会话主题 |
+| 数据库 | 9 类型（MySQL/MariaDB/PostgreSQL/SQL Server/ClickHouse/Redis/MongoDB/Elasticsearch/SQLite）、树形浏览、SQL 控制台、表数据编辑、Redis/Mongo/ES 视图、DDL、建库、导出 CSV/SQL/JSON、表转 API | + ER 图、数据导入、更多类型（Oracle 等） |
 | API 客户端 | HTTP/WebSocket/SSE/Socket.IO/GraphQL、断言、压测、代码生成、历史、集合、curl 导入导出 | + 环境变量、OpenAPI 导入、接口文档导出、集合共享/团队协作 |
 | 消息队列 | RabbitMQ / Kafka / ActiveMQ 连接与收发、RabbitMQ 交换机/队列/绑定管理、消费预览 | + 死信队列、重试、监控指标（堆积/吞吐） |
 | K8s | kubeconfig 上下文、Pod / Deployment / Service 浏览、日志、删除 Pod | + yaml 资源编辑/apply、事件、更多资源（StatefulSet / ConfigMap / Ingress）、HPA |
@@ -90,8 +90,8 @@ DB / MQ / K8s 驱动运行时直装不进安装包；SQL 查询行数上限 1000
 
 | 模块 | 能力 |
 |---|---|
-| 终端 | SSH 交互终端（xterm.js + ssh2）+ SFTP 文件管理（本地 shell 规划中）；**终端日志解析 → 一键带参复现 API 请求**（联动闭环） |
-| 数据库 | **7 类型**：MySQL / PostgreSQL / SQL Server / ClickHouse / Redis / MongoDB / Elasticsearch；树形浏览、SQL 控制台、表数据编辑、DDL、建库、导出 CSV/SQL/JSON、表数据一键转 API 请求；驱动**运行时按需从官方 npm 直装**（不进安装包） |
+| 终端 | SSH 交互终端（xterm.js + ssh2）+ SFTP 文件管理 + 服务器监控（本地 shell 规划中）；**终端日志解析 → 一键带参复现 API 请求**（联动闭环） |
+| 数据库 | **9 类型**：MySQL / MariaDB / PostgreSQL / SQL Server / ClickHouse / Redis / MongoDB / Elasticsearch / SQLite；树形浏览、SQL 控制台、表数据编辑、DDL、建库、导出 CSV/SQL/JSON、表数据一键转 API 请求；驱动**运行时按需从官方 npm 直装**（不进安装包） |
 | API 客户端 | HTTP（参数/请求头/多请求体）、WebSocket / SSE / Socket.IO 长连接、GraphQL、断言、压测、代码生成、历史与集合、curl 导入导出 |
 | MQ | RabbitMQ / Kafka / ActiveMQ 连接、收发、交换机/队列/绑定管理（**仅 RabbitMQ**；RocketMQ 无纯 JS 驱动，暂不可用） |
 | K8s | kubeconfig 上下文切换、Pod / Deployment / Service 浏览与日志、删除 Pod |

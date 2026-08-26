@@ -7,7 +7,7 @@
 
 ## 界面预览
 
-| 终端（SSH + SFTP） | 数据库（7 类型） |
+| 终端（SSH + SFTP） | 数据库（9 类型） |
 |---|---|
 | ![终端](docs/screenshots/SSH.png) | ![数据库](docs/screenshots/DataSources.png) |
 
@@ -75,7 +75,7 @@ src/
         │   └── ui/            #     基础 UI：Card / EmptyState / Modal / Select / Switch / ViewSuspense（懒加载占位）
         ├── features/          #   业务模块（feature-based，一模块一目录）
         │   ├── terminal/      #     终端：SSH 远程终端 + SFTP + 日志联动（本地 shell 规划中）
-        │   ├── database/      #     数据库：7 类型 + SQL 控制台 + 多视图
+        │   ├── database/      #     数据库：9 类型 + SQL 控制台 + 多视图
         │   ├── api-client/    #     API 客户端：HTTP / WS / SSE / Socket.IO / GraphQL 等
         │   ├── mq/            #     消息队列：RabbitMQ / Kafka / ActiveMQ
         │   ├── k8s/           #     Kubernetes 浏览与日志
@@ -105,12 +105,12 @@ src/
 DB / MQ / K8s 模块使用的 npm 驱动**不随安装包分发**（安装包体积小），首次使用时按需从
 官方 npm registry 下载到 `userData/drivers/`（含 sha512 完整性校验），可配置
 `YOLEN_NPM_REGISTRY` 指向内网镜像。已支持：MySQL / PostgreSQL / Redis / MongoDB /
-Elasticsearch / SQL Server / ClickHouse / RabbitMQ / Kafka / ActiveMQ / K8s 客户端。
+Elasticsearch / SQL Server / ClickHouse / MariaDB / SQLite / RabbitMQ / Kafka / ActiveMQ / K8s 客户端。
 
 ## 模块路线图
 
-- [x] **终端**：SSH 交互终端（xterm.js + ssh2）+ SFTP 文件管理
-- [x] **数据库**：MySQL / PostgreSQL / Redis / MongoDB / Elasticsearch / SQL Server / ClickHouse、SQL 编辑器、结果表格
+- [x] **终端**：SSH 交互终端（xterm.js + ssh2）+ SFTP 文件管理 + 服务器监控
+- [x] **数据库**：MySQL / MariaDB / PostgreSQL / Redis / MongoDB / Elasticsearch / SQL Server / ClickHouse / SQLite、SQL 编辑器、结果表格
 - [x] **API 客户端**：HTTP / WebSocket / SSE / Socket.IO / GraphQL、压测、代码生成、历史收藏、curl 导入导出
 - [x] **消息队列**：RabbitMQ / Kafka / ActiveMQ 连接与收发、交换机/队列管理（管理操作仅 RabbitMQ）
 - [x] **K8s**：kubeconfig 上下文、Pod / Deployment / Service / 日志、删除 Pod
