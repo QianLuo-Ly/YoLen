@@ -2,6 +2,7 @@ import { lazy } from 'react';
 import type { ModuleMeta } from '@/features';
 import type { TableTab } from '@/features/types';
 import type { ModuleItem } from '@shared/types';
+import { dbKindCapabilities } from '@shared/types';
 import { TabBar } from '@/components/ui/TabBar';
 import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { loadConnectionById } from '@/features/database';
@@ -102,6 +103,9 @@ export default function ModuleContent({
     const conn = loadConnectionById(activeTab.connId);
     const connName = conn?.name ?? '';
     const kind = conn?.kind;
+    // 视图形态由能力矩阵的 family 决定（relational=表数据 / doc=文档集合 / redis=Key），
+    // 新增类型只需登记矩阵，无需改本分发
+    const family = kind ? dbKindCapabilities(kind).family : 'relational';
     return (
       <ViewSuspense>
         <section className="module-page module-page--full">
@@ -126,7 +130,7 @@ export default function ModuleContent({
             onCloseOthers={onCloseOthers}
             onCloseAll={onCloseAll}
           />
-          {kind === 'redis' && (
+          {family === 'redis' && (
             <RedisKeyView
               key={activeTab.id}
               connectionId={activeTab.connId}
@@ -134,32 +138,16 @@ export default function ModuleContent({
               keyName={activeTab.table}
             />
           )}
-          {kind === 'mongodb' && (
+          {family === 'doc' && (kind === 'mongodb' || kind === 'es') && (
             <DocCollectionView
               key={activeTab.id}
               connectionId={activeTab.connId}
-              kind="mongodb"
+              kind={kind}
               database={activeTab.database}
               resource={activeTab.table}
             />
           )}
-          {kind === 'es' && (
-            <DocCollectionView
-              key={activeTab.id}
-              connectionId={activeTab.connId}
-              kind="es"
-              resource={activeTab.database}
-            />
-          )}
-          {(!kind ||
-            kind === 'mysql' ||
-            kind === 'mariadb' ||
-            kind === 'doris' ||
-            kind === 'postgres' ||
-            kind === 'oracle' ||
-            kind === 'mssql' ||
-            kind === 'clickhouse' ||
-            kind === 'sqlite') && (
+          {family === 'relational' && (
             <TableDataView
               key={activeTab.id}
               connectionId={activeTab.connId}

@@ -1,0 +1,53 @@
+import { messageOf } from '@shared/utils';
+import type { DbKind } from '@shared/types';
+
+/**
+ * 数据库错误处理纯函数（无 electron 依赖，可 vitest 直接单测）：
+ * 错误脱敏 / 类型特化提示 / 已存在判定。
+ */
+
+/** 连接错误信息美化：驱动原始信息 → 可操作提示（含认证失败的常见场景指引） */
+export function friendlyDbError(error: unknown, kind: DbKind): string {
+  let msg = messageOf(error);
+  // 脱敏：剥离 URL 式凭据（如 mongodb://user:pass@host），避免错误信息泄漏用户名/密码
+  msg = msg.replace(/\/\/[^/@\s]+@/g, '//***@');
+  // Oracle 特有连接类错误：service name 无法解析（ORA-12505/12514）优先于认证判断
+  if (kind === 'oracle' && /ORA-12505|ORA-12514/i.test(msg)) {
+    return `连接失败：Service Name 无法解析（${msg}）。请确认「数据库」字段填写的服务名正确（如 XE / ORCLPDB1）`;
+  }
+  // security_exception / not authorized：Elasticsearch 认证失败时错误 message 即 error.type（如 security_exception）
+  if (
+    /authentication failed|auth failed|unauthorized|security_exception|not authorized|ORA-01017/i.test(
+      msg
+    )
+  ) {
+    if (kind === 'mongodb') {
+      return '认证失败：本地 MongoDB 默认无认证，请清空用户名和密码后重试；若服务器开启了认证，请确认用户名/密码正确';
+    }
+    return `认证失败：请检查用户名/密码是否正确（${kind}）`;
+  }
+  // ClickHouse：官方 JS 客户端仅支持 HTTP 接口（默认 8123），连接被拒/超时最常见是配了原生 TCP 9000 端口
+  if (
+    kind === 'clickhouse' &&
+    /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|socket hang up|timed out/i.test(msg)
+  ) {
+    return `${msg}（请确认使用 ClickHouse HTTP 端口，默认 8123；原生 TCP 9000 不在驱动支持范围）`;
+  }
+  // Doris：走 MySQL 协议（FE query 端口 9030），连接被拒/超时最常见是配成 HTTP 管理端口 8030 或 BE 端口
+  if (kind === 'doris' && /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|socket hang up|timed out/i.test(msg)) {
+    return `${msg}（请确认使用 Doris FE 查询端口，默认 9030（MySQL 协议）；HTTP 管理端口 8030 不支持数据库连接）`;
+  }
+  return msg;
+}
+
+/** MongoDB 集合/库已存在（NamespaceExists，错误码 48）判定，用于把原生错转成友好提示 */
+export function isNamespaceExists(error: unknown): boolean {
+  const e = error as { code?: unknown; codeName?: unknown };
+  return e?.code === 48 || e?.codeName === 'NamespaceExists';
+}
+
+/** Elasticsearch 索引已存在（resource_already_exists_exception）判定 */
+export function isEsAlreadyExists(error: unknown): boolean {
+  const e = error as { meta?: { body?: { error?: { type?: string } } } };
+  return e?.meta?.body?.error?.type === 'resource_already_exists_exception';
+}

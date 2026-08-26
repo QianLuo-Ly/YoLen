@@ -5,10 +5,10 @@ import { keymap } from '@codemirror/view';
 import { Prec } from '@codemirror/state';
 import { insertNewlineAndIndent } from '@codemirror/commands';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { isMysqlFamily, type DbKind, type DbQueryResult } from '@shared/types';
+import { dbKindCapabilities, isMysqlFamily, type DbKind, type DbQueryResult } from '@shared/types';
 import { quoteIdent } from '@shared/utils';
 import { ResultTable } from './ResultTable';
-import { SQL_CONSOLE_KINDS, splitSqlStatements } from './sql';
+import { splitSqlStatements } from './sql';
 import { sqlFunctionCompletion } from './sqlCompletion';
 import { consoleHighlight } from './sqlHighlight';
 import { parseTableEntries } from '../dbTree';
@@ -83,7 +83,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
 
   const conn = loadConnection(connectionId);
   const kind: DbKind | undefined = conn?.kind;
-  const isRelational = kind !== undefined && SQL_CONSOLE_KINDS.has(kind);
+  const isRelational = kind !== undefined && dbKindCapabilities(kind).canSqlConsole;
 
   // 打开即自动连接（对齐 DataGrip：建控制台即连库；ensureConnected 统一处理已连/未连与 markConnected）；
   // 失败不阻断，执行时 run() 会再尝试
@@ -135,9 +135,9 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
     return [...set];
   }, [connectionId, dbSel, conn]);
 
-  // schema 下拉（仅 PostgreSQL / SQL Server）：树缓存表条目解析 + 连接配置已选 schema
+  // schema 下拉（仅 PostgreSQL / SQL Server，能力矩阵 hasSchemas 判定）：树缓存表条目解析 + 连接配置已选 schema
   const schemaOptions = useMemo(() => {
-    if (kind !== 'postgres' && kind !== 'mssql') return [];
+    if (kind === undefined || !dbKindCapabilities(kind).hasSchemas) return [];
     if (!dbSel) return [];
     const set = new Set<string>();
     for (const t of getTreeCache(connectionId)?.tables?.[dbSel] ?? []) {

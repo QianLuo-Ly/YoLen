@@ -1,11 +1,6 @@
 import type { DbConnectionConfig } from '@shared/types';
-import {
-  buildConnectOptions,
-  disconnect,
-  loadDriver,
-  normalizeRows,
-  type ActiveConnection
-} from './util';
+import { buildConnectOptions, disconnect, loadDriver, type ActiveConnection } from './util';
+import { normalizeRows } from './serialize';
 
 /**
  * PostgreSQL 连接（官方 pg 驱动，Client 单连接）。

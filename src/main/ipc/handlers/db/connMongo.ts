@@ -1,11 +1,7 @@
 import type { DbConnectionConfig } from '@shared/types';
-import {
-  isNamespaceExists,
-  loadDriver,
-  resolvePassword,
-  sanitize,
-  type ActiveConnection
-} from './util';
+import { loadDriver, resolvePassword, type ActiveConnection } from './util';
+import { isNamespaceExists } from './errors';
+import { sanitize } from './serialize';
 
 /** mongodb FindCursor 最小链式类型：maxTimeMS/skip/limit 均返回自身，支持连续链式调用 */
 interface MongoFindCursor {

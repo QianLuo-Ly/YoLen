@@ -1,4 +1,5 @@
 import type { DbKind } from '@shared/types';
+import { dbKindCapabilities } from '@shared/types';
 import type { ModuleItem } from '@shared/types';
 import { encodeIdPart } from '@/features/types';
 import { getTreeCache, isTreeCacheFresh, loadConnection, saveTreeCache } from './store';
@@ -22,23 +23,18 @@ export function tableNodeId(
   return `table|${connId}|${encodeIdPart(database)}|${encodeIdPart(schema)}|${encodeIdPart(table)}`;
 }
 
-/** 解析表列表条目（MySQL / Oracle / ClickHouse / MongoDB / Redis 为纯名；PostgreSQL 为 "schema|table"，兼容旧缓存纯表名） */
+/**
+ * 解析表列表条目（无 schema 层级的类型为纯名；PostgreSQL / SQL Server 返回 "schema|table"，
+ * 兼容旧缓存纯表名回退到能力矩阵登记的默认 schema）。
+ */
 export function parseTableEntries(
   kind: DbKind,
   items: string[]
 ): { schema: string; table: string }[] {
-  if (
-    kind === 'mysql' ||
-    kind === 'mariadb' ||
-    kind === 'doris' ||
-    kind === 'oracle' ||
-    kind === 'clickhouse' ||
-    kind === 'mongodb' ||
-    kind === 'redis' ||
-    kind === 'sqlite'
-  ) {
+  if (!dbKindCapabilities(kind).hasSchemas) {
     return items.map((t) => ({ schema: '', table: t }));
   }
+  const defaultSchema = dbKindCapabilities(kind).defaultSchema ?? 'public';
   return items.map((t) => {
     const idx = t.indexOf('|');
     if (idx >= 0) {
@@ -46,7 +42,7 @@ export function parseTableEntries(
     }
     // 旧缓存纯表名（无 schema 前缀）：按类型回退默认 schema（PG→public，mssql→dbo），
     // 避免 mssql 旧缓存表回退 public 导致三段式引用打不开
-    return { schema: kind === 'mssql' ? 'dbo' : 'public', table: t };
+    return { schema: defaultSchema, table: t };
   });
 }
 
@@ -146,8 +142,8 @@ export async function loadTablesOf(
   }
   if (groups.size === 0) return hint('该库下没有表', '');
   // 有 schema 层级概念的类型（PostgreSQL / SQL Server），即使只有一个 schema 也要展示；
-  // MySQL / MongoDB / Redis 无 schema 概念，单 schema 时平铺表节点
-  const hasSchemas = kind === 'postgres' || kind === 'mssql';
+  // 其余类型无 schema 概念，单 schema 时平铺表节点
+  const hasSchemas = dbKindCapabilities(kind).hasSchemas;
   if (groups.size === 1 && !hasSchemas) {
     const [schema, tables] = [...groups.entries()][0];
     return [...tables.map((t) => toTableNode(schema, t)), ...truncatedHint];

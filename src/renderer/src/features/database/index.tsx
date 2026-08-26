@@ -8,7 +8,7 @@ import {
   parseTableTab,
   type OpenSqlConsolePayload
 } from '../types';
-import { dbKindMeta } from '@shared/types';
+import { dbKindCapabilities, dbKindMeta } from '@shared/types';
 import type { DbConnectionConfig } from '@shared/types';
 import {
   CheckIcon,
@@ -30,7 +30,6 @@ import { ReconnectButton } from './components/ReconnectButton';
 import { PickDbButton } from './components/PickDbButton';
 import { PickSchemaButton } from './components/PickSchemaButton';
 import { dbNodeId, listDatabasesOf, loadTablesOf } from './dbTree';
-import { SQL_CONSOLE_KINDS } from './components/sql';
 import {
   deleteConnection,
   ensureConnected,
@@ -84,10 +83,9 @@ export const databaseModule: ModuleMeta = {
     // 状态点反映「实际已建立」的连接池（多连接可同时在线），不再受「当前连接」单点语义限制
     return loadConnections().map((c) => {
       // SQLite 文件型数据库：侧栏描述用文件路径（无 user@host:port 概念）
-      const description =
-        c.kind === 'sqlite'
-          ? c.filePath || '(未指定文件)'
-          : `${c.user}@${c.host}:${c.port}/${c.databases.length ? c.databases.join('、') : '(未选库)'}`;
+      const description = dbKindMeta(c.kind).fileBased
+        ? c.filePath || '(未指定文件)'
+        : `${c.user}@${c.host}:${c.port}/${c.databases.length ? c.databases.join('、') : '(未选库)'}`;
       return {
         id: c.id,
         name: c.name,
@@ -111,11 +109,10 @@ export const databaseModule: ModuleMeta = {
     };
   },
   NewDialog: NewConnectionModal,
-  // 侧栏头部操作：重新连接（选中连接时）+ 新建 SQL 控制台（仅关系型）
+  // 侧栏头部操作：重新连接（选中连接时）+ 新建 SQL 控制台（仅关系型，能力矩阵判定）
   renderHeaderAction: (selectedId) => {
     const conn = resolveSelectedConn(selectedId);
-    // mongo/es/redis 连接不开放 SQL 控制台（无对应方言，执行必然报错）
-    const canSql = conn !== undefined && SQL_CONSOLE_KINDS.has(conn.kind);
+    const canSql = conn !== undefined && dbKindCapabilities(conn.kind).canSqlConsole;
     return (
       <>
         {conn && <ReconnectButton conn={conn} />}
@@ -221,10 +218,11 @@ export const databaseModule: ModuleMeta = {
     // 连接节点
     const conn = loadConnection(item.id);
     if (conn) {
+      const caps = dbKindCapabilities(conn.kind);
       const driverInstalled = isDbDriverInstalled(conn.kind);
       // 关系型连接：右键可直接新建 SQL 控制台（控制台固定服务该连接，不跨连接切换）
       const items: ContextMenuItem[] = [];
-      if (SQL_CONSOLE_KINDS.has(conn.kind)) {
+      if (caps.canSqlConsole) {
         items.push({
           label: '新建 SQL 控制台',
           icon: <TerminalIcon size={14} />,
@@ -232,8 +230,8 @@ export const databaseModule: ModuleMeta = {
         });
       }
       items.push(
-        // SQLite 文件即数据库，无需"新建数据库"操作
-        ...(conn.kind !== 'sqlite'
+        // SQLite 文件即数据库，无需"新建数据库"操作（其余类型均可，redis/es 弹窗内各自提示）
+        ...(caps.canCreateDatabase
           ? [
               {
                 label: '新建数据库',
@@ -282,15 +280,17 @@ export const databaseModule: ModuleMeta = {
       );
       return items;
     }
-    // db 节点：MySQL/PG/MongoDB 库 或 Redis db 编号 或 ES 索引
+    // db 节点：按能力矩阵的节点语义分发（index=ES 索引 / db-number=Redis db 编号 / doc 库=集合容器 / 关系型库）
     if (item.id.startsWith('db|')) {
       const [, connId, name] = item.id.split('|');
       const c = connId ? loadConnection(connId) : undefined;
       if (!c || !name) return null;
-      if (c.kind === 'es') {
+      const caps = dbKindCapabilities(c.kind);
+      const dbName = decodeIdPart(name);
+      if (caps.nodeKind === 'index') {
         return [
           {
-            label: '删除索引',
+            label: `删除${caps.dbNodeName}`,
             icon: <TrashIcon size={14} />,
             danger: true,
             kind: 'dialog',
@@ -298,50 +298,48 @@ export const databaseModule: ModuleMeta = {
           }
         ];
       }
-      if (c.kind === 'mongodb') {
+      if (caps.nodeKind === 'db-number') {
         return [
           {
-            label: '新建集合',
-            icon: <TableIcon size={14} />,
-            kind: 'dialog',
-            dialogKey: 'create-collection'
-          }
-        ];
-      }
-      if (c.kind === 'redis') {
-        return [
-          {
-            label: '新建 Key',
+            label: `新建${caps.tableNodeName}`,
             icon: <KeyIcon size={14} />,
             kind: 'dialog',
             dialogKey: 'create-key'
           }
         ];
       }
-      // mysql / postgres / mssql / clickhouse / sqlite
-      const dbName = decodeIdPart(name);
+      if (caps.family === 'doc') {
+        return [
+          {
+            label: `新建${caps.tableNodeName}`,
+            icon: <TableIcon size={14} />,
+            kind: 'dialog',
+            dialogKey: 'create-collection'
+          }
+        ];
+      }
+      // 关系型库节点：建表（PG/MSSQL 的表挂在 schema 下，db 节点不提供）/ 控制台 / 删库
       return [
-        // PG/MSSQL 的表挂在 schema 下，db 节点不提供「新建表」（在 schema 节点右键）
-        ...(c.kind === 'postgres' || c.kind === 'mssql'
-          ? []
-          : [
+        ...(caps.canCreateTable && !caps.hasSchemas
+          ? [
               {
                 label: '新建表',
                 icon: <TableIcon size={14} />,
                 kind: 'dialog' as const,
                 dialogKey: 'create-table'
               }
-            ]),
+            ]
+          : []),
         {
           label: '新建 SQL 控制台',
           icon: <TerminalIcon size={14} />,
           onSelect: () => openSqlConsole(c.id, dbName)
         },
         // SQLite 文件即库、Oracle schema 即用户（删库需 DBA 权限），均不提供删除数据库
-        ...(c.kind !== 'sqlite' && c.kind !== 'oracle'
+        ...(caps.canDropDatabase
           ? [
               {
-                label: '删除数据库',
+                label: `删除${caps.dbNodeName}`,
                 icon: <TrashIcon size={14} />,
                 danger: true,
                 kind: 'dialog' as const,
@@ -356,7 +354,7 @@ export const databaseModule: ModuleMeta = {
       const [, connId, database, schema] = item.id.split('|');
       const c = connId ? loadConnection(connId) : undefined;
       if (!c || !database || !schema) return null;
-      if (c.kind !== 'postgres' && c.kind !== 'mssql') return null;
+      if (!dbKindCapabilities(c.kind).hasSchemas) return null;
       return [
         {
           label: '新建表',
@@ -371,15 +369,16 @@ export const databaseModule: ModuleMeta = {
         }
       ];
     }
-    // table 节点：MongoDB 集合 / Redis Key / 关系型表（MySQL/PG/SQL Server/ClickHouse）
+    // table 节点：按类型族分发（doc=集合 / redis=Key / 关系型=表）
     if (item.id.startsWith('table|')) {
       const parsed = parseTableTab(item.id);
       const c = parsed ? loadConnection(parsed.connId) : undefined;
       if (!c || !parsed) return null;
-      if (c.kind === 'mongodb') {
+      const caps = dbKindCapabilities(c.kind);
+      if (caps.family === 'doc') {
         return [
           {
-            label: '删除集合',
+            label: `删除${caps.tableNodeName}`,
             icon: <TrashIcon size={14} />,
             danger: true,
             kind: 'dialog',
@@ -387,10 +386,10 @@ export const databaseModule: ModuleMeta = {
           }
         ];
       }
-      if (c.kind === 'redis') {
+      if (caps.family === 'redis') {
         return [
           {
-            label: '删除 Key',
+            label: `删除${caps.tableNodeName}`,
             icon: <TrashIcon size={14} />,
             danger: true,
             kind: 'dialog',
@@ -398,18 +397,8 @@ export const databaseModule: ModuleMeta = {
           }
         ];
       }
-      // mysql / postgres / mssql / clickhouse / sqlite / oracle 表节点
-      // （mssql 含视图，删除时按对象类型判定 DROP TABLE/VIEW；oracle 清空用 TRUNCATE TABLE）
-      if (
-        c.kind === 'mysql' ||
-        c.kind === 'mariadb' ||
-        c.kind === 'doris' ||
-        c.kind === 'postgres' ||
-        c.kind === 'oracle' ||
-        c.kind === 'mssql' ||
-        c.kind === 'clickhouse' ||
-        c.kind === 'sqlite'
-      ) {
+      // 关系型表节点（mssql 含视图，删除时按对象类型判定 DROP TABLE/VIEW；oracle 清空用 TRUNCATE TABLE）
+      if (caps.family === 'relational') {
         return [
           {
             label: '清空表',
@@ -419,7 +408,7 @@ export const databaseModule: ModuleMeta = {
             dialogKey: 'truncate-table'
           },
           {
-            label: '删除表',
+            label: `删除${caps.tableNodeName}`,
             icon: <TrashIcon size={14} />,
             danger: true,
             kind: 'dialog',
@@ -437,15 +426,15 @@ export const databaseModule: ModuleMeta = {
       <DbContextDialog item={item} onClose={onClose} dialogKey={dialogKey} />
     </Suspense>
   ),
-  // 侧栏节点右侧操作按钮：连接节点 = 选库；PG/mssql 库节点 = 选 schema（其余节点不显示）
+  // 侧栏节点右侧操作按钮：连接节点 = 选库；有 schema 层级的库节点 = 选 schema（其余节点不显示）
   renderItemAction: (item) => {
     const conn = loadConnection(item.id);
-    // SQLite 文件即数据库，无需选库按钮
-    if (conn && conn.kind !== 'sqlite') return <PickDbButton connId={item.id} />;
+    // 文件型数据库（SQLite）无需选库按钮
+    if (conn && !dbKindMeta(conn.kind).fileBased) return <PickDbButton connId={item.id} />;
     if (item.id.startsWith('db|')) {
       const [, connId, database] = item.id.split('|');
       const c = connId ? loadConnection(connId) : undefined;
-      if (c && (c.kind === 'postgres' || c.kind === 'mssql') && database) {
+      if (c && dbKindCapabilities(c.kind).hasSchemas && database) {
         return <PickSchemaButton connId={connId} database={decodeIdPart(database)} />;
       }
     }
@@ -455,9 +444,13 @@ export const databaseModule: ModuleMeta = {
   onDoubleClick: (item) => {
     void (async () => {
       try {
-        // ES 索引节点：db 层即索引，双击打开文档视图（id 用 table 格式，database=索引名）
+        // 索引型节点（ES）：db 层即索引，双击打开文档视图（id 用 table 格式，database=索引名）
         const conn = loadConnection(item.id);
-        if (conn?.kind === 'es' && item.id.startsWith('db|')) {
+        if (
+          conn &&
+          dbKindCapabilities(conn.kind).nodeKind === 'index' &&
+          item.id.startsWith('db|')
+        ) {
           const [, , index] = item.id.split('|');
           const indexName = decodeIdPart(index);
           if (!indexName) return;

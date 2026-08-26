@@ -366,3 +366,241 @@ export interface DbQueryOptions {
    */
   sessionId?: string;
 }
+
+/**
+ * 数据库类型族：驱动视图分发 / 树形结构 / 写操作语义的单一事实源。
+ * relational=表数据视图（SQL 方言）；redis=Key 视图；doc=文档集合视图（MongoDB/ES 共用）。
+ */
+export type DbFamily = 'relational' | 'redis' | 'doc';
+
+/** 库级节点语义：database=数据库/集合容器 / index=ES 索引 / db-number=Redis db 编号（决定 db 节点右键动作与双击行为） */
+export type DbNodeKind = 'database' | 'index' | 'db-number';
+
+/** 连接表单「数据库」字段形态：database=名称输入 / db-number=Redis db 编号 / service-name=Oracle 服务名 / none=无（ES 索引即顶层、SQLite 文件即库） */
+export type DbDatabaseField = 'database' | 'db-number' | 'service-name' | 'none';
+
+/**
+ * 数据库类型能力矩阵：把散落在渲染层各处的逐 kind 分支（右键菜单 / 树形分组 / 视图分发 /
+ * 表单字段 / SQL 控制台开关）收敛为单一事实源。新增类型时只需登记本矩阵 + DB_KINDS，
+ * 不再逐处维护 kind 列表（主进程后续可复用 family / hasSchemas 等做按协议族分组）。
+ */
+export interface DbKindCapabilities {
+  /** 类型族（视图分发与树形结构的首要依据） */
+  family: DbFamily;
+  /** 库级节点语义（db 节点右键 / 双击行为） */
+  nodeKind: DbNodeKind;
+  /** 是否有 schema 层级（PostgreSQL / SQL Server：树按 schema 分组 + 选 schema 按钮 + db 节点不建表） */
+  hasSchemas: boolean;
+  /** 无 schema 层级类型的默认 schema（仅 hasSchemas 类型有值：PG→public、mssql→dbo，旧缓存回退用） */
+  defaultSchema?: 'public' | 'dbo';
+  /** 是否支持 SQL 控制台（有 SQL 方言；mongo/es/redis 无） */
+  canSqlConsole: boolean;
+  /** 是否提供「新建数据库」操作（SQLite 文件即库无；Redis 弹窗会提示无需创建） */
+  canCreateDatabase: boolean;
+  /** 是否支持建表（关系型；PG/MSSQL 的建表入口在 schema 节点而非 db 节点） */
+  canCreateTable: boolean;
+  /** 是否支持删除数据库（SQLite 文件即库、Oracle schema 即用户，不支持） */
+  canDropDatabase: boolean;
+  /** 是否支持清空表（仅关系型；视图/物化视图由主进程按对象类型拒绝） */
+  canTruncateTable: boolean;
+  /** 是否支持删除表/集合/Key（ES 的索引即 db 层，无表节点，不支持） */
+  canDropTable: boolean;
+  /** 库级节点名称（db 节点右键/弹窗文案：数据库 / 索引 / Key） */
+  dbNodeName: string;
+  /** 表级节点名称（表节点右键文案：表 / 集合 / Key） */
+  tableNodeName: string;
+  /** 连接表单「数据库」字段形态 */
+  databaseField: DbDatabaseField;
+  /** 连接表单是否展示 SSL 开关（云端实例常强制 SSL；mssql 的 ssl 由连接串导入设置，不展示开关） */
+  supportsSsl: boolean;
+  /** 连接串导入时是否解析 SSL 参数（PG/MSSQL/ClickHouse 的连接串可携带 sslmode/encrypt/ssl） */
+  connStrSsl: boolean;
+}
+
+/** 全部类型能力矩阵（Record 约束：新增 DbKind 而漏登记时编译期报错） */
+export const DB_KIND_CAPABILITIES: Record<DbKind, DbKindCapabilities> = {
+  mysql: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: true,
+    canCreateDatabase: true,
+    canCreateTable: true,
+    canDropDatabase: true,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '表',
+    databaseField: 'database',
+    supportsSsl: true,
+    connStrSsl: false
+  },
+  // MariaDB / Doris 与 MySQL 协议兼容，能力与 mysql 完全一致（与 isMysqlFamily 同语义）
+  mariadb: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: true,
+    canCreateDatabase: true,
+    canCreateTable: true,
+    canDropDatabase: true,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '表',
+    databaseField: 'database',
+    supportsSsl: true,
+    connStrSsl: false
+  },
+  doris: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: true,
+    canCreateDatabase: true,
+    canCreateTable: true,
+    canDropDatabase: true,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '表',
+    databaseField: 'database',
+    supportsSsl: true,
+    connStrSsl: false
+  },
+  postgres: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: true,
+    defaultSchema: 'public',
+    canSqlConsole: true,
+    canCreateDatabase: true,
+    canCreateTable: true,
+    canDropDatabase: true,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '表',
+    databaseField: 'database',
+    supportsSsl: true,
+    connStrSsl: true
+  },
+  oracle: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: true,
+    canCreateDatabase: true,
+    canCreateTable: true,
+    canDropDatabase: false,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '表',
+    databaseField: 'service-name',
+    supportsSsl: true,
+    connStrSsl: false
+  },
+  mssql: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: true,
+    defaultSchema: 'dbo',
+    canSqlConsole: true,
+    canCreateDatabase: true,
+    canCreateTable: true,
+    canDropDatabase: true,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '表',
+    databaseField: 'database',
+    supportsSsl: false,
+    connStrSsl: true
+  },
+  clickhouse: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: true,
+    canCreateDatabase: true,
+    canCreateTable: true,
+    canDropDatabase: true,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '表',
+    databaseField: 'database',
+    supportsSsl: true,
+    connStrSsl: true
+  },
+  sqlite: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: true,
+    canCreateDatabase: false,
+    canCreateTable: true,
+    canDropDatabase: false,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '表',
+    databaseField: 'none',
+    supportsSsl: false,
+    connStrSsl: false
+  },
+  redis: {
+    family: 'redis',
+    nodeKind: 'db-number',
+    hasSchemas: false,
+    canSqlConsole: false,
+    canCreateDatabase: true,
+    canCreateTable: false,
+    canDropDatabase: false,
+    canTruncateTable: false,
+    canDropTable: true,
+    dbNodeName: 'Key',
+    tableNodeName: 'Key',
+    databaseField: 'db-number',
+    supportsSsl: false,
+    connStrSsl: false
+  },
+  mongodb: {
+    family: 'doc',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: false,
+    canCreateDatabase: true,
+    canCreateTable: false,
+    canDropDatabase: false,
+    canTruncateTable: false,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '集合',
+    databaseField: 'database',
+    supportsSsl: false,
+    connStrSsl: false
+  },
+  es: {
+    family: 'doc',
+    nodeKind: 'index',
+    hasSchemas: false,
+    canSqlConsole: false,
+    canCreateDatabase: true,
+    canCreateTable: false,
+    canDropDatabase: false,
+    canTruncateTable: false,
+    canDropTable: false,
+    dbNodeName: '索引',
+    tableNodeName: '索引',
+    databaseField: 'none',
+    supportsSsl: false,
+    connStrSsl: false
+  }
+};
+
+/** 按类型取能力矩阵（防御性回退到 MySQL：与 dbKindMeta 的未匹配回退语义一致） */
+export function dbKindCapabilities(kind: DbKind): DbKindCapabilities {
+  return DB_KIND_CAPABILITIES[kind] ?? DB_KIND_CAPABILITIES.mysql;
+}

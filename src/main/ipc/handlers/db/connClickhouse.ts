@@ -1,13 +1,9 @@
 import * as https from 'node:https';
 import { CLICKHOUSE_SYSTEM_DBS } from '@shared/types';
 import type { DbConnectionConfig } from '@shared/types';
-import {
-  loadDriver,
-  normalizeRows,
-  QUERY_TIMEOUT_MS,
-  resolvePassword,
-  type ActiveConnection
-} from './util';
+import { loadDriver, QUERY_TIMEOUT_MS, resolvePassword, type ActiveConnection } from './util';
+import { normalizeRows } from './serialize';
+import { isResultQuery } from './sqlClassify';
 
 /**
  * ClickHouse 连接（官方 @clickhouse/client，HTTP 接口）。
@@ -51,25 +47,6 @@ interface ClickHouseClient {
 interface ClickHouseJsonResult {
   meta?: Array<{ name: string; type?: string }>;
   data?: Record<string, unknown>[];
-}
-
-/**
- * 判断语句是否返回结果集：是 → query（format=JSON），否 → command（DDL/INSERT/ALTER 等）。
- * 先循环剥离前导注释（-- / # 行注释、块注释）与左括号再匹配首关键字：
- * 控制台里「-- 说明\nSELECT 1」「(SELECT 1)」等写法不能被误判为 command，否则结果集会静默丢失。
- */
-function isResultQuery(sql: string): boolean {
-  let rest = sql.trim();
-  for (;;) {
-    const before = rest;
-    rest = rest.replace(/^--[^\n]*(\n|$)/, '');
-    rest = rest.replace(/^#[^\n]*(\n|$)/, '');
-    rest = rest.replace(/^\/\*[\s\S]*?\*\//, '');
-    rest = rest.replace(/^\(+/, '');
-    rest = rest.trimStart();
-    if (rest === before) break;
-  }
-  return /^(select|show|describe|desc|explain|with)\b/i.test(rest);
 }
 
 /** 位置参数数组 → ClickHouse 命名参数映射（查询内以 {p0:String} 等占位符引用） */

@@ -1,4 +1,4 @@
-import type { DbKind } from './types/db';
+import { isMysqlFamily, type DbKind } from './types/db';
 import type { KeyValuePair } from './types';
 
 /**
@@ -8,10 +8,10 @@ import type { KeyValuePair } from './types';
  * MariaDB 协议兼容、Doris 走 MySQL 协议，标识符语法与 MySQL 一致，统一反引号）、
  * PostgreSQL 用双引号、SQL Server 用方括号，标识符内的引号双写转义。
  * 主进程（DDL/SHOW 拼接）与渲染进程（SQL 生成）共用，语义统一。
+ * 协议族判定复用 isMysqlFamily 单一事实源，新增协议兼容类型无需改本函数。
  */
 export function quoteIdent(kind: DbKind, name: string): string {
-  if (kind === 'mysql' || kind === 'mariadb' || kind === 'doris' || kind === 'clickhouse')
-    return `\`${name.replace(/`/g, '``')}\``;
+  if (isMysqlFamily(kind) || kind === 'clickhouse') return `\`${name.replace(/`/g, '``')}\``;
   if (kind === 'mssql') return `[${name.replace(/]/g, ']]')}]`;
   // SQLite / PostgreSQL 用双引号包裹标识符（SQLite 也兼容反引号，双引号更符合标准 SQL）
   return `"${name.replace(/"/g, '""')}"`;

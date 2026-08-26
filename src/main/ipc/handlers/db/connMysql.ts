@@ -3,10 +3,10 @@ import {
   buildConnectOptions,
   disconnect,
   loadDriver,
-  normalizeRows,
   QUERY_TIMEOUT_MS,
   type ActiveConnection
 } from './util';
+import { normalizeRows } from './serialize';
 
 /**
  * MySQL 协议族连接（mysql / mariadb / doris 共用 mysql2 驱动）：

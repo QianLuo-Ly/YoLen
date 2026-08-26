@@ -1,12 +1,7 @@
 import { messageOf } from '@shared/utils';
 import type { DbConnectionConfig } from '@shared/types';
-import {
-  loadDriver,
-  QUERY_ROW_LIMIT,
-  resolvePassword,
-  toRows,
-  type ActiveConnection
-} from './util';
+import { loadDriver, resolvePassword, type ActiveConnection } from './util';
+import { QUERY_ROW_LIMIT, toRows } from './serialize';
 
 /** 创建 Redis 连接（ioredis）：按 db 编号维护独立客户端，避免 SELECT 状态串扰 */
 export async function createRedisConnection(config: DbConnectionConfig): Promise<ActiveConnection> {

@@ -1,0 +1,96 @@
+/**
+ * 数据库结果序列化纯函数（无 electron 依赖，可 vitest 直接单测）：
+ * 行数据安全序列化（BigInt/Date/Buffer/超长文本截断）与查询结果归一化。
+ */
+
+/** 查询结果行数硬上限：防大表全量拉取冻结内存/UI */
+export const QUERY_ROW_LIMIT = 1000;
+
+/** 单元格序列化上限（字节）：超长 BLOB/文本截断为标记，防大值全量过 IPC 打爆内存 */
+const CELL_MAX_BYTES = 64 * 1024;
+/** 截断标记中保留的前缀长度：Buffer 保留 CELL_PREFIX_LEN/2 字节的 hex（64 字符），字符串保留 64 字符 */
+const CELL_PREFIX_LEN = 64;
+
+/** 行数据安全序列化：BigInt/Date/Buffer 等转为 IPC 可克隆的值 */
+export function sanitize(value: unknown, transform?: (v: unknown) => unknown): unknown {
+  // transform 钩子：类型实例 → 可序列化值（如 Mongo ObjectId → 24 位 hex 字符串），递归处处生效
+  if (transform) {
+    const t = transform(value);
+    if (t !== value) return sanitize(t, transform);
+  }
+  if (typeof value === 'bigint') return value.toString();
+  if (value instanceof Date) return value.toISOString();
+  if (Buffer.isBuffer(value)) {
+    // 大 BLOB 截断：0x hex 会使体积翻倍，超限时只保留标记 + 前缀 hex 摘要，杜绝大值全量过 IPC 打爆内存
+    if (value.length > CELL_MAX_BYTES) {
+      return `[BLOB 已截断: ${value.length} bytes] 0x${value
+        .subarray(0, CELL_PREFIX_LEN / 2)
+        .toString('hex')}…`;
+    }
+    return `0x${value.toString('hex')}`;
+  }
+  if (Array.isArray(value)) return value.map((v) => sanitize(v, transform));
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, sanitize(v, transform)])
+    );
+  }
+  if (typeof value === 'string') {
+    // 超长文本截断：>64KB 的单元格只保留标记 + 前缀，防 IPC 大包
+    // （大值单元格在展示层明确标注已截断，编辑/导出如需原值请用 SQL 单独拉取）
+    if (value.length > CELL_MAX_BYTES) {
+      const bytes = Buffer.byteLength(value);
+      return `[BLOB 已截断: ${bytes} bytes] ${value.slice(0, CELL_PREFIX_LEN)}…`;
+    }
+    return value;
+  }
+  return value;
+}
+
+/** 简单值 → 通用表格结构（redis 命令结果 / 文档等非关系型数据归一化） */
+export function toRows(value: unknown): {
+  fields: string[];
+  rows: Record<string, unknown>[];
+  rowCount: number;
+} {
+  if (Array.isArray(value)) {
+    // SCAN 结果 [cursor, keys[]]（ioredis cursor 为字符串）
+    if (
+      value.length === 2 &&
+      (typeof value[0] === 'string' || typeof value[0] === 'number') &&
+      Array.isArray(value[1]) &&
+      (value[1] as unknown[]).every((v) => typeof v === 'string')
+    ) {
+      const keys = value[1] as string[];
+      return { fields: ['key'], rows: keys.map((k) => ({ key: k })), rowCount: keys.length };
+    }
+    return {
+      fields: ['value'],
+      rows: (value as unknown[]).map((v) => ({ value: sanitize(v) })),
+      rowCount: (value as unknown[]).length
+    };
+  }
+  if (value !== null && typeof value === 'object') {
+    const obj = sanitize(value) as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    return { fields: keys, rows: [obj], rowCount: 1 };
+  }
+  return { fields: ['result'], rows: [{ result: value }], rowCount: 1 };
+}
+
+function limitRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  return rows.length > QUERY_ROW_LIMIT ? rows.slice(0, QUERY_ROW_LIMIT) : rows;
+}
+
+/**
+ * 关系型查询结果归一化：sanitize 序列化 + 行数截断 + 结果组装（mysql/pg/mssql 共用）。
+ * fields 由调用方提供（驱动字段名或行键并集）；截断时置 hasMore 供渲染层提示。
+ */
+export function normalizeRows(
+  rows: unknown[],
+  fieldNames: string[]
+): { fields: string[]; rows: Record<string, unknown>[]; rowCount: number; hasMore?: boolean } {
+  const truncated = rows.length > QUERY_ROW_LIMIT;
+  const capped = limitRows(rows.map((r) => sanitize(r) as Record<string, unknown>));
+  return { fields: fieldNames, rows: capped, rowCount: capped.length, hasMore: truncated };
+}

@@ -12,16 +12,12 @@ import {
   type DbConnectResult,
   type DbKind
 } from '@shared/types';
-import {
-  connecting,
-  connections,
-  disconnect,
-  broadcastConnectedIds,
-  friendlyDbError
-} from './util';
+import { connecting, connections, disconnect, broadcastConnectedIds } from './util';
+import { friendlyDbError } from './errors';
 import { createConnection } from './conn';
 import { registerDbMetaHandlers } from './meta';
 import { registerDbOpsHandlers } from './ops';
+import { checkConnectConfig, checkId } from './validate';
 
 const DECRYPT_ALLOWED_KEYS = new Set([
   'yolen.api.requests',
@@ -39,8 +35,10 @@ const DECRYPT_ALLOWED_KEYS = new Set([
 export function registerDatabaseHandlers(): void {
   // —— 驱动管理 ——
   ipcMain.handle(IpcChannels.DB_ENSURE_DRIVER, async (_event, kind: DbKind) => {
-    // 白名单校验：未知 kind 直接拒绝，避免 ensureDriver(undefined) 抛 TypeError
-    if (!(kind in DB_DRIVERS)) return { ok: false, error: `不支持的驱动类型: ${String(kind)}` };
+    // 白名单校验：未知 kind 直接拒绝（含非字符串，避免 ensureDriver(undefined) 抛 TypeError）
+    if (typeof kind !== 'string' || !(kind in DB_DRIVERS)) {
+      return { ok: false, error: `不支持的驱动类型: ${String(kind)}` };
+    }
     const res = await ensureDriver(DB_DRIVERS[kind]);
     // 重新下载后使已缓存的旧驱动模块失效（升级后加载新版本）
     if (res.ok) clearDriverCache();
@@ -83,6 +81,9 @@ export function registerDatabaseHandlers(): void {
     IpcChannels.DB_TEST,
     async (event, config: DbConnectionConfig): Promise<DbConnectResult> => {
       if (!isTrustedSender(event)) return { ok: false, error: '拒绝访问：来源不可信' };
+      // §5.2 配置校验（结构/白名单/类型/长度/端口范围），失败直接返回
+      const configError = checkConnectConfig(config);
+      if (configError) return { ok: false, error: configError };
       try {
         const conn = await createConnection(config);
         await conn.close();
@@ -97,6 +98,8 @@ export function registerDatabaseHandlers(): void {
     IpcChannels.DB_CONNECT,
     async (event, config: DbConnectionConfig): Promise<DbConnectResult> => {
       if (!isTrustedSender(event)) return { ok: false, error: '拒绝访问：来源不可信' };
+      const configError = checkConnectConfig(config);
+      if (configError) return { ok: false, error: configError };
       // 幂等 + 并发去重：
       // 1) 已连接且配置一致 → 直接成功（树展开与双击表并发 connectDb 不会先断后建互相踩）
       // 2) 连接建立中 → 复用同一 in-flight promise，避免并发 createConnection 重复建连接泄漏
@@ -164,11 +167,15 @@ export function registerDatabaseHandlers(): void {
     }
   );
 
-  ipcMain.handle(IpcChannels.DB_DISCONNECT, (_event, id: string) => disconnect(id));
+  ipcMain.handle(IpcChannels.DB_DISCONNECT, (_event, id: string) => {
+    // id 校验：非法输入不抛错（断开为幂等操作，直接忽略）
+    if (checkId(id)) return;
+    return disconnect(id);
+  });
 
   // 连接是否已建立（供渲染层判断是否需要自动连接）
   ipcMain.handle(IpcChannels.DB_IS_CONNECTED, (_event, id: string): boolean => {
-    return connections.has(id);
+    return !checkId(id) && connections.has(id);
   });
 
   // —— 执行类（SQL 查询 / MongoDB / Elasticsearch 写操作） ——
@@ -178,6 +185,8 @@ export function registerDatabaseHandlers(): void {
   // 通用安全通道：db / ssh / mq / api 的凭据加密统一走这里（不按模块分通道，避免跨模块依赖）
   ipcMain.handle(IpcChannels.SECURITY_ENCRYPT_SECRET, (event, plain: string) => {
     if (!isTrustedSender(event)) return plain;
+    // 类型校验（§5.2 #1）：非字符串入参直接原样返回，杜绝 encryptString(非 string) 抛 TypeError
+    if (typeof plain !== 'string') return plain;
     // 系统安全存储不可用时**不静默明文回退**：原样返回明文 + 渲染层经
     // SECURITY_ENCRYPTION_AVAILABLE 探测后给出明确警告（见各连接弹窗与 secureStore）
     if (!plain || !safeStorage.isEncryptionAvailable()) return plain;
@@ -187,6 +196,8 @@ export function registerDatabaseHandlers(): void {
   });
   ipcMain.handle(IpcChannels.SECURITY_DECRYPT_SECRET, (event, key: string, value: string) => {
     if (!isTrustedSender(event)) return value;
+    // 类型校验（§5.2 #1）：key/value 非字符串直接原样返回，杜绝 value.startsWith 抛 TypeError
+    if (typeof key !== 'string' || typeof value !== 'string') return value;
     // 仅允许解密渲染层自身加密存储的 api/代理密文（按 key 白名单），
     // 杜绝被攻陷渲染层用本通道还原 db.connections 等连接密码明文
     if (!DECRYPT_ALLOWED_KEYS.has(key) || !value.startsWith(ENC_PREFIX)) return value;

@@ -1,17 +1,5 @@
 import { isMysqlFamily, type DbKind } from '@shared/types';
 
-/** 支持 SQL 控制台的数据库类型（mongo/es/redis 走各自的 JSON filter / 命令 / DSL 视图） */
-export const SQL_CONSOLE_KINDS = new Set<DbKind>([
-  'mysql',
-  'mariadb',
-  'doris',
-  'postgres',
-  'oracle',
-  'mssql',
-  'clickhouse',
-  'sqlite'
-]);
-
 /**
  * SQL 字符串字面量转义（企业级：按数据库类型处理）。
  * - 通用（PG 等，standard_conforming_strings=on）：单引号双写（''），反斜杠是字面量不转义；

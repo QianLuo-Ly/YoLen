@@ -2,7 +2,8 @@ import { readFile, writeFile } from 'fs/promises';
 import { existsSync, statSync } from 'fs';
 import { resolve, dirname, isAbsolute } from 'path';
 import type { DbConnectionConfig } from '@shared/types';
-import { loadDriver, sanitize, type ActiveConnection, QUERY_ROW_LIMIT } from './util';
+import { loadDriver, type ActiveConnection } from './util';
+import { QUERY_ROW_LIMIT, sanitize } from './serialize';
 
 /**
  * SQLite 驱动（sql.js 纯 JS/WASM 实现）。
@@ -19,7 +20,10 @@ import { loadDriver, sanitize, type ActiveConnection, QUERY_ROW_LIMIT } from './
  */
 interface SqlJsDatabase {
   close: () => void;
-  run: (sql: string, params?: unknown[]) => { changes: number };
+  /** sql.js 的 run 不返回受影响行数（返回数据库内部对象），写影响数须用 getRowsModified() */
+  run: (sql: string, params?: unknown[]) => void;
+  /** 最近一次 INSERT/UPDATE/DELETE 影响的行数 */
+  getRowsModified: () => number;
   exec: (sql: string) => Array<{
     columns: string[];
     values: unknown[][];
@@ -125,10 +129,12 @@ export async function createSqliteConnection(
           stmt.free();
         }
       }
-      const res = db.run(sql, (params ?? []) as unknown[]);
+      db.run(sql, (params ?? []) as unknown[]);
       // 写操作后持久化到文件（SQLite 在内存中运行，显式保存避免数据丢失）
       await persistSqlite(db, filePath);
-      return { fields: [], rows: [], rowCount: res.changes ?? 0 };
+      // 受影响行数：sql.js 的 db.run 不返回 { changes }（返回数据库内部对象），
+      // 正确 API 是 getRowsModified()（最近一次 INSERT/UPDATE/DELETE 影响的行数）
+      return { fields: [], rows: [], rowCount: db.getRowsModified() };
     },
     listDatabases: async () => {
       // SQLite 文件即数据库；侧栏「库」层展示固定主库名 main

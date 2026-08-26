@@ -1,11 +1,6 @@
 import type { DbConnectionConfig } from '@shared/types';
-import {
-  loadDriver,
-  normalizeRows,
-  resolvePassword,
-  sanitize,
-  type ActiveConnection
-} from './util';
+import { loadDriver, resolvePassword, type ActiveConnection } from './util';
+import { normalizeRows, sanitize } from './serialize';
 
 /**
  * Oracle 连接（oracledb@6 thin 模式）。

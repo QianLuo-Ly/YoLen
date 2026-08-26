@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { dbKindMeta, type DbConnectionConfig, type DbKind } from '@shared/types';
+import {
+  dbKindCapabilities,
+  dbKindMeta,
+  type DbConnectionConfig,
+  type DbKind
+} from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
 import { FormField } from '@/components/ui/FormField';
 import { ModalActions } from '@/components/ui/ModalActions';
@@ -27,6 +32,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
   const isEdit = Boolean(initial);
   const [kind, setKind] = useState<DbKind>(initial?.kind ?? 'mysql');
   const meta = dbKindMeta(kind);
+  // 表单字段形态（数据库字段 / SSL 开关 / 连接串 SSL）由能力矩阵单一事实源决定
+  const caps = dbKindCapabilities(kind);
   const [config, setConfig] = useState<DbConnectionConfig>(() =>
     initial
       ? {
@@ -76,6 +83,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
     const parsed = parseConnectionString(trimmed);
     if (!parsed) return;
     const newKind = parsed.kind;
+    // 连接串 SSL 参数解析能力（PG/MSSQL/ClickHouse 的连接串可携带 sslmode/encrypt/ssl；其余类型不覆盖已有设置）
+    const newCaps = dbKindCapabilities(newKind);
     setKind(newKind);
     setConfig((prev) => ({
       ...prev,
@@ -86,12 +95,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       password: parsed.password,
       databases: parsed.database ? [parsed.database] : prev.databases,
       filePath: parsed.filePath ?? prev.filePath,
-      // PG/MSSQL/ClickHouse 连接串带 SSL 参数时自动勾选（PG 用 sslmode/ssl，MSSQL 用 encrypt，
-      // ClickHouse 用 clicks:// 或 ssl 参数；其余类型不覆盖已有设置）
-      ssl:
-        newKind === 'postgres' || newKind === 'mssql' || newKind === 'clickhouse'
-          ? (parsed.ssl ?? prev.ssl)
-          : prev.ssl
+      ssl: newCaps.connStrSsl ? (parsed.ssl ?? prev.ssl) : prev.ssl
     }));
     driver.clearError();
     setTestResult({
@@ -274,18 +278,24 @@ export function NewConnectionModal({ onClose, initial }: Props) {
               {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
               <EncryptionWarning />
             </div>
-            {/* 数据库（Redis = db 编号；ES 无库概念；Oracle = service name） */}
-            {kind !== 'es' && (
+            {/* 数据库字段（形态由能力矩阵决定：redis=DB 编号 / oracle=Service Name / es 无库概念） */}
+            {caps.databaseField !== 'none' && (
               <FormField
-                label={kind === 'redis' ? 'DB 编号' : kind === 'oracle' ? 'Service Name' : '数据库'}
+                label={
+                  caps.databaseField === 'db-number'
+                    ? 'DB 编号'
+                    : caps.databaseField === 'service-name'
+                      ? 'Service Name'
+                      : '数据库'
+                }
               >
                 <input
                   className="text-input"
                   value={config.databases[0] ?? ''}
                   placeholder={
-                    kind === 'redis'
+                    caps.databaseField === 'db-number'
                       ? 'db 编号（0-15，留空默认 0）'
-                      : kind === 'oracle'
+                      : caps.databaseField === 'service-name'
                         ? '如 XE / ORCLPDB1（连接实例服务名）'
                         : '数据库名（可选，可稍后多选）'
                   }
@@ -294,14 +304,10 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 />
               </FormField>
             )}
-            {/* SSL 开关（PostgreSQL / MySQL / MariaDB / Doris / ClickHouse / Oracle）：云端实例常强制 SSL，
-                开启后自签名证书也放行（ClickHouse 走 HTTPS 8443；MySQL/MariaDB/Doris 与 PG 同语义；Oracle thin 走 ?ssl=true） */}
-            {(kind === 'postgres' ||
-              kind === 'mysql' ||
-              kind === 'mariadb' ||
-              kind === 'doris' ||
-              kind === 'clickhouse' ||
-              kind === 'oracle') && (
+            {/* SSL 开关（能力矩阵 supportsSsl：PostgreSQL / MySQL / MariaDB / Doris / ClickHouse / Oracle；
+                云端实例常强制 SSL，开启后自签名证书也放行（ClickHouse 走 HTTPS 8443；Oracle thin 走 ?ssl=true）；
+                mssql 的 SSL 由连接串导入设置，不展示开关） */}
+            {caps.supportsSsl && (
               <FormField label="SSL">
                 <label className="form-check">
                   <input

@@ -1,6 +1,7 @@
 import { quoteIdent } from '@shared/utils';
 import type { DbConnectionConfig } from '@shared/types';
-import { loadDriver, normalizeRows, resolvePassword, type ActiveConnection } from './util';
+import { loadDriver, resolvePassword, type ActiveConnection } from './util';
+import { normalizeRows } from './serialize';
 
 /** mssql 结果集：行数组 + 列元数据（node-mssql 对每个结果集（含 0 行）都挂 columns，供空集取列名） */
 interface MssqlRecordset extends Array<Record<string, unknown>> {

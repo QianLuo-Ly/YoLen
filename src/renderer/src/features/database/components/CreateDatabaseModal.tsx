@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { dbKindMeta } from '@shared/types';
+import { dbKindCapabilities, dbKindMeta } from '@shared/types';
 import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
@@ -23,11 +23,13 @@ export function CreateDatabaseModal({ connId, onClose }: Props) {
   const connection = loadConnection(connId);
   const kind = connection?.kind ?? 'mysql';
   const meta = dbKindMeta(kind);
+  const caps = dbKindCapabilities(kind);
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isRedis = kind === 'redis';
+  // Redis 使用内置 db 编号，无显式建库（弹窗仅展示提示，不提供提交）
+  const isRedis = caps.nodeKind === 'db-number';
 
   const handleCreate = async () => {
     const trimmed = name.trim();
@@ -85,11 +87,11 @@ export function CreateDatabaseModal({ connId, onClose }: Props) {
         </p>
       ) : (
         <>
-          <FormField label={kind === 'es' ? '索引名' : '数据库名'}>
+          <FormField label={caps.nodeKind === 'index' ? '索引名' : '数据库名'}>
             <input
               className="text-input"
               value={name}
-              placeholder={kind === 'es' ? '如 my-index（小写）' : '如 my_database'}
+              placeholder={caps.nodeKind === 'index' ? '如 my-index（小写）' : '如 my_database'}
               spellCheck={false}
               autoFocus
               onChange={(e) => setName(e.target.value)}
