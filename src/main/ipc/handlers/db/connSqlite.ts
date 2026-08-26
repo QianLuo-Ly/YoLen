@@ -45,11 +45,10 @@ export async function createSqliteConnection(config: DbConnectionConfig): Promis
   const rawPath = config.filePath?.trim();
   if (!rawPath) throw new Error('SQLite 连接缺少文件路径');
 
-  // 路径安全校验：规范化为绝对路径，拒绝明显的路径穿越
+  // 路径安全校验：规范化为绝对路径，拒绝明显的路径穿越。
+  // 按路径段精确匹配 '..'（而非 includes('..')）：避免误伤 C:\my..dir\db.db 这类合法目录名
   const filePath = isAbsolute(rawPath) ? rawPath : resolve(rawPath);
-  // 防止路径穿越到敏感目录（仅做基本检查；Electron 沙箱已限制文件访问范围）
-  const normalized = filePath.replace(/\\/g, '/');
-  if (normalized.includes('..')) {
+  if (filePath.split(/[\\/]/).includes('..')) {
     throw new Error(`SQLite 文件路径不允许包含路径穿越（..）：${rawPath}`);
   }
 

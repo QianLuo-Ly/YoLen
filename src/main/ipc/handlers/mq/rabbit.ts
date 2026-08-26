@@ -1,14 +1,18 @@
 import type * as Amqp from 'amqplib';
 import type { MqConnectionConfig, MqMessage } from '@shared/types';
-import {
-  detectFormat,
-  loadMqDriver,
-  MQ_OP_TIMEOUT_MS,
-  resolveSecret,
-  safeString,
-  type MqDriver
-} from './util';
+import { detectJsonFormat } from '@shared/utils';
+import { loadMqDriver, MQ_OP_TIMEOUT_MS, resolveSecret, safeString, type MqDriver } from './util';
 import { closeChannel, createRabbitMgmt } from './rabbitAdmin';
+
+/**
+ * amqplib 类型定义缺失事务方法（运行时存在：txSelect/txCommit/txRollback），
+ * 本地补充结构类型：deleteMessage 用事务包裹「重发 + ack」保证原子性
+ */
+interface TxChannel extends Amqp.Channel {
+  txSelect(): Promise<void>;
+  txCommit(): Promise<void>;
+  txRollback(): Promise<void>;
+}
 
 export async function connectRabbit(
   cfg: MqConnectionConfig,
@@ -34,8 +38,12 @@ export async function connectRabbit(
   /** 主动关闭标志：disconnectMq 调 close() 后不再自动重连 */
   let userClosed = false;
   let reconnectTimer: NodeJS.Timeout | null = null;
-  /** 当前连接是否已死（自动重连失败后标记，避免重复 onClose 通知） */
+  /** 当前连接是否已死（连续重连失败后标记，避免重复 onClose 通知） */
   let dead = false;
+  /** 连续重连失败次数（指数退避基准，成功重连后清零） */
+  let reconnectAttempts = 0;
+  /** 重连次数上限：连续失败达上限后停止重连并通知上层（服务端长宕机时不再无限空转） */
+  const MAX_RECONNECT_ATTEMPTS = 5;
 
   const log = (msg: string): void =>
     console.error(`[mq] RabbitMQ ${msg}（${cfg.name ?? cfg.host}）`);
@@ -45,25 +53,45 @@ export async function connectRabbit(
       log(`连接错误: ${err?.message ?? err}`);
     });
     c.on('close', () => {
-      if (userClosed) return;
-      if (dead) return;
-      log('连接已断开，2 秒后自动重连');
+      if (userClosed || dead) return;
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      // 延迟重连：避开服务端刚断开瞬间（如重启中），且防 close 风暴
-      reconnectTimer = setTimeout(() => {
-        void (async () => {
-          try {
-            const next = await amqp.connect(connectOpts);
-            wire(next);
-            conn = next;
-            log('自动重连成功');
-          } catch (err) {
-            dead = true;
-            log(`自动重连失败（${safeString(err) ?? '未知原因'}），请手动重连`);
-            onClose?.();
-          }
-        })();
-      }, 2000);
+      const schedule = (): void => {
+        if (userClosed || dead) return;
+        // 指数退避：2s → 4s → 8s → 16s → 30s（封顶），断线风暴下避免高频重连打爆 broker/本机
+        const delay = Math.min(2_000 * 2 ** reconnectAttempts, 30_000);
+        reconnectTimer = setTimeout(() => {
+          void (async () => {
+            try {
+              const next = await amqp.connect(connectOpts);
+              // 竞态防护：等待重连期间用户已断开 / 已判定连接死亡时，
+              // 关闭刚建立的新连接，避免孤儿 socket 泄漏（重连成功不再无条件下发）
+              if (userClosed || dead) {
+                next.close().catch(() => {
+                  // 新连接可能已被服务端关闭，close 失败无副作用，忽略
+                });
+                return;
+              }
+              reconnectAttempts = 0;
+              wire(next);
+              conn = next;
+              log('自动重连成功');
+            } catch (err) {
+              if (userClosed || dead) return;
+              reconnectAttempts++;
+              if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+                dead = true;
+                log(`自动重连失败（${safeString(err) ?? '未知原因'}），请手动重连`);
+                onClose?.();
+                return;
+              }
+              log(`自动重连失败（${safeString(err) ?? '未知原因'}），${delay}ms 后重试`);
+              schedule();
+            }
+          })();
+        }, delay);
+      };
+      log('连接已断开，自动重连中');
+      schedule();
     });
   };
   wire(conn);
@@ -116,7 +144,7 @@ export async function connectRabbit(
           messages.push({
             id: safeString(props.messageId),
             body,
-            format: detectFormat(body),
+            format: detectJsonFormat(body),
             // 消息键：RabbitMQ 语义为路由键（basic.get 返回的 fields.routingKey），
             // 而非 correlationId（那是业务关联 id，不是路由键）
             key: safeString(msg.fields?.routingKey),
@@ -147,7 +175,7 @@ export async function connectRabbit(
     async deleteMessage(destination, body) {
       // 删除单条消息：RabbitMQ 消息无位置 ID，只能滚动遍历（get 队首 → 目标 ack 删除，
       // 非目标重新发布到队尾保持内容），遍历一轮后仍未匹配则返回 false
-      const ch = await conn.createChannel();
+      const ch = (await conn.createChannel()) as TxChannel;
       try {
         // passive 声明（checkQueue）：同 tail，兼容 durable 队列，避免 assertQueue 406
         let messageCount: number;
@@ -159,20 +187,36 @@ export async function connectRabbit(
           });
         }
         if (messageCount === 0) return false;
-        // 遍历上限：一轮即可覆盖全部初始消息，留少量容错并防止大队列卡死
-        const limit = Math.min(messageCount + 5, 500);
-        for (let i = 0; i < limit; i++) {
-          const msg = await ch.get(destination, { noAck: false });
-          if (!msg) break;
-          if (msg.content.toString('utf8') === body) {
-            await ch.ack(msg); // 确认删除目标消息
-            return true;
+        // 事务包装「重发副本 + ack 原消息」：作为原子操作提交，任一步失败回滚整体撤销，
+        // 避免「副本已重发队尾、原消息 ack 失败/中断」造成同一消息重复投递
+        await ch.txSelect();
+        try {
+          // 遍历上限 = messageCount：遍历是「取队首 → 非目标重发队尾」，队列不缩小，
+          // 一轮即可覆盖全部初始消息（此前硬编码 500 会在大队列漏删队尾目标）
+          for (let i = 0; i < messageCount; i++) {
+            const msg = await ch.get(destination, { noAck: false });
+            if (!msg) break;
+            if (msg.content.toString('utf8') === body) {
+              await ch.ack(msg); // 确认删除目标消息（事务提交后生效）
+              await ch.txCommit();
+              return true;
+            }
+            // 非目标：重新发布到队尾（保留内容）后确认原消息，继续滚动
+            await ch.sendToQueue(destination, msg.content, msg.properties ?? {});
+            await ch.ack(msg);
           }
-          // 非目标：重新发布到队尾（保留内容）后确认原消息，继续滚动
-          await ch.sendToQueue(destination, msg.content, msg.properties ?? {});
-          await ch.ack(msg);
+          // 一轮未命中：提交事务（仅重排，队列内容保留，无删除副作用），返回 false
+          await ch.txCommit();
+          return false;
+        } catch (error) {
+          // 重发/ack 中途失败：回滚事务撤销已做的全部改动（消息回到原位，不产生重复）
+          try {
+            await ch.txRollback();
+          } catch {
+            // 回滚失败（连接已断）：channel 即将关闭销毁，未提交改动由连接断开统一回收
+          }
+          throw error;
         }
-        return false;
       } finally {
         await closeChannel(ch);
       }
@@ -225,7 +269,7 @@ export async function connectRabbit(
           // mandatory + return 检测：交换机无匹配绑定时 RabbitMQ 会静默丢弃消息，
           // 等待一个短窗口捕获 return 事件，明确告知“消息未被任何队列接收”
           const routingKey = key ?? '';
-          const routed = await new Promise<boolean>((resolve) => {
+          const routed = await new Promise<boolean>((resolve, reject) => {
             let settled = false;
             let timer: NodeJS.Timeout | null = null;
             // 统一结算：先到者生效（return 事件 / 短窗口 / 背压），清理定时器与监听器
@@ -239,24 +283,33 @@ export async function connectRabbit(
             const onReturn = (): void => settle(false);
             const finish = (): void => settle(true);
             ch.on('return', onReturn);
-            // timestamp 写入消息属性：时间随消息持久化，重启后拉取仍可显示（秒级，与 AMQP 规范一致）
-            // contentType 按内容自动标注（JSON → application/json，便于消费端识别）；
-            // deliveryMode=2 持久化消息（配合 durable 队列，broker 重启后保留）
-            const buffered = ch.publish(destination, routingKey, Buffer.from(body, 'utf8'), {
-              correlationId: key,
-              contentType: detectFormat(body) === 'json' ? 'application/json' : 'text/plain',
-              deliveryMode: persist ? 2 : 1,
-              headers: headers && Object.keys(headers).length > 0 ? headers : undefined,
-              mandatory: true,
-              timestamp: Math.floor(Date.now() / 1000)
-            });
-            if (!buffered) {
-              // 本地背压（写入缓冲阻塞）不代表路由失败，按成功处理
-              finish();
-              return;
+            try {
+              // timestamp 写入消息属性：时间随消息持久化，重启后拉取仍可显示（秒级，与 AMQP 规范一致）
+              // contentType 按内容自动标注（JSON → application/json，便于消费端识别）；
+              // deliveryMode=2 持久化消息（配合 durable 队列，broker 重启后保留）
+              const buffered = ch.publish(destination, routingKey, Buffer.from(body, 'utf8'), {
+                correlationId: key,
+                contentType: detectJsonFormat(body) === 'json' ? 'application/json' : 'text/plain',
+                deliveryMode: persist ? 2 : 1,
+                headers: headers && Object.keys(headers).length > 0 ? headers : undefined,
+                mandatory: true,
+                timestamp: Math.floor(Date.now() / 1000)
+              });
+              if (!buffered) {
+                // 本地背压（写入缓冲阻塞）不代表路由失败，按成功处理
+                finish();
+                return;
+              }
+              // return 事件异步到达：路由成功则不会触发，等待短窗口后判定成功
+              timer = setTimeout(finish, 300);
+            } catch (error) {
+              // publish 同步抛错（如 channel 已关闭）：立即清理 onReturn 监听与定时器，
+              // 并原样上抛真实错误——若走 settle 会被误报为「消息未被接收」，误导排查方向
+              settled = true;
+              if (timer) clearTimeout(timer);
+              ch.removeListener('return', onReturn);
+              reject(error instanceof Error ? error : new Error(safeString(error) ?? '发送失败'));
             }
-            // return 事件异步到达：路由成功则不会触发，等待短窗口后判定成功
-            timer = setTimeout(finish, 300);
           });
           if (!routed) {
             throw new Error(
@@ -284,7 +337,7 @@ export async function connectRabbit(
           // contentType 按内容自动标注（JSON → application/json）；deliveryMode=2 持久化消息
           ch.sendToQueue(destination, Buffer.from(body, 'utf8'), {
             correlationId: key,
-            contentType: detectFormat(body) === 'json' ? 'application/json' : 'text/plain',
+            contentType: detectJsonFormat(body) === 'json' ? 'application/json' : 'text/plain',
             deliveryMode: persist ? 2 : 1,
             headers: headers && Object.keys(headers).length > 0 ? headers : undefined,
             timestamp: Math.floor(Date.now() / 1000)

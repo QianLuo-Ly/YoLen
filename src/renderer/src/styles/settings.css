@@ -222,6 +222,14 @@
   color: var(--fg-dim);
 }
 
+/* 安全存储不可用告警（连接表单 / 密码输入处，见 components/ui/EncryptionWarning） */
+.security-warn {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--warn, #e5a50a);
+}
+
 /* ===== 通用设置控件 ===== */
 
 /* 开关 */

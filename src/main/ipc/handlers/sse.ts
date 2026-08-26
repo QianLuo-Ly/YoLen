@@ -1,6 +1,7 @@
 import { app, ipcMain, webContents, type WebContents } from 'electron';
 import { IpcChannels, type KeyValuePair, type SseEvent } from '@shared/types';
 import { assertSafeRequestUrl } from '../trust';
+import { messageOfCause } from './api';
 
 /** 活跃的 SSE 连接（connectionId → 控制句柄） */
 const connections = new Map<string, { controller: AbortController; target: WebContents }>();
@@ -100,8 +101,7 @@ async function runStream(
       // 用户主动停止：仅当仍为本连接（未重连）时通知关闭
       emitCurrent({ status: 'closed' });
     } else {
-      const message = error instanceof Error ? error.message : String(error);
-      emitCurrent({ status: 'error', error: message });
+      emitCurrent({ status: 'error', error: messageOfCause(error) });
     }
   } finally {
     // 仅当仍是本连接时清理：避免重连竞态中旧连接的 finally 误删新连接
@@ -134,6 +134,8 @@ export function registerSseHandlers(): void {
   ipcMain.handle(
     IpcChannels.SSE_CONNECT,
     (event, url: string, headers: KeyValuePair[], connectionId: string) => {
+      // 闭包捕获目标窗口：校验失败等早期分支不依赖 connections map（尚未写入时 emit 会静默丢弃）
+      const target = event.sender;
       // 关闭同 id 的旧连接（重连场景）
       closeConnection(connectionId);
 
@@ -142,15 +144,22 @@ export function registerSseHandlers(): void {
         // SSRF 纵深防御：仅允许 http/https 目标
         safeUrl = assertSafeRequestUrl(url, 'http');
       } catch (error) {
-        emit(connectionId, {
-          status: 'error',
-          error: error instanceof Error ? error.message : String(error)
-        });
-        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+        // 校验失败：用闭包 target 直接推送错误事件（参照 websocket.ts 的写法），
+        // 渲染层 connectSse 返回 !ok 时也能兜底同步状态
+        const message = messageOfCause(error);
+        if (!target.isDestroyed()) {
+          target.send(IpcChannels.SSE_EVENT, {
+            connectionId,
+            status: 'error',
+            error: message,
+            time: Date.now()
+          });
+        }
+        return { ok: false, error: message };
       }
 
       const controller = new AbortController();
-      connections.set(connectionId, { controller, target: event.sender });
+      connections.set(connectionId, { controller, target });
       emit(connectionId, { status: 'connecting' });
       // 流式转发异步执行，invoke 立即返回（渲染层通过事件接收结果）
       void runStream(connectionId, safeUrl, headers, controller);

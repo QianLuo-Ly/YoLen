@@ -1,6 +1,6 @@
 import type { MqConnectionConfig, MqMessage } from '@shared/types';
+import { detectJsonFormat } from '@shared/utils';
 import {
-  detectFormat,
   loadMqDriver,
   resolveSecret,
   TAIL_TIMEOUT_MS,
@@ -83,6 +83,8 @@ function stompDest(name: string, type?: string, brokerType?: AmqBrokerType): str
  * 不触发建队列（destination 原样作为 address 名）。管理端口可用时探测列表并自动创建
  * （ANYCAST）。Classic 的 STOMP 裸名即队列语义且发送会 auto-create，跳过。
  * 返回 true=已确保 / false=无法确认（无管理端口或探测失败，调用方记录提示）。
+ * 探测走 jolokia.ts 的 TTL 缓存（probeJolokia 未过期直接返回；过期返回陈旧结果并后台刷新），
+ * 避免每次 tail/publish 全量重探（最坏 ~8s）叠加连接/等待窗口撞 withMqTimeout 10s 兜底。
  */
 async function ensureQueueExists(
   cfg: MqConnectionConfig,
@@ -242,13 +244,16 @@ export async function connectActiveMq(
           ? adminPath
           : `/${adminPath}`
         : undefined;
+      // 用户主动拉取列表（连接/刷新按钮）需要新鲜数据：force 跳过 TTL 缓存强制重探并更新缓存，
+      // 之后 tail/publish 的 ensureQueueExists 复用该缓存，不再每次全量重探
       const probe = await probeJolokia(
         cfg.host,
         adminPort,
         cfg.user,
         resolveSecret(cfg.password || ''),
         customPath,
-        cfg.adminSsl
+        cfg.adminSsl,
+        { force: true }
       );
       // 记录 broker 类型：tail/publish 的 STOMP topic 前缀按此选择（探测命中即记录，
       // 即使队列列表为空——空 broker 手输 topic 名时前缀也必须正确）
@@ -322,7 +327,7 @@ export async function connectActiveMq(
                 }
                 messages.push({
                   body,
-                  format: detectFormat(body),
+                  format: detectJsonFormat(body),
                   headers: Object.keys(headers).length > 0 ? headers : undefined,
                   timestamp
                 });

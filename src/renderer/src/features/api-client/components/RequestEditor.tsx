@@ -156,14 +156,21 @@ export function RequestEditor({ request }: Props) {
     return {
       method,
       url: resolveEnvText(url, vars),
-      params: params.map((p) => ({ ...p, value: resolveEnvText(p.value, vars) })),
-      headers: headers.map((h) => ({ ...h, value: resolveEnvText(h.value, vars) })),
+      // key + value 全解析：header/param 的键名也可含 {{key}} 占位符
+      params: params.map((p) => ({
+        ...p,
+        key: resolveEnvText(p.key, vars),
+        value: resolveEnvText(p.value, vars)
+      })),
+      headers: headers.map((h) => ({
+        ...h,
+        key: resolveEnvText(h.key, vars),
+        value: resolveEnvText(h.value, vars)
+      })),
       body: {
         ...body,
-        content:
-          body.type === 'json' || body.type === 'text'
-            ? resolveEnvText(body.content, vars)
-            : body.content
+        // 所有非 none 类型统一解析（含历史数据中的 form），保持 key+value 全解析一致
+        content: body.type === 'none' ? body.content : resolveEnvText(body.content, vars)
       },
       auth: resolveAuth(auth)
     };
@@ -177,6 +184,8 @@ export function RequestEditor({ request }: Props) {
       setResult(res);
       // 发送完成后执行断言校验
       setAssertionResults(runAssertions(tests, res));
+      // 成功响应记录历史；失败重试不受 5 秒去重窗口限制
+      addHistory(currentRequest, res.ok);
     } catch (e) {
       // IPC 层拒绝/网络异常：错误落回结果区，避免 unhandled rejection 与旧结果残留
       setResult({
@@ -190,10 +199,9 @@ export function RequestEditor({ request }: Props) {
         durationMs: 0
       });
       setAssertionResults([]);
+      addHistory(currentRequest, false);
     } finally {
       setLoading(false);
-      // 发送完成（无论成败）记录历史快照，供一键恢复重试
-      addHistory(currentRequest);
     }
   };
 

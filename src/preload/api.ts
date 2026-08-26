@@ -187,12 +187,15 @@ export const api = {
   /** 获取表 DDL（建表语句）；schema 仅 PostgreSQL 使用 */
   getDbDdl: (id: string, database: string, table: string, schema?: string): Promise<DbDdlResult> =>
     ipcRenderer.invoke(IpcChannels.DB_GET_DDL, id, database, table, schema),
-  /** 加密敏感字符串（连接密码，safeStorage） */
+  /** 加密敏感字符串（safeStorage；通用安全通道，连接密码等） */
   encryptSecret: (plain: string): Promise<string> =>
-    ipcRenderer.invoke(IpcChannels.DB_ENCRYPT_SECRET, plain),
+    ipcRenderer.invoke(IpcChannels.SECURITY_ENCRYPT_SECRET, plain),
   /** 解密敏感字符串（key 为存储用途白名单，防越权还原连接密码） */
   decryptSecret: (key: string, value: string): Promise<string> =>
-    ipcRenderer.invoke(IpcChannels.DB_DECRYPT_SECRET, key, value),
+    ipcRenderer.invoke(IpcChannels.SECURITY_DECRYPT_SECRET, key, value),
+  /** 查询系统安全存储（safeStorage）是否可用（不可用时凭据将以明文保存） */
+  isEncryptionAvailable: (): Promise<boolean> =>
+    ipcRenderer.invoke(IpcChannels.SECURITY_ENCRYPTION_AVAILABLE),
   /** 建立数据库连接（连接常驻主进程） */
   connectDb: (config: DbConnectionConfig): Promise<DbConnectResult> =>
     ipcRenderer.invoke(IpcChannels.DB_CONNECT, config),

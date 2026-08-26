@@ -198,12 +198,23 @@ export function parseCurl(command: string): ParsedCurl | { error: string } {
   if (!url) return { error: '未找到请求 URL' };
   if (!/^https?:\/\//i.test(url)) return { error: 'URL 必须以 http:// 或 https:// 开头' };
 
-  const content = bodyParts.join('');
-  let type: ApiBodyType = 'text';
-  if (content) {
-    const trimmed = content.trim();
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) type = 'json';
-    else if (trimmed.includes('=')) type = 'form';
+  // form-urlencoded 语义：-d 多段以 & 连接（bodyParts.join('&')，禁止丢分隔符）
+  const content = bodyParts.join('&');
+  const trimmed = content.trim();
+  // 类型归入 text（raw）/ json：'form' 类型已移除（无编辑 UI 的死代码面），
+  // form 语义改由 Content-Type 头承载（application/x-www-form-urlencoded）
+  const type: ApiBodyType =
+    content && (trimmed.startsWith('{') || trimmed.startsWith('[')) ? 'json' : 'text';
+  if (
+    content &&
+    trimmed.includes('=') &&
+    !headers.some((h) => h.key.toLowerCase() === 'content-type')
+  ) {
+    headers.push({
+      key: 'Content-Type',
+      value: 'application/x-www-form-urlencoded',
+      enabled: true
+    });
   }
 
   return { method, url, headers, body: { type, content } };

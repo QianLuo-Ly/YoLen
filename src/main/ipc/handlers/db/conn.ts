@@ -13,6 +13,7 @@ import { createMssqlConnection } from './connMssql';
 import { createRedisConnection } from './connRedis';
 import { createClickhouseConnection } from './connClickhouse';
 import { createSqliteConnection } from './connSqlite';
+import { createOracleConnection } from './connOracle';
 
 export async function createConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
   // MariaDB 协议与 MySQL 兼容，复用 mysql2 连接逻辑
@@ -38,8 +39,12 @@ export async function createConnection(config: DbConnectionConfig): Promise<Acti
       dateStrings: true,
       // BIGINT 大数（雪花 ID 等）以字符串返回，避免 JS 浮点静默丢精度（开启 supportBigNumbers 时必须同时开启）
       supportBigNumbers: true,
-      bigNumberStrings: true
+      bigNumberStrings: true,
+      // SSL：配置开启后启用（自签名证书也放行，兼容云端强制 SSL 的 MySQL/MariaDB 实例）
+      ...(config.ssl ? { ssl: { rejectUnauthorized: false } } : {})
     });
+    // 记录 SSL 配置：编辑连接后幂等比较发现差异 → 断开重建使新配置生效
+    // （mysql2 建连时校验 ssl 选项；重建后返回对象的 ssl 字段供幂等比较）
     // 服务端断连等异步错误必须监听，否则 mysql2 抛 uncaughtException 崩溃主进程（与 pg/redis 一致）
     conn.on('error', (err: Error) => {
       console.error(`[mysql] 连接错误（${config.name ?? config.host}）:`, err?.message ?? err);
@@ -51,6 +56,8 @@ export async function createConnection(config: DbConnectionConfig): Promise<Acti
       host: config.host,
       port: config.port,
       user: config.user,
+      // 记录 SSL 配置：编辑连接后幂等比较发现差异 → 断开重建使新配置生效
+      ssl: Boolean(config.ssl),
       close: () => conn.end(),
       ping: async () => {
         await conn.query('SELECT 1');
@@ -86,6 +93,7 @@ export async function createConnection(config: DbConnectionConfig): Promise<Acti
   if (config.kind === 'mssql') return createMssqlConnection(config);
   if (config.kind === 'clickhouse') return createClickhouseConnection(config);
   if (config.kind === 'sqlite') return createSqliteConnection(config);
+  if (config.kind === 'oracle') return createOracleConnection(config);
 
   // PostgreSQL 专用分支（显式守卫：后续新增类型不得误走 pg 连接逻辑）
   if (config.kind !== 'postgres') {

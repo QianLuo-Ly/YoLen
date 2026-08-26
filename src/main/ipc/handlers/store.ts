@@ -52,6 +52,11 @@ function isAllowedKey(key: string): boolean {
 
 export function registerStoreHandlers(): void {
   ipcMain.handle(IpcChannels.STORE_LOAD, async (_event, key: string): Promise<unknown> => {
+    // 与 STORE_SAVE 一致的白名单校验：非法/越权 key 一律返回 null
+    // （防 `__proto__`/`constructor` 等原型键泄漏内部对象）
+    if (typeof key !== 'string' || !key.trim() || !isAllowedKey(key)) {
+      return null;
+    }
     const map = await readStore();
     return map[key] ?? null;
   });

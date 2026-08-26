@@ -14,6 +14,7 @@ import mongoLogo from '@/assets/db-logos/mongoDB.svg';
 import clickHouseLogo from '@/assets/db-logos/clickHouse.svg';
 import sqliteLogo from '@/assets/db-logos/sqlite.svg';
 import sqliteDarkLogo from '@/assets/db-logos/sqlite_dark.svg';
+import oracleLogo from '@/assets/db-logos/oracle.svg';
 
 /**
  * 数据库品牌图标（DataGrip providers 图标集，正式采用）
@@ -28,6 +29,7 @@ const LOGOS: Record<DbKind, string> = {
   mysql: mysqlLogo,
   mariadb: mariadbLogo,
   postgres: postgresqlLogo,
+  oracle: oracleLogo,
   redis: redisLogo,
   mongodb: mongoLogo,
   es: elasticLogo,

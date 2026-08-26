@@ -5,6 +5,7 @@ import { FormField } from '@/components/ui/FormField';
 import { ModalActions } from '@/components/ui/ModalActions';
 import { KindSelect } from './KindSelect';
 import { DriverStatusRow } from '@/components/ui/DriverStatusRow';
+import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { useDriverStatus } from '@/hooks/useDriverStatus';
 import { parseConnectionString } from '@/utils/connectionString';
 import {
@@ -267,23 +268,38 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                   onChange={(e) => update({ password: e.target.value })}
                 />
               </FormField>
+              {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
+              <EncryptionWarning />
             </div>
-            {/* 数据库（Redis = db 编号；ES 无库概念） */}
+            {/* 数据库（Redis = db 编号；ES 无库概念；Oracle = service name） */}
             {kind !== 'es' && (
-              <FormField label={kind === 'redis' ? 'DB 编号' : '数据库'}>
+              <FormField
+                label={
+                  kind === 'redis' ? 'DB 编号' : kind === 'oracle' ? 'Service Name' : '数据库'
+                }
+              >
                 <input
                   className="text-input"
                   value={config.databases[0] ?? ''}
                   placeholder={
-                    kind === 'redis' ? 'db 编号（0-15，留空默认 0）' : '数据库名（可选，可稍后多选）'
+                    kind === 'redis'
+                      ? 'db 编号（0-15，留空默认 0）'
+                      : kind === 'oracle'
+                        ? '如 XE / ORCLPDB1（连接实例服务名）'
+                        : '数据库名（可选，可稍后多选）'
                   }
                   spellCheck={false}
                   onChange={(e) => update({ databases: e.target.value ? [e.target.value] : [] })}
                 />
               </FormField>
             )}
-            {/* SSL 开关（PostgreSQL / ClickHouse）：云端实例常强制 SSL，开启后自签名证书也放行（ClickHouse 走 HTTPS 8443） */}
-            {(kind === 'postgres' || kind === 'clickhouse') && (
+            {/* SSL 开关（PostgreSQL / MySQL / MariaDB / ClickHouse / Oracle）：云端实例常强制 SSL，
+                开启后自签名证书也放行（ClickHouse 走 HTTPS 8443；MySQL/MariaDB 与 PG 同语义；Oracle thin 走 ?ssl=true） */}
+            {(kind === 'postgres' ||
+              kind === 'mysql' ||
+              kind === 'mariadb' ||
+              kind === 'clickhouse' ||
+              kind === 'oracle') && (
               <FormField label="SSL">
                 <label className="form-check">
                   <input

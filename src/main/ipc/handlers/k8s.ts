@@ -72,6 +72,28 @@ function safeStr(v: unknown): string {
   return v === null || v === undefined ? '' : String(v);
 }
 
+/** k8s 资源名校验：非空字符串、≤253 字符（RFC 1123 上限）、无路径分隔/控制字符（防非法参数注入 API 调用） */
+function assertResourceName(name: unknown, label: string): void {
+  if (typeof name !== 'string' || name.trim() === '') {
+    throw new Error(`${label}不合法`);
+  }
+  if (name.length > 253) {
+    throw new Error(`${label}超长`);
+  }
+  for (const ch of name) {
+    const code = ch.charCodeAt(0);
+    if (ch === '/' || ch === '\\' || code < 0x20) {
+      throw new Error(`${label}不合法`);
+    }
+  }
+}
+
+/** tailLines 钳制：1-5000 行（防超大值触发主进程内存压力） */
+function clampTailLines(v: unknown): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : 100;
+  return Math.min(5000, Math.max(1, n));
+}
+
 /** 人类可读的存活时长 */
 function ageOf(ts?: Date | string): string {
   if (!ts) return '';
@@ -222,11 +244,29 @@ export function registerK8sHandlers(): void {
   ipcMain.handle(IpcChannels.K8S_SET_CONTEXT, (_e, name: string) => setContext(name));
   ipcMain.handle(IpcChannels.K8S_CLUSTER_INFO, () => clusterInfo());
   ipcMain.handle(IpcChannels.K8S_LIST_NAMESPACES, () => listNamespaces());
-  ipcMain.handle(IpcChannels.K8S_LIST_PODS, (_e, ns: string) => listPods(ns));
-  ipcMain.handle(IpcChannels.K8S_LIST_DEPLOYMENTS, (_e, ns: string) => listDeployments(ns));
-  ipcMain.handle(IpcChannels.K8S_LIST_SERVICES, (_e, ns: string) => listServices(ns));
-  ipcMain.handle(IpcChannels.K8S_POD_LOGS, (_e, ns: string, pod: string, tailLines: number) =>
-    podLogs(ns, pod, tailLines)
+  ipcMain.handle(IpcChannels.K8S_LIST_PODS, (_e, ns: string) => {
+    assertResourceName(ns, '命名空间');
+    return listPods(ns);
+  });
+  ipcMain.handle(IpcChannels.K8S_LIST_DEPLOYMENTS, (_e, ns: string) => {
+    assertResourceName(ns, '命名空间');
+    return listDeployments(ns);
+  });
+  ipcMain.handle(IpcChannels.K8S_LIST_SERVICES, (_e, ns: string) => {
+    assertResourceName(ns, '命名空间');
+    return listServices(ns);
+  });
+  ipcMain.handle(
+    IpcChannels.K8S_POD_LOGS,
+    (_e, ns: string, pod: string, tailLines: number) => {
+      assertResourceName(ns, '命名空间');
+      assertResourceName(pod, 'Pod 名称');
+      return podLogs(ns, pod, clampTailLines(tailLines));
+    }
   );
-  ipcMain.handle(IpcChannels.K8S_DELETE_POD, (_e, ns: string, pod: string) => deletePod(ns, pod));
+  ipcMain.handle(IpcChannels.K8S_DELETE_POD, (_e, ns: string, pod: string) => {
+    assertResourceName(ns, '命名空间');
+    assertResourceName(pod, 'Pod 名称');
+    return deletePod(ns, pod);
+  });
 }

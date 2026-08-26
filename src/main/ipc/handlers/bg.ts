@@ -30,11 +30,15 @@ function bgDir(): string {
   return app.getPath('userData');
 }
 
-/** 查找已保存的背景图片文件（background.<ext>），返回完整路径或 null */
+/** 查找已保存的背景图片文件（仅限白名单扩展名，防 `background.*` 前缀匹配伺服任意文件） */
 export async function findBackgroundFile(): Promise<string | null> {
   const dir = bgDir();
   const names = await readdir(dir).catch(() => [] as string[]);
-  const found = names.find((n) => n.startsWith('background.'));
+  const allowedExts = new Set(Object.values(MIME_EXT));
+  const found = names.find((n) => {
+    if (!n.startsWith('background.')) return false;
+    return allowedExts.has(n.slice('background.'.length).toLowerCase());
+  });
   return found ? join(dir, found) : null;
 }
 

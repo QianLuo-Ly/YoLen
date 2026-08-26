@@ -116,10 +116,12 @@ export function registerDatabaseHandlers(): void {
           hostMatch &&
           existing.port === config.port &&
           existing.user === config.user &&
-          // SSL 是连接级配置（建连时生效）：PG/MSSQL/ClickHouse（HTTPS URL/证书策略）变更后必须重建；其余类型无该配置恒相等
+          // SSL 是连接级配置（建连时生效）：PG/MSSQL/ClickHouse/MySQL（HTTPS URL/证书策略）变更后必须重建；其余类型无该配置恒相等
           (existing.ssl ?? false) === Boolean(config.ssl) &&
-          // PG 连接绑定单一数据库：变更默认库后必须重建（MSSQL 连接池固定 master；ClickHouse 连接无库绑定，无此约束）
-          (existing.kind !== 'postgres' || existing.database === config.databases[0]);
+          // PG 连接绑定单一数据库、Oracle 绑定 service name：变更后必须重建
+          // （MSSQL 连接池固定 master；ClickHouse 连接无库绑定，无此约束）
+          ((existing.kind !== 'postgres' && existing.kind !== 'oracle') ||
+            existing.database === config.databases[0]);
         if (same) {
           // 缓存命中不代表连接真的活着（服务端关闭/网络断开后条目仍在池中）：
           // 活性探测失败 → 断开旧连接走新建流程，杜绝“假成功”
@@ -172,15 +174,18 @@ export function registerDatabaseHandlers(): void {
   // —— 执行类（SQL 查询 / MongoDB / Elasticsearch 写操作） ——
   registerDbOpsHandlers();
 
-  // —— 敏感字符串加解密（safeStorage：Windows DPAPI / macOS Keychain） ——
-  ipcMain.handle(IpcChannels.DB_ENCRYPT_SECRET, (event, plain: string) => {
+  // —— 敏感字符串加解密（safeStorage：Windows DPAPI / macOS Keychain / Linux keyring） ——
+  // 通用安全通道：db / ssh / mq / api 的凭据加密统一走这里（不按模块分通道，避免跨模块依赖）
+  ipcMain.handle(IpcChannels.SECURITY_ENCRYPT_SECRET, (event, plain: string) => {
     if (!isTrustedSender(event)) return plain;
+    // 系统安全存储不可用时**不静默明文回退**：原样返回明文 + 渲染层经
+    // SECURITY_ENCRYPTION_AVAILABLE 探测后给出明确警告（见各连接弹窗与 secureStore）
     if (!plain || !safeStorage.isEncryptionAvailable()) return plain;
     // 明文长度上限：防渲染层用超大字符串消耗主进程 CPU/内存
     if (plain.length > 1_000_000) return plain;
     return ENC_PREFIX + safeStorage.encryptString(plain).toString('base64');
   });
-  ipcMain.handle(IpcChannels.DB_DECRYPT_SECRET, (event, key: string, value: string) => {
+  ipcMain.handle(IpcChannels.SECURITY_DECRYPT_SECRET, (event, key: string, value: string) => {
     if (!isTrustedSender(event)) return value;
     // 仅允许解密渲染层自身加密存储的 api/代理密文（按 key 白名单），
     // 杜绝被攻陷渲染层用本通道还原 db.connections 等连接密码明文
@@ -192,6 +197,10 @@ export function registerDatabaseHandlers(): void {
       return value;
     }
   });
+  // 系统安全存储可用性（渲染层在保存凭据前探测，不可用时提示「将以明文保存」）
+  ipcMain.handle(IpcChannels.SECURITY_ENCRYPTION_AVAILABLE, (): boolean =>
+    safeStorage.isEncryptionAvailable()
+  );
 }
 
 // 应用退出时统一关闭全部数据库连接（连接池/长连接常驻主进程，不随窗口销毁释放）

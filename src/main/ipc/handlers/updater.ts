@@ -4,6 +4,7 @@ import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'path';
 import semver from 'semver';
 import { autoUpdater, type ProgressInfo } from 'electron-updater';
+import { messageOf } from '@shared/utils';
 import { assertSafeRequestUrl } from '../trust';
 import {
   IpcChannels,
@@ -310,8 +311,14 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
       if (idleTimer) clearTimeout(idleTimer);
     }
 
-    // 完整性校验（清单提供 sha512 时强制校验，防下载损坏/被篡改）
-    if (typeof sha512 === 'string' && sha512) {
+    // 完整性校验：sha512 必须由清单提供（缺失直接拒绝，杜绝「清单自证缺口」——
+    // version.json 若被仓库/账号篡改，url 与 sha512 同源，但强制必填至少挡住
+    // 漏配/半残清单；真正的独立信任锚是下方安装前的 Authenticode 签名校验）
+    if (typeof sha512 !== 'string' || !sha512) {
+      await rm(targetPath, { force: true }).catch(() => {});
+      throw new Error('版本清单缺少 sha512 完整性信息，已拒绝下载（来源不可信）');
+    }
+    {
       const digest = createHash('sha512')
         .update(await readFile(targetPath))
         .digest('base64');
@@ -341,6 +348,49 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
 }
 
 /**
+ * Authenticode 数字签名校验（Windows，安装前调用）：
+ * - 签名有效（Valid）：放行（持有有效证书的发布渠道）
+ * - 未签名（NotSigned）：当前 B 档发布（无证书）的常态，放行但告警（信任锚退化为 sha512 完整性）
+ * - 其余状态（HashMismatch / Invalid / UnknownError）：签名存在但不合法 → 拒绝安装
+ * PowerShell 不可用 / 非 Windows：静默跳过（仅依赖 sha512，保持 B 档可用）。
+ * 远期上代码签名证书后，此处可升级为「仅放行自有证书签发」并切 autoUpdater.quitAndInstall()。
+ */
+async function verifyInstallerSignature(exePath: string): Promise<void> {
+  if (process.platform !== 'win32') return;
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const execFileAsync = promisify(execFile);
+  try {
+    // 路径经环境变量传递，避免命令注入（安装包路径为主进程内部拼接，双保险）
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '$s = Get-AuthenticodeSignature -FilePath $env:YOLEN_INSTALLER; $s.Status'
+      ],
+      {
+        env: { ...process.env, YOLEN_INSTALLER: exePath },
+        timeout: 15_000,
+        windowsHide: true
+      }
+    );
+    const status = stdout.trim();
+    if (status === 'Valid') return;
+    if (status === 'NotSigned') {
+      console.warn('[updater] 安装包未签名（B 档发布），已按 sha512 完整性放行');
+      return;
+    }
+    throw new Error(`安装包数字签名校验失败（${status || '未知状态'}），已拒绝安装`);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('数字签名校验失败')) throw error;
+    // PowerShell 不可用等环境问题：回退为仅 sha512 校验（不阻断 B 档更新流程）
+    console.warn('[updater] Authenticode 校验不可用，仅依赖 sha512 完整性:', messageOf(error));
+  }
+}
+
+/**
  * 安装更新（B 档，无证书）：打开本次会话下载的安装包，并稍后退出应用。
  * - 先启动安装器，再退出本进程：避免 YoLen.exe 被占用导致 NSIS 覆盖文件失败；
  * - NSIS 安装器默认 runAfterFinish=true，安装完成会自动运行新版；
@@ -352,6 +402,8 @@ export async function installUpdate(): Promise<UpdateDownloadResult> {
     return { ok: false, error: '尚未下载安装包' };
   }
   try {
+    // 独立信任锚：安装前 Authenticode 签名校验（无效签名拒绝，未签名 B 档放行）
+    await verifyInstallerSignature(downloadedInstaller);
     const error = await shell.openPath(downloadedInstaller);
     if (error) return { ok: false, error };
     // 安装器进程已启动：短暂缓冲后退出应用（覆盖安装需要旧进程先退出）

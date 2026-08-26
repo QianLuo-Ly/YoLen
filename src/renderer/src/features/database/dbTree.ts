@@ -22,7 +22,7 @@ export function tableNodeId(
   return `table|${connId}|${encodeIdPart(database)}|${encodeIdPart(schema)}|${encodeIdPart(table)}`;
 }
 
-/** 解析表列表条目（MySQL / ClickHouse / MongoDB / Redis 为纯名；PostgreSQL 为 "schema|table"，兼容旧缓存纯表名） */
+/** 解析表列表条目（MySQL / Oracle / ClickHouse / MongoDB / Redis 为纯名；PostgreSQL 为 "schema|table"，兼容旧缓存纯表名） */
 export function parseTableEntries(
   kind: DbKind,
   items: string[]
@@ -30,6 +30,7 @@ export function parseTableEntries(
   if (
     kind === 'mysql' ||
     kind === 'mariadb' ||
+    kind === 'oracle' ||
     kind === 'clickhouse' ||
     kind === 'mongodb' ||
     kind === 'redis' ||
@@ -92,6 +93,8 @@ export async function loadTablesOf(
   });
 
   let entries: { schema: string; table: string }[];
+  // 截断提示（Redis 键较多时主进程返回 truncated 标记）：树末尾追加说明节点
+  let truncatedHint: ModuleItem[] = [];
   if (connected) {
     const result = await window.yolen.listDbTables(connId, database);
     // 连接正常但查询报错（如权限不足）：展示具体原因，不误导为「未连接」
@@ -104,6 +107,16 @@ export async function loadTablesOf(
       saveTreeCache(connId, [database], { [database]: result.items });
     }
     entries = parseTableEntries(kind, result.items);
+    if (result.truncated) {
+      truncatedHint = [
+        {
+          id: `hint|${connId}|${database}|keys-truncated`,
+          name: `仅显示前 ${result.items.length} 个 key`,
+          subtitle: '键较多已截断，可在控制台用 SCAN 精确浏览',
+          description: ''
+        }
+      ];
+    }
   } else {
     // 未连接：复用缓存表
     const cached = getTreeCache(connId)?.tables?.[database];
@@ -131,7 +144,7 @@ export async function loadTablesOf(
   const hasSchemas = kind === 'postgres' || kind === 'mssql';
   if (groups.size === 1 && !hasSchemas) {
     const [schema, tables] = [...groups.entries()][0];
-    return tables.map((t) => toTableNode(schema, t));
+    return [...tables.map((t) => toTableNode(schema, t)), ...truncatedHint];
   }
   // 多 schema / 有 schema 概念的类型：库节点下展示 schema 分组，表作为静态 children（展开无需再次请求）
   const schemaNodes: ModuleItem[] = [...groups.entries()].map(([schema, tables]) => ({
@@ -144,5 +157,5 @@ export async function loadTablesOf(
   if (groups.size === 1 && hasSchemas) {
     schemaNodes[0].expandable = true;
   }
-  return schemaNodes;
+  return [...schemaNodes, ...truncatedHint];
 }

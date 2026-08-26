@@ -70,6 +70,12 @@ export function registerIpcHandlers(): void {
   // Windows 系统窗口按钮 overlay 配色跟随主题（macOS 为红绿灯按钮，无需处理）
   ipcMain.handle(IpcChannels.WINDOW_SET_TITLEBAR_THEME, (event, colors: TitleBarThemeColors) => {
     if (process.platform !== 'win32') return;
+    // 参数校验：颜色须为 #rrggbb / #aarrggbb 格式，防非法值注入 setTitleBarOverlay 抛异常
+    const validColor = (c: unknown): c is string =>
+      typeof c === 'string' && /^#[0-9a-f]{6,8}$/i.test(c);
+    if (!colors || typeof colors !== 'object') return;
+    const { color, symbolColor } = colors as Partial<TitleBarThemeColors>;
+    if (!validColor(color) || !validColor(symbolColor)) return;
     BrowserWindow.fromWebContents(event.sender)?.setTitleBarOverlay(colors);
   });
   ipcMain.handle(IpcChannels.API_SEND_REQUEST, (_event, request: ApiRequestData) =>

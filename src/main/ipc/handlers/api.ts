@@ -16,6 +16,10 @@ import { buildQueryString } from '@shared/utils';
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 /** 请求超时：30 秒 */
 const REQUEST_TIMEOUT_MS = 30_000;
+/** 手动跟随重定向的最大跳数（防重定向环） */
+const MAX_REDIRECTS = 5;
+/** 跨域跳转时必须剥离的凭据头（大小写不敏感） */
+const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'proxy-authorization'];
 
 /** 过滤并构造请求头 */
 function buildHeaders(pairs: KeyValuePair[]): Record<string, string> {
@@ -27,19 +31,24 @@ function buildHeaders(pairs: KeyValuePair[]): Record<string, string> {
   return headers;
 }
 
-/** 根据认证配置注入 Authorization 头或查询参数（显式认证优先于手动头） */
-function applyAuth(url: URL, headers: Record<string, string>, auth: ApiAuth | undefined): void {
-  if (!auth) return;
+/** 根据认证配置注入 Authorization 头或查询参数（显式认证优先于手动头），返回注入的凭据头 key（小写） */
+function applyAuth(url: URL, headers: Record<string, string>, auth: ApiAuth | undefined): string[] {
+  const injected: string[] = [];
+  if (!auth) return injected;
   switch (auth.type) {
     case 'basic': {
       const username = auth.basic?.username ?? '';
       const password = auth.basic?.password ?? '';
       headers.Authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+      injected.push('authorization');
       break;
     }
     case 'bearer': {
       const token = auth.bearer?.token;
-      if (token) headers.Authorization = `Bearer ${token}`;
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+        injected.push('authorization');
+      }
       break;
     }
     case 'apikey': {
@@ -49,6 +58,7 @@ function applyAuth(url: URL, headers: Record<string, string>, auth: ApiAuth | un
         url.searchParams.set(key, auth.apikey?.value ?? '');
       } else {
         headers[key] = auth.apikey?.value ?? '';
+        injected.push(key.toLowerCase());
       }
       break;
     }
@@ -56,9 +66,10 @@ function applyAuth(url: URL, headers: Record<string, string>, auth: ApiAuth | un
     default:
       break;
   }
+  return injected;
 }
 
-/** 根据请求体类型构造 body 字符串（none 返回 undefined） */
+/** 根据请求体类型构造 body 字符串（none 返回 undefined；历史数据中的 form 按原文透传） */
 function buildBody(body: ApiRequestData['body']): string | undefined {
   if (body.type === 'none' || !body.content) return undefined;
   // 原样发送（JSON 也按原文，非法 JSON 同样透传）
@@ -66,8 +77,128 @@ function buildBody(body: ApiRequestData['body']): string | undefined {
 }
 
 /**
+ * 错误信息解包：fetch 失败时 error.message 常为 'fetch failed'，真实原因在 error.cause
+ * （如 ERR_CONNECTION_REFUSED / ECONNREFUSED 等）。供本模块各 handler 复用。
+ */
+export function messageOfCause(error: unknown): string {
+  if (error instanceof Error) {
+    const cause = (error as { cause?: unknown }).cause;
+    if (cause instanceof Error && cause.message) return cause.message;
+    return error.message;
+  }
+  return String(error);
+}
+
+/** 两个 URL 是否同源（协议 + 主机 + 端口） */
+function isSameOrigin(a: URL, b: URL): boolean {
+  return a.protocol === b.protocol && a.hostname === b.hostname && a.port === b.port;
+}
+
+/** 剥离凭据头：跨域跳转时删除 Authorization / Cookie 及认证配置注入的头，避免凭据泄露到重定向目标 */
+function stripCredentialHeaders(headers: Record<string, string>, injectedKeys: string[]): void {
+  for (const key of Object.keys(headers)) {
+    if (
+      CREDENTIAL_HEADERS.includes(key.toLowerCase()) ||
+      injectedKeys.includes(key.toLowerCase())
+    ) {
+      delete headers[key];
+    }
+  }
+}
+
+/** 重定向语义：303 一律转 GET 并丢弃 body；301/302 仅 POST 转 GET（与浏览器/undici 的 follow 语义一致） */
+function redirectSemantics(status: number, method: string): { method: string; dropBody: boolean } {
+  if (status === 303 && method !== 'HEAD') return { method: 'GET', dropBody: true };
+  if ((status === 301 || status === 302) && method === 'POST') {
+    return { method: 'GET', dropBody: true };
+  }
+  return { method, dropBody: false };
+}
+
+interface FetchInit {
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+  signal: AbortSignal;
+}
+
+/**
+ * 手动跟随重定向（fetch redirect:'manual'，避免默认 follow 把自定义凭据头带到跨域目标）：
+ * - 收到 3xx 时解析 Location，用 new URL(location, url) 校验协议（http/https，复用 assertSafeRequestUrl）
+ * - 非同源跳转剥离全部凭据头（Authorization / Cookie / apiKey 注入的头）
+ * - 最多 MAX_REDIRECTS 跳防重定向环；返回最终响应（status/url 取自最终响应）
+ */
+async function fetchFollowingRedirects(
+  url: URL,
+  init: FetchInit,
+  injectedKeys: string[],
+  redirectCount = 0
+): Promise<{ response: Response; redirectCount: number }> {
+  const response = await fetch(url, { ...init, redirect: 'manual' });
+  const status = response.status;
+  // 非 3xx 或 3xx 无 Location（如 304）：视为最终响应
+  if (status < 300 || status >= 400) return { response, redirectCount };
+
+  const location = response.headers.get('location');
+  if (!location) return { response, redirectCount };
+  if (redirectCount >= MAX_REDIRECTS) {
+    throw new Error(`重定向次数超过上限（${MAX_REDIRECTS} 跳），已停止跟随`);
+  }
+
+  // 目标 URL 校验：仅允许 http/https（SSRF 纵深防御，与首跳一致）
+  const nextUrl = new URL(location, url);
+  assertSafeRequestUrl(nextUrl.toString(), 'http');
+
+  // 非同源跳转：剥离全部凭据头
+  let nextInit = init;
+  if (!isSameOrigin(url, nextUrl)) {
+    const nextHeaders = { ...init.headers };
+    stripCredentialHeaders(nextHeaders, injectedKeys);
+    nextInit = { ...init, headers: nextHeaders };
+  }
+  // 303 / 301+POST 等重定向语义：转 GET 并丢弃 body
+  const redirected = redirectSemantics(status, init.method);
+  if (redirected.dropBody || redirected.method !== init.method) {
+    nextInit = { ...nextInit, method: redirected.method, body: undefined };
+  }
+
+  return fetchFollowingRedirects(nextUrl, nextInit, injectedKeys, redirectCount + 1);
+}
+
+/** 流式读取响应体：最多保留 MAX_BODY_BYTES 字节，sizeBytes 报告实际读到的总字节数（读到中止为止） */
+async function readBodyStream(
+  response: Response
+): Promise<{ text: string; sizeBytes: number; truncated: boolean }> {
+  if (!response.body) return { text: '', sizeBytes: 0, truncated: false };
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let sizeBytes = 0;
+  let truncated = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sizeBytes += value.byteLength;
+      if (sizeBytes > MAX_BODY_BYTES) {
+        // 超出上限：只保留前 MAX_BODY_BYTES 字节，随后中止读取（避免大响应全量缓冲 OOM）
+        const keep = MAX_BODY_BYTES - (sizeBytes - value.byteLength);
+        if (keep > 0) chunks.push(value.subarray(0, keep));
+        truncated = true;
+        await reader.cancel();
+        break;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const text = new TextDecoder().decode(chunks.length === 1 ? chunks[0] : Buffer.concat(chunks));
+  return { text, sizeBytes, truncated };
+}
+
+/**
  * 发送 HTTP 请求（主进程执行，规避渲染进程 CORS 限制）。
- * 使用 Node 原生 fetch（undici），支持超时与响应体大小控制。
+ * 使用 Node 原生 fetch（undici），支持超时、响应体大小控制与安全重定向跟随。
  */
 export async function sendApiRequest(request: ApiRequestData): Promise<ApiResponseResult> {
   const start = Date.now();
@@ -76,33 +207,33 @@ export async function sendApiRequest(request: ApiRequestData): Promise<ApiRespon
     const safeUrl = assertSafeRequestUrl(buildQueryString(request.url, request.params), 'http');
     const url = new URL(safeUrl);
     const headers = buildHeaders(request.headers);
-    // 认证配置 → 注入 Authorization 头 / 查询参数
-    applyAuth(url, headers, request.auth);
+    // 认证配置 → 注入 Authorization 头 / 查询参数（记录注入的凭据头，跨域跳转时剥离）
+    const injectedKeys = applyAuth(url, headers, request.auth);
     const body = buildBody(request.body);
 
-    const response = await fetch(url, {
-      method: request.method,
-      headers,
-      body,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-    });
+    const { response, redirectCount } = await fetchFollowingRedirects(
+      url,
+      { method: request.method, headers, body, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+      injectedKeys
+    );
 
-    const buffer = await response.arrayBuffer();
-    const sizeBytes = buffer.byteLength;
-    const truncated = sizeBytes > MAX_BODY_BYTES;
-    const text = new TextDecoder().decode(truncated ? buffer.slice(0, MAX_BODY_BYTES) : buffer);
+    const { text, sizeBytes, truncated } = await readBodyStream(response);
+    let bodyText = truncated ? `${text}\n\n[响应体超过 10MB，已截断显示]\n` : text;
+    if (redirectCount > 0) {
+      // 展示最终落地地址（status/url 均来自最终响应）
+      bodyText += `\n[已跟随 ${redirectCount} 次重定向，最终地址: ${response.url}]\n`;
+    }
 
     return {
       ok: true,
       status: response.status,
       statusText: response.statusText,
       headers: Object.fromEntries(response.headers.entries()),
-      bodyText: truncated ? `${text}\n\n[响应体超过 10MB，已截断显示]\n` : text,
+      bodyText,
       sizeBytes,
       durationMs: Date.now() - start
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
       status: 0,
@@ -111,7 +242,7 @@ export async function sendApiRequest(request: ApiRequestData): Promise<ApiRespon
       bodyText: '',
       sizeBytes: 0,
       durationMs: Date.now() - start,
-      error: message
+      error: messageOfCause(error)
     };
   }
 }

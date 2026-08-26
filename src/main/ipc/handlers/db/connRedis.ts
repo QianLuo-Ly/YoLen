@@ -33,6 +33,8 @@ export async function createRedisConnection(config: DbConnectionConfig): Promise
       const client = new driver.Redis({
         host: config.host,
         port: config.port,
+        // Redis 6+ ACL 用户名：填写时使用非 default 用户；留空走默认认证
+        username: config.user || undefined,
         password: config.password ? resolvePassword(config.password) : undefined,
         db: Number(key),
         lazyConnect: true,
@@ -139,6 +141,8 @@ export async function createRedisConnection(config: DbConnectionConfig): Promise
       const client = await getClient(database);
       const keys: string[] = [];
       let cursor = '0';
+      // key 展示上限：与 QUERY_ROW_LIMIT 量级一致，防超大库 SCAN 全量拉取冻结树/内存
+      const MAX_KEYS = 2000;
       do {
         const [next, batch] = (await client.call('SCAN', cursor, 'COUNT', '500')) as [
           string,
@@ -146,7 +150,11 @@ export async function createRedisConnection(config: DbConnectionConfig): Promise
         ];
         keys.push(...batch);
         cursor = next;
-      } while (cursor !== '0' && keys.length < 2000);
+      } while (cursor !== '0' && keys.length < MAX_KEYS);
+      // 因上限提前停止且游标未归零 → 还有更多：返回截断标记（渲染层树提示仅显示前 N 个 key）
+      if (keys.length >= MAX_KEYS && cursor !== '0') {
+        return { items: keys, truncated: true };
+      }
       return keys;
     }
   };

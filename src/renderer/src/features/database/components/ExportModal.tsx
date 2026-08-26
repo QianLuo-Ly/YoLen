@@ -46,7 +46,8 @@ export function ExportModal({ result, database, schema = '', table, kind, onClos
     if (format === 'csv') {
       const header = fields.map((f) => csvEscape(f)).join(',');
       const lines = rows.map((r) => fields.map((f) => csvEscape(cellText(r[f]))).join(','));
-      return [header, ...lines].join('\n');
+      // \uFEFF BOM 前缀：Excel 以 UTF-8 打开 CSV 时中文不乱码
+      return `\uFEFF${[header, ...lines].join('\n')}`;
     }
     if (format === 'json') {
       return JSON.stringify(rows, null, 2);

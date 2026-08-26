@@ -155,6 +155,7 @@ export default function ModuleContent({
             kind === 'mysql' ||
             kind === 'mariadb' ||
             kind === 'postgres' ||
+            kind === 'oracle' ||
             kind === 'mssql' ||
             kind === 'clickhouse' ||
             kind === 'sqlite') && (

@@ -34,3 +34,18 @@ export function pairZsetRows(rows: Array<Record<string, unknown>>): Array<Record
   }
   return pairs;
 }
+
+/**
+ * HASH HGETALL 结果重组：主进程返回扁平 [field1, value1, field2, value2...]，
+ * 两两配对为 {field, value} 便于表格展示、就地编辑（HSET field value）与删除定位（HDEL field）。
+ */
+export function pairHashRows(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const pairs: Record<string, unknown>[] = [];
+  for (let i = 0; i + 1 < rows.length; i += 2) {
+    pairs.push({
+      field: String(rows[i].value ?? ''),
+      value: String(rows[i + 1].value ?? '')
+    });
+  }
+  return pairs;
+}

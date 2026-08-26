@@ -3,7 +3,7 @@ import { dbKindMeta } from '@shared/types';
 import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
-import { loadConnection, markConnected } from '../store';
+import { ensureConnected, loadConnection } from '../store';
 
 interface Props {
   connId: string;
@@ -42,19 +42,11 @@ export function CreateDatabaseModal({ connId, onClose }: Props) {
     setCreating(true);
     setError(null);
     try {
-      // 未连接时自动连接（密码由主进程解密 enc: 存储值）
-      const connected = await window.yolen.isDbConnected(connId);
-      if (!connected) {
-        if (!connection) {
-          setError('连接配置不存在，请先创建连接');
-          return;
-        }
-        const connRes = await window.yolen.connectDb(connection);
-        if (!connRes.ok) {
-          setError(`自动连接失败：${connRes.error ?? '未知错误'}`);
-          return;
-        }
-        markConnected(connId);
+      // 未连接时自动连接（密码由主进程解密 enc: 存储值；ensureConnected 统一处理已连/未连与 markConnected）
+      const connRes = await ensureConnected(connId);
+      if (!connRes.ok) {
+        setError(`自动连接失败：${connRes.error ?? '未知错误'}`);
+        return;
       }
       const res = await window.yolen.createDb(connId, trimmed);
       if (!res.ok) {

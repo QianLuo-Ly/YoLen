@@ -118,6 +118,7 @@ declare global {
       ) => Promise<DbDdlResult>;
       encryptSecret: (plain: string) => Promise<string>;
       decryptSecret: (key: string, value: string) => Promise<string>;
+      isEncryptionAvailable: () => Promise<boolean>;
       connectDb: (config: DbConnectionConfig) => Promise<DbConnectResult>;
       isDbConnected: (id: string) => Promise<boolean>;
       disconnectDb: (id: string) => Promise<void>;

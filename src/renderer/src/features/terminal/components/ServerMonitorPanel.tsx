@@ -10,6 +10,8 @@ interface Props {
 
 /** 轮询间隔（毫秒） */
 const POLL_MS = 2000;
+/** 连续获取失败次数上限（达到后停止轮询，避免对不可达服务器无限重试） */
+const MAX_CONSECUTIVE_FAILURES = 3;
 /** 折线图保留的采样点数 */
 const HISTORY_LEN = 90;
 
@@ -218,7 +220,8 @@ export function ServerMonitorPanel({ connId }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    let timer: ReturnType<typeof setInterval> | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let failCount = 0;
 
     const tick = async () => {
       try {
@@ -229,6 +232,8 @@ export function ServerMonitorPanel({ connId }: Props) {
         const res = await window.yolen.sshExec(connId, MONITOR_CMD);
         if (cancelled) return;
         if (!res.ok) throw new Error(res.error ?? '获取系统状态失败');
+        // 成功即重置连续失败计数
+        failCount = 0;
         const sample = parseMonitorOutput(
           res.data ?? '',
           prevCpuRef.current,
@@ -265,15 +270,23 @@ export function ServerMonitorPanel({ connId }: Props) {
           return next.length > HISTORY_LEN ? next.slice(next.length - HISTORY_LEN) : next;
         });
       } catch (e) {
-        if (!cancelled) setError(String(e));
+        if (cancelled) return;
+        failCount += 1;
+        // 连续失败达到上限：停止轮询（sshExec 超时/网络断开场景，避免 setInterval 叠加与无限重试）
+        if (failCount >= MAX_CONSECUTIVE_FAILURES) {
+          setError(`连续 ${MAX_CONSECUTIVE_FAILURES} 次获取系统状态失败，已停止轮询`);
+          return;
+        }
+        setError(String(e));
       }
+      // setTimeout 链：上一次 tick 完成后再调度下一次（串行，杜绝轮询 tick 重叠叠加）
+      if (!cancelled) timer = setTimeout(() => void tick(), POLL_MS);
     };
 
     void tick();
-    timer = setInterval(() => void tick(), POLL_MS);
     return () => {
       cancelled = true;
-      if (timer) clearInterval(timer);
+      if (timer) clearTimeout(timer);
     };
   }, [connId]);
 

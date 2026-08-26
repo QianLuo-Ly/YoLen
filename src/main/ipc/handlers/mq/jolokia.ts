@@ -26,52 +26,54 @@ function jolokiaRequest(
     const url = new URL(base);
     // 支持 https 管理 API（adminSsl 配置）：按 URL 协议选择模块，避免明文传输凭据
     const transport = url.protocol === 'https:' ? https : http;
-    const req = transport.request(
-      {
-        method: 'POST',
-        hostname: url.hostname,
-        port: url.port || (url.protocol === 'https:' ? 443 : 80),
-        path: url.pathname,
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          Authorization: `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`,
-          'Content-Length': Buffer.byteLength(body)
-        },
-        timeout: timeoutMs
+    // 请求选项：https.RequestOptions 兼容 http（其 extends http.RequestOptions）；
+    // rejectUnauthorized:false 放行自签名证书（对齐 Kafka/PG/MSSQL/ClickHouse 语义），
+    // 避免自签名管理控制台被迫退回 HTTP 明文传输凭据；http 请求忽略该字段
+    const options: https.RequestOptions = {
+      method: 'POST',
+      hostname: url.hostname,
+      port: url.port || (url.protocol === 'https:' ? 443 : 80),
+      path: url.pathname,
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`,
+        'Content-Length': Buffer.byteLength(body)
       },
-      (res) => {
-        const chunks: Buffer[] = [];
-        let received = 0;
-        res.on('data', (c: Buffer) => {
-          // 响应字节上限：异常 broker 返回超大/恶意响应时防止内存膨胀（O(1) 累计）
-          received += c.length;
-          if (received > 1_048_576) {
-            res.destroy();
-            reject(new Error('管理 API 响应过大（超过 1MB）'));
-            return;
-          }
-          chunks.push(c);
-        });
-        res.on('error', (err: Error) => reject(err));
-        res.on('end', () => {
-          const status = res.statusCode ?? 0;
-          if (status < 200 || status >= 300) {
-            reject(new Error(`HTTP ${status}`));
-            return;
-          }
-          try {
-            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<
-              string,
-              unknown
-            >;
-            resolve(parsed);
-          } catch {
-            reject(new Error('响应不是合法 JSON'));
-          }
-        });
-      }
-    );
+      timeout: timeoutMs,
+      rejectUnauthorized: false
+    };
+    const req = transport.request(options, (res) => {
+      const chunks: Buffer[] = [];
+      let received = 0;
+      res.on('data', (c: Buffer) => {
+        // 响应字节上限：异常 broker 返回超大/恶意响应时防止内存膨胀（O(1) 累计）
+        received += c.length;
+        if (received > 1_048_576) {
+          res.destroy();
+          reject(new Error('管理 API 响应过大（超过 1MB）'));
+          return;
+        }
+        chunks.push(c);
+      });
+      res.on('error', (err: Error) => reject(err));
+      res.on('end', () => {
+        const status = res.statusCode ?? 0;
+        if (status < 200 || status >= 300) {
+          reject(new Error(`HTTP ${status}`));
+          return;
+        }
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<
+            string,
+            unknown
+          >;
+          resolve(parsed);
+        } catch {
+          reject(new Error('响应不是合法 JSON'));
+        }
+      });
+    });
     req.on('timeout', () => req.destroy(new Error('请求超时')));
     req.on('error', reject);
     req.end(body);
@@ -237,16 +239,83 @@ function dedupeDests(dests: MqDestination[]): MqDestination[] {
   });
 }
 
+/** 探测结果（Jolokia 探测返回：队列/主题列表 + 失败原因 + broker 类型） */
+export interface ProbeResult {
+  destinations: MqDestination[];
+  reason: string;
+  brokerType?: AmqBrokerType;
+}
+
+// ── Jolokia 探测结果缓存 ─────────────────────────────────────────────
+// tail/publish 的 ensureQueueExists 每次调用都全量重探（4 端点 × 多 MBean 最坏 ~8s），
+// 叠加临时 STOMP 连接（5s）与等待窗口（3s）会撞 withMqTimeout 10s 兜底，合法操作稳定超时。
+// 按连接维度（host:port:user:管理端口形态）缓存探测结果（brokerType + 队列集），TTL 60s：
+// - 未过期 → 直接返回缓存（tail/publish 零开销）
+// - 已过期 → 返回陈旧结果 + 后台异步刷新（缓存失效时降级，不阻塞收发）
+// - 首次（无缓存）→ 同步探测一次并写入缓存（冷启动一次性开销）
+const PROBE_TTL_MS = 60_000;
+/** 缓存条目上限：连接配置多次增删改后防 Map 无限增长，超限先清过期项再淘汰最旧 */
+const PROBE_CACHE_MAX = 64;
+interface ProbeCacheEntry {
+  result: ProbeResult;
+  expiresAt: number;
+  refreshing: boolean;
+}
+const probeCache = new Map<string, ProbeCacheEntry>();
+
+function probeCacheKey(
+  host: string,
+  port: number,
+  user: string,
+  customPath: string | undefined,
+  adminSsl: boolean | undefined
+): string {
+  return `${host}:${port}:${user}:${adminSsl ? 'ssl' : 'plain'}:${customPath ?? ''}`;
+}
+
+function probeCacheSet(key: string, result: ProbeResult): void {
+  if (probeCache.size >= PROBE_CACHE_MAX) {
+    const now = Date.now();
+    for (const [k, v] of probeCache) {
+      if (v.expiresAt <= now) probeCache.delete(k);
+    }
+    if (probeCache.size >= PROBE_CACHE_MAX) {
+      const oldest = probeCache.keys().next().value;
+      if (oldest !== undefined) probeCache.delete(oldest);
+    }
+  }
+  probeCache.set(key, { result, expiresAt: Date.now() + PROBE_TTL_MS, refreshing: false });
+}
+
+/** 并发池：限制同时进行的异步任务数（参考 drivers/install.ts 的 mapWithConcurrency 模式）。
+ *  上千队列时若一次性 Promise.all 会同时发起上千个 HTTP 连接，打爆 broker/本机连接数 */
+async function mapWithLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let index = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (index < items.length) {
+      const i = index++;
+      results[i] = await fn(items[i]!);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 /** 探测 ActiveMQ 管理 API：返回队列/主题列表与失败原因（探测全部失败时列表为空）。
  *  customPath 提供时只探测该 Jolokia 路径（用户自定义部署兜底），否则按部署形态自动探测常见端点 */
-export async function probeJolokia(
+async function doProbe(
   host: string,
   port: number,
   user: string,
   pass: string,
   customPath?: string,
   adminSsl?: boolean
-): Promise<{ destinations: MqDestination[]; reason: string; brokerType?: AmqBrokerType }> {
+): Promise<ProbeResult> {
   // https 管理 API（adminSsl 配置）：凭据不再明文传输
   const base = `${adminSsl ? 'https' : 'http'}://${host}:${port}`;
   // Artemis mbean 变体（Jolokia 内部查询，HTTP 恒 200、错误在 JSON.status 里表达）：
@@ -292,20 +361,16 @@ export async function probeJolokia(
       const searchDests = await searchArtemisQueues(endpoint, user, pass);
       if (searchDests.length > 0) {
         // 并行补队列消息数（search 只拿名字/类型；read MessageCount 为队列级准确值），
-        // 单队列失败不影响整体列表
-        const withCounts = await Promise.all(
-          searchDests.map(async (d) => {
-            try {
-              const payload = await jolokiaRead(endpoint, d.mbean, user, pass, 800);
-              const mc = toNum(
-                (payload?.value as Record<string, unknown> | undefined)?.MessageCount
-              );
-              return mc === undefined ? d : { ...d, messageCount: mc };
-            } catch {
-              return d;
-            }
-          })
-        );
+        // 单队列失败不影响整体列表；并发池限 6，上千队列时避免同时发起上千个 HTTP
+        const withCounts = await mapWithLimit(searchDests, 6, async (d) => {
+          try {
+            const payload = await jolokiaRead(endpoint, d.mbean, user, pass, 800);
+            const mc = toNum((payload?.value as Record<string, unknown> | undefined)?.MessageCount);
+            return mc === undefined ? d : { ...d, messageCount: mc };
+          } catch {
+            return d;
+          }
+        });
         return {
           destinations: dedupeDests(withCounts),
           reason: '',
@@ -367,6 +432,50 @@ export async function probeJolokia(
     : `${lastError}${detail}`;
   console.warn(`[mq] ActiveMQ 管理 API 探测失败（${host}:${port}）：${reason}`);
   return { destinations: [], reason, brokerType: hitBrokerType };
+}
+
+/**
+ * 带缓存的 Jolokia 探测（doProbe 的缓存包装）：
+ * - opts.force（listDestinations 用户主动刷新）→ 强制同步重探并更新缓存
+ * - 缓存未过期 → 直接返回（tail/publish 高频调用零开销）
+ * - 缓存已过期 → 返回陈旧结果并后台异步刷新（单飞防并发重复刷新；不阻塞收发）
+ * - 无缓存 → 同步探测一次（冷启动一次性开销），写入缓存
+ */
+export async function probeJolokia(
+  host: string,
+  port: number,
+  user: string,
+  pass: string,
+  customPath?: string,
+  adminSsl?: boolean,
+  opts?: { force?: boolean }
+): Promise<ProbeResult> {
+  const key = probeCacheKey(host, port, user, customPath, adminSsl);
+  if (opts?.force) {
+    const result = await doProbe(host, port, user, pass, customPath, adminSsl);
+    probeCacheSet(key, result);
+    return result;
+  }
+  const cached = probeCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.result;
+  if (cached) {
+    // 已过期：返回陈旧结果并触发后台刷新，下次调用取新结果（缓存失效降级，不阻塞收发）
+    if (!cached.refreshing) {
+      cached.refreshing = true;
+      void doProbe(host, port, user, pass, customPath, adminSsl)
+        .then((result) => probeCacheSet(key, result))
+        .catch(() => {
+          // 刷新失败（doProbe 内部兜底，正常不抛）：保留陈旧结果，下次过期后再试
+          const entry = probeCache.get(key);
+          if (entry) entry.refreshing = false;
+        });
+    }
+    return cached.result;
+  }
+  // 首次：同步探测（冷启动一次性开销），写入缓存
+  const result = await doProbe(host, port, user, pass, customPath, adminSsl);
+  probeCacheSet(key, result);
+  return result;
 }
 
 /** Jolokia search：解析匹配 pattern 的 MBean 精确对象名数组。

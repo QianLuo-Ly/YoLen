@@ -4,6 +4,7 @@ import { Modal } from '@/components/ui/Modal';
 import { FormField } from '@/components/ui/FormField';
 import { ModalActions } from '@/components/ui/ModalActions';
 import { Select } from '@/components/ui/Select';
+import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { createBlankSshConfig, saveSshConnection, setCurrentSshId } from '../store';
 
 interface Props {
@@ -175,6 +176,8 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
               onChange={(e) => update({ password: e.target.value })}
             />
           </FormField>
+          {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
+          <EncryptionWarning />
         </div>
 
         {isKeyAuth && (

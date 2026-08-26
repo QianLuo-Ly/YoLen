@@ -33,11 +33,11 @@ import { dbNodeId, listDatabasesOf, loadTablesOf } from './dbTree';
 import { SQL_CONSOLE_KINDS } from './components/sql';
 import {
   deleteConnection,
+  ensureConnected,
   isDbConnectedLocal,
   isDbDriverInstalled,
   loadConnection,
   loadConnections,
-  markConnected,
   notifyDriversChanged,
   refreshConnectedIds,
   refreshDbDriverStatus,
@@ -180,24 +180,19 @@ export const databaseModule: ModuleMeta = {
     if (item.id.startsWith('db|')) {
       const [, connId, database] = item.id.split('|');
       const dbName = decodeIdPart(database);
-      // 未连接 → 自动连接（与双击表行为一致），连接成功后再加载表
+      // 未连接 → 自动连接（与双击表行为一致，ensureConnected 统一处理），连接成功后再加载表
       if (!isDbConnectedLocal(connId)) {
-        const config = loadConnection(connId);
-        if (config) {
-          const res = await window.yolen.connectDb(config);
-          if (res.ok) {
-            markConnected(connId);
-          } else {
-            // 连接失败：展示具体原因（如密码错误 / 驱动未安装），不误导为「未连接」
-            return [
-              {
-                id: `hint|${connId}|${database}`,
-                name: '连接失败',
-                subtitle: res.error ?? '请检查连接配置后重试',
-                description: ''
-              }
-            ];
-          }
+        const res = await ensureConnected(connId);
+        if (!res.ok) {
+          // 连接失败：展示具体原因（如密码错误 / 驱动未安装），不误导为「未连接」
+          return [
+            {
+              id: `hint|${connId}|${database}`,
+              name: '连接失败',
+              subtitle: res.error ?? '请检查连接配置后重试',
+              description: ''
+            }
+          ];
         }
       }
       return loadTablesOf(connId, dbName, isDbConnectedLocal(connId));
@@ -342,8 +337,8 @@ export const databaseModule: ModuleMeta = {
           icon: <TerminalIcon size={14} />,
           onSelect: () => openSqlConsole(c.id, dbName)
         },
-        // SQLite 文件即库，无需删除数据库操作
-        ...(c.kind !== 'sqlite'
+        // SQLite 文件即库、Oracle schema 即用户（删库需 DBA 权限），均不提供删除数据库
+        ...(c.kind !== 'sqlite' && c.kind !== 'oracle'
           ? [
               {
                 label: '删除数据库',
@@ -403,11 +398,13 @@ export const databaseModule: ModuleMeta = {
           }
         ];
       }
-      // mysql / postgres / mssql / clickhouse 表节点（mssql 含视图，删除时按对象类型判定 DROP TABLE/VIEW）
+      // mysql / postgres / mssql / clickhouse / sqlite / oracle 表节点
+      // （mssql 含视图，删除时按对象类型判定 DROP TABLE/VIEW；oracle 清空用 TRUNCATE TABLE）
       if (
         c.kind === 'mysql' ||
         c.kind === 'mariadb' ||
         c.kind === 'postgres' ||
+        c.kind === 'oracle' ||
         c.kind === 'mssql' ||
         c.kind === 'clickhouse' ||
         c.kind === 'sqlite'
@@ -479,12 +476,8 @@ export const databaseModule: ModuleMeta = {
         if (!connId) return;
         // 未连接 → 自动连接（连接成功后触发状态订阅刷新；库节点的子表由展开时 loadChildren 自动连接兜底）
         if (!isDbConnectedLocal(connId)) {
-          const config = loadConnection(connId);
-          if (!config) return;
-          const res = await window.yolen.connectDb(config);
-          if (res.ok) {
-            markConnected(connId);
-          } else {
+          const res = await ensureConnected(connId);
+          if (!res.ok) {
             // 连接失败必须可见：此前静默 return，用户只看到状态点不亮、找不到原因（如驱动未装/端口错误）
             showToast(`连接失败：${res.error ?? '请检查连接配置后重试'}`, 'error');
             return;

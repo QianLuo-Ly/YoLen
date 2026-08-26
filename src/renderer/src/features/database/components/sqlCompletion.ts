@@ -117,12 +117,32 @@ const CLICKHOUSE: FnDef[] = [
   ['substring', '字符串']
 ];
 
+/** Oracle 独有 */
+const ORACLE: FnDef[] = [
+  ['NVL', '空值处理'],
+  ['NVL2', '空值处理'],
+  ['DECODE', '条件'],
+  ['TO_CHAR', '字符串'],
+  ['TO_DATE', '类型转换'],
+  ['TO_NUMBER', '类型转换'],
+  ['INSTR', '字符串'],
+  ['SUBSTR', '字符串'],
+  ['LENGTH', '字符串'],
+  ['ROUND', '数学'],
+  ['SYSDATE', '日期'],
+  ['SYSTIMESTAMP', '日期'],
+  ['TRUNC', '日期/数学'],
+  ['GREATEST', '比较'],
+  ['LEAST', '比较']
+];
+
 /** 类型 → 独有函数集（未列出的类型（如 redis/mongo/es）不进入控制台，无需处理） */
 const KIND_FUNCTIONS: Partial<Record<DbKind, FnDef[]>> = {
   // MariaDB 与 MySQL 语法兼容，复用同一函数补全集
   mysql: MYSQL,
   mariadb: MYSQL,
   postgres: POSTGRES,
+  oracle: ORACLE,
   mssql: MSSQL,
   clickhouse: CLICKHOUSE,
   // SQLite 无独立方言补全，标准集 COMMON 已覆盖其常用函数

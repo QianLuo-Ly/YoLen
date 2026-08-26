@@ -68,6 +68,21 @@ export default defineConfig({
         }
       }
     },
-    plugins: [react()]
+    plugins: [
+      react(),
+      {
+        // 生产构建收紧 CSP：去掉 script-src 的 'unsafe-inline'。
+        // dev 模式 vite/react-refresh 会注入内联模块脚本，必须保留；打包产物无内联脚本（已核验 out/renderer/index.html），
+        // 去掉后 XSS 无法再借内联脚本执行，是「XSS 防线失效」的根因级修复。
+        name: 'strict-csp',
+        apply: 'build',
+        transformIndexHtml(html) {
+          return html.replace(
+            "script-src 'self' 'unsafe-inline'",
+            "script-src 'self'"
+          );
+        }
+      }
+    ]
   }
 });

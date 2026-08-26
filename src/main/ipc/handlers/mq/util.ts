@@ -143,12 +143,6 @@ export function loadMqDriver(kind: MqKind): unknown {
   return loadDriverModule(MQ_DRIVERS[kind]);
 }
 
-/** 消息体展示格式自动探测 */
-export function detectFormat(body: string): 'json' | 'text' {
-  const t = body.trim();
-  return t.startsWith('{') || t.startsWith('[') ? 'json' : 'text';
-}
-
 export function safeString(v: unknown): string | undefined {
   if (v === null || v === undefined) return undefined;
   return String(v);
@@ -157,8 +151,14 @@ export function safeString(v: unknown): string | undefined {
 /**
  * 底层错误 → 人性化提示：映射为可操作的中文说明；未匹配的兜底保留原始信息。
  * kind 可选：用于生成类型特有的引导提示（如 Kafka 的 SASL/PLAIN）。
+ * phase 可选：错误发生的阶段——connect=建连（默认），operate=连接后的操作；
+ * 超时类错误按阶段区分文案，避免「操作超时」被误导为「主机不可达」。
  */
-export function friendlyMqError(error: unknown, kind?: MqKind): string {
+export function friendlyMqError(
+  error: unknown,
+  kind?: MqKind,
+  phase: 'connect' | 'operate' = 'connect'
+): string {
   const raw = safeString(error) ?? '';
   const msg = raw.toLowerCase();
   // 网络层错误（所有 MQ 类型通用）
@@ -166,7 +166,10 @@ export function friendlyMqError(error: unknown, kind?: MqKind): string {
     return '连接被拒绝：请确认主机地址与端口填写正确、服务已启动，且防火墙未拦截该端口';
   }
   if (msg.includes('etimedout') || msg.includes('timeout') || msg.includes('timed out')) {
-    return '连接超时：主机不可达或网络不通，请检查网络连接与防火墙设置';
+    // 按阶段区分：连接超时指向网络/主机问题；操作超时指向连接半死/单次操作未完成
+    return phase === 'operate'
+      ? '操作超时：请求未在限定时间内完成，连接可能已断开或网络不稳定，请重试或重新连接'
+      : '连接超时（主机不可达或网络不通）：请检查网络连接与防火墙设置';
   }
   if (msg.includes('enotfound') || msg.includes('getaddrinfo') || msg.includes('eai_again')) {
     return '无法解析主机名：请检查主机地址是否填写正确';
@@ -183,7 +186,10 @@ export function friendlyMqError(error: unknown, kind?: MqKind): string {
     (msg.includes('403') && msg.includes('access'))
   ) {
     // Kafka 的 SASL/PLAIN 认证与其余 MQ 不同；留空 = PLAINTEXT 无认证，填写后启用 SASL
-    const hint = kind === 'kafka' ? 'Kafka 留空为无认证（PLAINTEXT），填写后启用 SASL/PLAIN 认证' : 'RabbitMQ 默认账号 guest / 密码 guest；ActiveMQ 默认 artemis/artemis';
+    const hint =
+      kind === 'kafka'
+        ? 'Kafka 留空为无认证（PLAINTEXT），填写后启用 SASL/PLAIN 认证'
+        : 'RabbitMQ 默认账号 guest / 密码 guest；ActiveMQ 默认 artemis/artemis';
     return `认证失败：用户名或密码不正确（${hint}）`;
   }
   // 协议级错误（RabbitMQ）
@@ -208,14 +214,23 @@ export function friendlyMqError(error: unknown, kind?: MqKind): string {
 /** 解析凭据：加密存储的值（enc: 前缀）在主进程内解密，渲染层不接触明文 */
 export function resolveSecret(value: string): string {
   if (value.startsWith(ENC_PREFIX)) {
+    // 密文长度上限：与 db 侧 DECRYPT_SECRET 的 1.4MB 上限对齐（对应 ~1MB 明文 base64），
+    // 超限直接拒绝，防异常/恶意超大输入被整体解密进内存
+    const cipher = value.slice(ENC_PREFIX.length);
+    if (cipher.length > SECRET_MAX_CHARS) {
+      throw new Error('凭据密文过长，已拒绝解密（数据异常，请重新保存连接密码）');
+    }
     try {
-      return safeStorage.decryptString(Buffer.from(value.slice(ENC_PREFIX.length), 'base64'));
+      return safeStorage.decryptString(Buffer.from(cipher, 'base64'));
     } catch {
       throw new Error('凭据解密失败（系统密钥已变更？），请重新保存连接密码');
     }
   }
   return value;
 }
+
+/** 加密凭据密文长度上限（与 db 侧 DECRYPT_SECRET 对齐） */
+const SECRET_MAX_CHARS = 1_400_000;
 /** 订阅等待新消息的窗口：必须小于 withMqTimeout 的 10s 兜底，让「无新消息」由内部超时收尾。
  *  空队列时等待此窗口即返回空；收到消息后由 TAIL_QUIET_WINDOW_MS 提前收尾，不必攒满 count */
 export const TAIL_TIMEOUT_MS = 3_000;

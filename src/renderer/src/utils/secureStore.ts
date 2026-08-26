@@ -1,10 +1,13 @@
 import { ENC_PREFIX } from '@shared/utils';
+import { showToast } from './toast';
 
 /**
  * 敏感数据加密存储层：
  * localStorage 中保存 safeStorage 密文（enc: 前缀，常量见 shared/utils.ts），磁盘静态数据不可直接读取；
  * 内存缓存保证同步读性能。启动时 initSecureStore() 预解密 + 迁移旧明文。
  * 写入时同步更新缓存、异步加密落盘，同时双写到主进程 userData 文件（密文）。
+ * 安全底线：加密不可用时**不再静默明文回退**——落盘明文的同时给出一会话一次的明确告警
+ * （连接表单另有 EncryptionWarning 提示，见 components/ui/EncryptionWarning）。
  */
 
 /** 需要加密存储的敏感 key（localStorage key → 主进程文件 key） */
@@ -18,6 +21,15 @@ const SECURE_KEYS: [string, string][] = [
 
 /** 解密后缓存（key → 明文 JSON 字符串） */
 const cache = new Map<string, string>();
+
+/** 明文回退告警去重：同一会话只提示一次，避免每次写入刷 toast */
+let plaintextWarned = false;
+
+function warnPlaintextFallback(): void {
+  if (plaintextWarned) return;
+  plaintextWarned = true;
+  showToast('系统安全存储不可用，敏感数据将以明文保存在本地', 'error');
+}
 
 let initPromise: Promise<void> | null = null;
 
@@ -85,12 +97,15 @@ export function secureSet(key: string, value: string): void {
       // 写回前校验：期间该 key 可能已被 secureRemove 删除或被新值覆盖，
       // 若已变更则跳过落盘，避免删除的数据被异步写回「复活」
       if (cache.get(key) !== value) return;
+      // 加密不可用（无系统安全存储）时主进程原样返回明文：落盘前给出一会话一次的明确告警
+      if (cipher === value && value !== '') warnPlaintextFallback();
       localStorage.setItem(key, cipher);
       if (fileKey) void window.yolen?.saveStore?.(fileKey, cipher).catch(() => undefined);
     })
     .catch(() => {
       if (cache.get(key) !== value) return;
-      // 加密不可用（无系统安全存储）：回退明文，不阻断功能
+      // IPC 异常兜底：回退明文，不阻断功能（与加密不可用同等级告警）
+      warnPlaintextFallback();
       localStorage.setItem(key, value);
       if (fileKey) void window.yolen?.saveStore?.(fileKey, value).catch(() => undefined);
     });

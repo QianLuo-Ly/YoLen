@@ -39,19 +39,23 @@ function buildArgs(type: string, keyName: string, text: string): string[] {
   switch (type) {
     case 'string':
       return ['SET', redisArg(keyName), redisArg(lines[0] ?? '')];
-    case 'hash':
-      return [
-        'HSET',
-        redisArg(keyName),
-        ...lines.flatMap((l) => {
-          // field=value 形式：值内含 = 时保留后半段（split 只切第一处）
-          const idx = l.indexOf('=');
-          if (idx < 0) return [l.trim()].filter(Boolean);
-          const field = l.slice(0, idx).trim();
-          const value = l.slice(idx + 1).trim();
-          return [field, value].filter(Boolean);
-        })
-      ];
+    case 'hash': {
+      // 每行 field=value；缺 = 或字段名为空时抛错提示（杜绝产出「单参数 HSET」错写空字段名条目）
+      const pairs: string[] = [];
+      for (const line of lines) {
+        const idx = line.indexOf('=');
+        if (idx < 0) {
+          throw new Error(`Hash 行缺少 = 分隔符：每行应为 field=value（如 name=张三），当前行：${line}`);
+        }
+        const field = line.slice(0, idx).trim();
+        if (!field) throw new Error('Hash 行缺少字段名（= 左侧不能为空）');
+        // 值可为空串（HSET field "" 置空值）；field/value 两两成对，保证 HSET 参数完整
+        const value = line.slice(idx + 1).trim();
+        pairs.push(redisArg(field), redisArg(value));
+      }
+      if (pairs.length === 0) return [];
+      return ['HSET', redisArg(keyName), ...pairs];
+    }
     case 'list':
       return ['RPUSH', redisArg(keyName), ...lines.map(redisArg)];
     case 'set':
@@ -87,7 +91,14 @@ export function NewRedisKeyModal({ connId, database, onClose }: Props) {
       setError('请输入 Key 名称');
       return;
     }
-    const args = buildArgs(type, trimmed, valueText);
+    let args: string[];
+    try {
+      args = buildArgs(type, trimmed, valueText);
+    } catch (e) {
+      // 构建参数即校验（如 Hash 行缺 = 分隔符）：错误直接提示，不发起命令
+      setError(String(e));
+      return;
+    }
     if (args.length === 0) {
       setError('请输入初始值');
       return;

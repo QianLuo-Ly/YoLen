@@ -32,6 +32,65 @@ const SCHEME_RE: Array<[RegExp, DbKind]> = [
 ];
 
 /**
+ * 解析 Oracle JDBC thin 连接串：
+ * jdbc:oracle:thin:user/pass@host:1521:XE（SID 格式）
+ * jdbc:oracle:thin:@//host:1521/serviceName（service 格式）
+ * service 即数据库字段（config.databases[0]），SID 与 service 在 thin 驱动下均可连接。
+ */
+function parseOracle(input: string): ParsedConnectionString {
+  const rest = input.replace(/^jdbc:oracle:thin:/i, '').replace(/^@/, '');
+  // 认证段 user/pass@（薄客户端常见写法）
+  let auth = '';
+  let addr = rest;
+  const at = rest.lastIndexOf('@');
+  if (at >= 0) {
+    auth = rest.slice(0, at);
+    addr = rest.slice(at + 1);
+  }
+  let user = '';
+  let password = '';
+  if (auth) {
+    const slash = auth.indexOf('/');
+    if (slash >= 0) {
+      user = auth.slice(0, slash);
+      password = auth.slice(slash + 1);
+    } else {
+      user = auth;
+    }
+  }
+  // //host:1521/service 或 host:1521:SID 或 host:1521
+  let hostport = addr.replace(/^\/\//, '');
+  let service = '';
+  const slash = hostport.indexOf('/');
+  if (slash >= 0) {
+    service = hostport.slice(slash + 1);
+    hostport = hostport.slice(0, slash);
+  } else {
+    // SID 格式：host:1521:SID（冒号分隔）
+    const parts = hostport.split(':');
+    if (parts.length >= 3) {
+      service = parts.slice(2).join(':');
+      hostport = parts.slice(0, 2).join(':');
+    }
+  }
+  let host = hostport;
+  let port = 0;
+  const colon = hostport.lastIndexOf(':');
+  if (colon > 0 && /^\d+$/.test(hostport.slice(colon + 1))) {
+    port = Number(hostport.slice(colon + 1));
+    host = hostport.slice(0, colon);
+  }
+  return {
+    kind: 'oracle',
+    host: host || 'localhost',
+    port: port || dbKindMeta('oracle').defaultPort,
+    database: service,
+    user: safeDecode(user),
+    password: safeDecode(password)
+  };
+}
+
+/**
  * 解析 SQL Server JDBC 连接串（分号参数格式，非 ?query）：
  * jdbc:sqlserver://host:1433;databaseName=db;user=sa;password=xxx;encrypt=true;trustServerCertificate=true
  * database 在 databaseName 参数、凭据在 user/password 参数、SSL 在 encrypt 参数。
@@ -97,6 +156,10 @@ export function parseConnectionString(input: string): ParsedConnectionString | n
   // SQL Server JDBC 走分号参数格式（独立分支）
   if (/^jdbc:sqlserver:\/\//i.test(s)) {
     return parseSqlServer(s);
+  }
+  // Oracle JDBC thin 格式（独立分支：@ 分隔的 host:port:service 结构）
+  if (/^jdbc:oracle:thin:/i.test(s)) {
+    return parseOracle(s);
   }
   // SQLite JDBC：jdbc:sqlite:/path/to/db（文件路径，无 host/port）
   if (/^jdbc:sqlite:/i.test(s)) {

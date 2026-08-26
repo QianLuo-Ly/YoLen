@@ -63,6 +63,29 @@ export async function fetchMgmt(url: string, auth: string, init?: RequestInit): 
   }
 }
 
+/** Management API 响应体大小上限：数千队列的 JSON 可达数十 MB，流式累计超限即拒绝
+ *  （对齐 jolokia.ts 的 1MB 截断逻辑，防止异常/超大响应撑爆主进程内存） */
+const MGMT_RESPONSE_MAX = 1_048_576;
+
+/** 读取 Management API 响应体并解析 JSON：流式累计，超 1MB 即中断并抛错 */
+async function readMgmtJson(res: Response): Promise<unknown> {
+  const reader = res.body?.getReader();
+  if (!reader) return res.json(); // 无响应体（罕见）：退回默认解析
+  const chunks: Buffer[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > MGMT_RESPONSE_MAX) {
+      await reader.cancel();
+      throw new Error('Management API 响应过大（超过 1MB）');
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
 /**
  * 安全关闭 channel：连接断开时 channel 可能已被服务器关闭，此时 close() 会抛
  * “IllegalOperationError: Channel closed”并掩盖真实错误，改用 destroy 兜底不抛错。
@@ -133,11 +156,21 @@ export function createRabbitMgmt(
     mgmtPort,
     async listDestinations() {
       try {
+        // 列表 URL 全部带 vhost 路径（/api/queues/${vhostEnc} 等）：Management API 的
+        // 全局端点会返回集群所有 vhost 的队列，?columns=... 又丢弃 vhost 字段——
+        // 多 vhost 集群下其他 vhost 队列会混入、dlqMap 跨 vhost 误判、删除/清空
+        // 可能作用于配置 vhost 的同名队列（误删风险）。vhost 路径限定后天然隔离。
         const [queuesRes, exRes, bindRes] = await Promise.all([
-          fetchMgmt(base(`/api/queues?columns=name,messages,consumers,arguments`), auth),
-          fetchMgmt(base(`/api/exchanges?columns=name,type`), auth),
+          fetchMgmt(
+            base(`/api/queues/${vhostEnc}?columns=name,messages,consumers,arguments`),
+            auth
+          ),
+          fetchMgmt(base(`/api/exchanges/${vhostEnc}?columns=name,type`), auth),
           // 绑定关系：识别死信队列（绑定到某死信交换机的队列 = 死信落点）
-          fetchMgmt(base(`/api/bindings?columns=source,destination,destination_type`), auth)
+          fetchMgmt(
+            base(`/api/bindings/${vhostEnc}?columns=source,destination,destination_type`),
+            auth
+          )
         ]);
         if (!queuesRes.ok || !exRes.ok || !bindRes.ok) {
           return {
@@ -145,14 +178,14 @@ export function createRabbitMgmt(
             error: `Management API 访问失败（HTTP ${queuesRes.status}）：请确认已启用 Management 插件并开放 ${mgmtPort} 端口`
           };
         }
-        const queues = (await queuesRes.json()) as Array<{
+        const queues = (await readMgmtJson(queuesRes)) as Array<{
           name: string;
           messages: number;
           consumers: number;
           arguments?: Record<string, unknown>;
         }>;
-        const exchanges = (await exRes.json()) as Array<{ name: string; type: string }>;
-        const bindings = (await bindRes.json()) as Array<{
+        const exchanges = (await readMgmtJson(exRes)) as Array<{ name: string; type: string }>;
+        const bindings = (await readMgmtJson(bindRes)) as Array<{
           source: string;
           destination: string;
           destination_type: string;
@@ -211,7 +244,7 @@ export function createRabbitMgmt(
       const res = await fetchMgmt(base(`/api/bindings/${vhostEnc}`), auth);
       if (!res.ok)
         throw new Error(`无法读取绑定列表（HTTP ${res.status}）：请确认 Management 插件可用`);
-      const all = (await res.json()) as Array<{
+      const all = (await readMgmtJson(res)) as Array<{
         source: string;
         destination: string;
         destination_type: string;

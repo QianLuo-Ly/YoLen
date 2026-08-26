@@ -1,7 +1,7 @@
 import type * as Kafkajs from 'kafkajs';
 import type { MqConnectionConfig, MqMessage } from '@shared/types';
+import { detectJsonFormat } from '@shared/utils';
 import {
-  detectFormat,
   loadMqDriver,
   resolveSecret,
   safeString,
@@ -226,6 +226,14 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
                 autoCommit: false,
                 eachMessage: async ({ message, partition }) => {
                   if (settled) return;
+                  // 消费中途崩溃（CRASH）：run() 早已返回，此处是唯一还能感知崩溃的时机——
+                  // 立即终止并报错，避免按定时器静默返回部分消息误导用户
+                  if (crashError) {
+                    finish(() =>
+                      reject(new Error(`消费组异常：${crashError?.message ?? '未知原因'}`))
+                    );
+                    return;
+                  }
                   const body = (message.value ?? Buffer.alloc(0)).toString('utf8');
                   const headers: Record<string, string> = {};
                   if (message.headers) {
@@ -240,7 +248,7 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
                     id: `${partition}:${message.offset}`,
                     key: message.key ? message.key.toString('utf8') : undefined,
                     body,
-                    format: detectFormat(body),
+                    format: detectJsonFormat(body),
                     timestamp: message.timestamp ? Number(message.timestamp) : undefined,
                     headers: Object.keys(headers).length > 0 ? headers : undefined
                   });

@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest';
+import {
+  cpuUsage,
+  netRate,
+  parseCpuSample,
+  parseDfKb,
+  parseLoadavg,
+  parseMeminfo,
+  parseMonitorOutput,
+  parseNetDev,
+  parseUptimeSec,
+  type CpuSample,
+  type NetworkSample
+} from './monitor';
+
+describe('parseCpuSample', () => {
+  it('解析 /proc/stat 首行（idle 含 iowait）', () => {
+    const s = parseCpuSample('cpu  100 0 50 800 10 0 0 0');
+    expect(s).toEqual({ total: 960, idle: 810 });
+  });
+  it('格式非法 / 非 cpu 行返回 null', () => {
+    expect(parseCpuSample('garbage')).toBeNull();
+    expect(parseCpuSample('cpu0 1 2 3')).toBeNull();
+    expect(parseCpuSample('cpu 1 2 x 4')).toBeNull();
+  });
+});
+
+describe('cpuUsage', () => {
+  it('计算两次采样差值的使用率', () => {
+    const prev: CpuSample = { total: 1000, idle: 800 };
+    const cur: CpuSample = { total: 2000, idle: 1300 };
+    expect(cpuUsage(prev, cur)).toBeCloseTo(50);
+  });
+  it('无效差值返回 null', () => {
+    expect(cpuUsage({ total: 100, idle: 10 }, { total: 100, idle: 20 })).toBeNull();
+    expect(cpuUsage({ total: 100, idle: 10 }, { total: 90, idle: 5 })).toBeNull();
+  });
+});
+
+describe('parseMeminfo', () => {
+  it('解析 MemTotal / MemAvailable 为 MB', () => {
+    expect(parseMeminfo('MemTotal:       16384000 kB\nMemAvailable:  4096000 kB')).toEqual({
+      totalMb: 16000,
+      availableMb: 4000
+    });
+  });
+  it('缺任一字段返回 null', () => {
+    expect(parseMeminfo('MemTotal: 1024000 kB')).toBeNull();
+  });
+});
+
+describe('parseDfKb', () => {
+  it('解析根分区行', () => {
+    expect(parseDfKb('/dev/sda1 104857600 52428800 52428800 50% /')).toEqual({
+      totalKb: 104857600,
+      usedKb: 52428800
+    });
+  });
+  it('格式非法返回 null', () => {
+    expect(parseDfKb('short')).toBeNull();
+  });
+});
+
+describe('parseLoadavg', () => {
+  it('解析 1/5/15 分钟负载', () => {
+    expect(parseLoadavg('0.50 0.40 0.30 1/234 1234')).toEqual({ load1: 0.5, load5: 0.4, load15: 0.3 });
+  });
+  it('字段不足返回 null', () => {
+    expect(parseLoadavg('0.5')).toBeNull();
+  });
+});
+
+describe('parseUptimeSec', () => {
+  it('解析首个字段（秒）', () => {
+    expect(parseUptimeSec('12345.67 890.12')).toBe(12345);
+    expect(parseUptimeSec('abc')).toBeNull();
+  });
+});
+
+describe('parseNetDev', () => {
+  const SAMPLE = [
+    'Inter-|   Receive                                                |  Transmit',
+    ' face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed',
+    '    eth0: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0',
+    '       lo: 9999 1 0 0 0 0 0 0 9999 1 0 0 0 0 0 0'
+  ].join('\n');
+  it('累加非回环接口字节（排除 lo）', () => {
+    expect(parseNetDev(SAMPLE)).toEqual({ rxBytes: 1000, txBytes: 2000 });
+  });
+  it('全 0 或无有效行返回 null', () => {
+    expect(parseNetDev('')).toBeNull();
+  });
+});
+
+describe('netRate', () => {
+  it('差值 / 间隔 = 速率', () => {
+    const prev: NetworkSample = { rxBytes: 1000, txBytes: 2000 };
+    const cur: NetworkSample = { rxBytes: 2000, txBytes: 4000 };
+    expect(netRate(prev, cur, 1)).toEqual({ rxRate: 1000, txRate: 2000 });
+  });
+  it('间隔非法 / 回退返回 null', () => {
+    expect(netRate({ rxBytes: 0, txBytes: 0 }, { rxBytes: 100, txBytes: 100 }, 0)).toEqual({
+      rxRate: null,
+      txRate: null
+    });
+    expect(
+      netRate({ rxBytes: 100, txBytes: 100 }, { rxBytes: 50, txBytes: 50 }, 1)
+    ).toEqual({ rxRate: null, txRate: null });
+  });
+});
+
+describe('parseMonitorOutput', () => {
+  const RAW = [
+    '--cpu--',
+    'cpu  100 0 50 800 10 0 0 0',
+    '--mem--',
+    'MemTotal:       16384000 kB',
+    'MemAvailable:    4096000 kB',
+    '--df--',
+    '/dev/sda1 104857600 52428800 52428800 50% /',
+    '--load--',
+    '0.50 0.40 0.30 1/234 1234',
+    '--uptime--',
+    '12345.67',
+    '--net--',
+    '    eth0: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0',
+    '--hostname--',
+    'myhost',
+    '--kernel--',
+    '6.1.0',
+    '--cores--',
+    '8',
+    '--os--',
+    'Ubuntu 22.04.3 LTS',
+    '--arch--',
+    'x86_64',
+    '--done--'
+  ].join('\n');
+
+  it('首轮采样：差分类指标为 null，其余填充', () => {
+    const s = parseMonitorOutput(RAW, null, null, 2);
+    expect(s).not.toBeNull();
+    expect(s!.stats).toMatchObject({
+      cpuPct: null,
+      memUsedMb: 12000,
+      memTotalMb: 16000,
+      diskUsedKb: 52428800,
+      diskTotalKb: 104857600,
+      load1: 0.5,
+      load5: 0.4,
+      load15: 0.3,
+      uptimeSec: 12345,
+      netRxRate: null,
+      netTxRate: null,
+      hostname: 'myhost',
+      kernel: '6.1.0',
+      cpuCores: 8,
+      osRelease: 'Ubuntu 22.04.3 LTS',
+      arch: 'x86_64'
+    });
+  });
+
+  it('二次采样：CPU 与网络速率计算正确', () => {
+    const prevCpu: CpuSample = { total: 960, idle: 810 };
+    const prevNet: NetworkSample = { rxBytes: 1000, txBytes: 2000 };
+    // 二次采样：total 1960 / idle 1410 → dTotal 1000 / dIdle 600 → 使用率 40%
+    const second = RAW.replace('cpu  100 0 50 800 10 0 0 0', 'cpu  100 0 50 1400 10 200 100 100').replace(
+      '    eth0: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0',
+      '    eth0: 2000 10 0 0 0 0 0 0 4000 20 0 0 0 0 0 0'
+    );
+    const s = parseMonitorOutput(second, prevCpu, prevNet, 1);
+    expect(s!.stats.cpuPct).toBeCloseTo(40);
+    expect(s!.stats.netRxRate).toBe(1000);
+    expect(s!.stats.netTxRate).toBe(2000);
+  });
+
+  it('无可解析数据返回 null', () => {
+    expect(parseMonitorOutput('--done--', null, null, 2)).toBeNull();
+  });
+});

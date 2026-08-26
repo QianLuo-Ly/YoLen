@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { TerminalView } from './TerminalView';
 import { SftpPanel } from './SftpPanel';
 import { ServerMonitorPanel } from './ServerMonitorPanel';
-import { getCurrentSshId, loadSshConnection, resolveSshConfig, setCurrentSshId } from '../store';
+import { getCurrentSshId, loadSshConnection, setCurrentSshId } from '../store';
 import { formatConnAddress } from '@/utils/connectionString';
 
 interface Props {
@@ -37,7 +37,6 @@ export function SshSessionView({ connId }: Props) {
       }
       try {
         // 密码/私钥为 enc: 加密态，主进程建立连接时统一解密（渲染层不接触明文）
-        const cfg = resolveSshConfig(cfg0);
         const connected = await window.yolen.isSshConnected(connId);
         if (cancelled) return;
         if (!connected) {
@@ -47,7 +46,7 @@ export function SshSessionView({ connId }: Props) {
             setError(null);
             return;
           }
-          const res = await window.yolen.connectSsh(cfg);
+          const res = await window.yolen.connectSsh(cfg0);
           if (cancelled) return;
           if (!res.ok) {
             setStatus('error');

@@ -2,6 +2,7 @@ import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
+import security from 'eslint-plugin-security'
 import prettier from 'eslint-config-prettier'
 import globals from 'globals'
 
@@ -22,6 +23,22 @@ export default tseslint.config(
 
   js.configs.recommended,
   ...tseslint.configs.recommended,
+
+  // 安全专项（eslint-plugin-security，选择性开启避免误报）：
+  // - detect-eval-with-expression：eval 注入
+  // - detect-bidi-characters：双向文本溢出字符（CVE-2021-42574 类）
+  // 未启用 detect-unsafe-regex：静态启发式对合法正则（JSON tokenizer、包名校验等）误报率高，
+  // 项目对用户输入正则已有运行时防护（tests.ts checkSafeRegexPattern：长度上限 + 嵌套量词检测）。
+  // 其余规则（detect-child-process / detect-non-literal-fs-filename / detect-object-injection 等）
+  // 在本项目（Electron 工具，主进程合法使用 child_process/动态路径）会产生大量误报，不启用。
+  {
+    files: ['**/*.{ts,tsx,mjs,js}'],
+    plugins: { security },
+    rules: {
+      'security/detect-eval-with-expression': 'error',
+      'security/detect-bidi-characters': 'error'
+    }
+  },
 
   {
     files: ['**/*.{ts,tsx}'],

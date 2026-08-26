@@ -3,6 +3,7 @@ import type { Socket } from 'socket.io-client';
 import { io } from 'socket.io-client';
 import type { SocketIoMessage, SocketIoStatus } from '@shared/types';
 import { loadEnvVars, resolveEnvText } from '../store';
+import { useBoundedMessages } from '../hooks/useBoundedMessages';
 
 interface Props {
   url: string;
@@ -18,7 +19,12 @@ const DEFAULT_EVENTS = ['connect', 'disconnect', 'connect_error', 'error', 'mess
  */
 export function SocketIoPanel({ url, onChange }: Props) {
   const [status, setStatus] = useState<SocketIoStatus>('idle');
-  const [messages, setMessages] = useState<SocketIoMessage[]>([]);
+  // 消息列表有上限（超出丢弃最旧），避免长连接下无限增长
+  const {
+    messages,
+    append: appendMessage,
+    reset: resetMessages
+  } = useBoundedMessages<SocketIoMessage>();
   const [error, setError] = useState<string | null>(null);
   const [subscribeEvents, setSubscribeEvents] = useState<string[]>(['message']);
   const [eventDraft, setEventDraft] = useState('');
@@ -38,8 +44,8 @@ export function SocketIoPanel({ url, onChange }: Props) {
 
   const push = useCallback(
     (m: Omit<SocketIoMessage, 'time'>) =>
-      setMessages((prev) => [...prev, { ...m, time: Date.now(), seq: ++msgSeqRef.current }]),
-    []
+      appendMessage({ ...m, time: Date.now(), seq: ++msgSeqRef.current }),
+    [appendMessage]
   );
 
   const handleConnect = () => {
@@ -48,7 +54,7 @@ export function SocketIoPanel({ url, onChange }: Props) {
       return;
     }
     setError(null);
-    setMessages([]);
+    resetMessages();
     setStatus('connecting');
     const vars = loadEnvVars();
     const socket = io(resolveEnvText(url.trim(), vars), { transports: ['websocket'] });
@@ -151,6 +157,11 @@ export function SocketIoPanel({ url, onChange }: Props) {
           </button>
         )}
       </div>
+
+      {/* 渲染层直连提示：未走主进程转发，跨域连接受浏览器 CORS 限制 */}
+      <p className="socketio-note" style={{ fontSize: 12, color: 'var(--fg-dim)' }}>
+        渲染层直连，受浏览器 CORS 限制；跨域失败时可改用 HTTP 面板（主进程转发无 CORS）。
+      </p>
 
       {/* 订阅事件 */}
       <div className="socketio-sub">

@@ -86,6 +86,8 @@ export function useTableColumns({
   const dropIndexRef = useRef<number | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const scrollRAFRef = useRef<number | null>(null);
+  /** 活跃的 window 事件清理函数（拖拽/调宽挂监听时登记，卸载时统一移除，防中途卸载泄漏监听） */
+  const activeCleanupRef = useRef<() => void>(() => {});
   /** 拖拽结束时置 true：紧随 pointerup 派发的 click 会被表头忽略（防误触发排序），下一轮事件循环恢复 */
   const wasDraggingRef = useRef(false);
 
@@ -104,6 +106,18 @@ export function useTableColumns({
     if (!widthKey) return;
     persistLocal(`yolen.db.colorder.${widthKey}`, JSON.stringify(displayOrder));
   }, [displayOrder, widthKey]);
+
+  // 卸载时清理：拖拽/列宽调整中途卸载（如关闭标签页）必须移除 window 监听 + 停掉 rAF 滚动循环，
+  // 否则 mousemove/pointermove 监听与滚动循环泄漏到全局（cleanup 逻辑经 ref 访问最新值）
+  useEffect(() => {
+    return () => {
+      activeCleanupRef.current();
+      if (scrollRAFRef.current != null) {
+        cancelAnimationFrame(scrollRAFRef.current);
+        scrollRAFRef.current = null;
+      }
+    };
+  }, []);
 
   /** 列宽拖拽：按下手柄开始，mousemove 调整宽度 */
   const startResize = (e: React.MouseEvent, field: string) => {
@@ -135,11 +149,17 @@ export function useTableColumns({
     };
     const onUp = () => {
       resizingRef.current = null;
+      activeCleanupRef.current = () => {};
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    // 登记卸载清理：中途卸载（组件销毁）时统一移除，防 mousemove/mouseup 泄漏
+    activeCleanupRef.current = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
   };
 
   /** 把幽灵列头移动到鼠标位置（ref 直写，无重渲染） */
@@ -288,6 +308,7 @@ export function useTableColumns({
     };
 
     const cleanup = () => {
+      activeCleanupRef.current = () => {};
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
@@ -343,6 +364,13 @@ export function useTableColumns({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     window.addEventListener('blur', onBlur);
+    // 登记卸载清理：中途卸载（组件销毁）时统一移除，防 pointermove 等监听泄漏
+    activeCleanupRef.current = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onBlur);
+    };
   };
 
   return {

@@ -1,9 +1,25 @@
 import { app, ipcMain, webContents, type WebContents } from 'electron';
 import { IpcChannels, type WebSocketEvent } from '@shared/types';
 import { assertSafeRequestUrl } from '../trust';
+import { messageOfCause } from './api';
 
 /** 活跃的 WebSocket 连接（connectionId → 连接实例 + 目标窗口） */
 const sockets = new Map<string, { socket: WebSocket; target: WebContents }>();
+
+/** 二进制帧摘要：标注类型与字节数，避免 [object Blob] 等无用输出 */
+function describeBinaryFrame(data: unknown): string {
+  const kind =
+    data instanceof ArrayBuffer ? 'ArrayBuffer' : data instanceof Blob ? 'Blob' : '二进制';
+  const bytes =
+    data instanceof ArrayBuffer
+      ? data.byteLength
+      : data instanceof Blob
+        ? data.size
+        : ArrayBuffer.isView(data)
+          ? data.byteLength
+          : 0;
+  return `[二进制帧 ${kind} · ${bytes} 字节（未解析）]`;
+}
 
 /** 推送 WebSocket 事件到指定窗口（target 由事件闭包捕获，不依赖 map 存活） */
 function emit(
@@ -65,14 +81,15 @@ export function registerWebSocketHandlers(): void {
       // SSRF 纵深防御：仅允许 ws/wss 目标
       socket = new WebSocket(assertSafeRequestUrl(url, 'ws'));
     } catch (error) {
-      emit(target, connectionId, 'error', error instanceof Error ? error.message : String(error));
+      emit(target, connectionId, 'error', messageOfCause(error));
       return;
     }
     sockets.set(connectionId, { socket, target });
 
     socket.onopen = () => emit(target, connectionId, 'open');
     socket.onmessage = (ev) => {
-      const data = typeof ev.data === 'string' ? ev.data : String(ev.data);
+      // 文本帧原样转发；二进制帧（Blob/ArrayBuffer）标注未解析，避免 String 化输出 [object Blob]
+      const data = typeof ev.data === 'string' ? ev.data : describeBinaryFrame(ev.data);
       emit(target, connectionId, 'open', data);
     };
     socket.onclose = () => {

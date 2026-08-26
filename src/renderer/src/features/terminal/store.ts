@@ -63,15 +63,6 @@ export function getCurrentSshId(): string | null {
   return store.getCurrentId();
 }
 
-/**
- * 透传连接配置（不再在渲染层解密）。
- * 密码/私钥的 enc: 密文由主进程在建立连接时解密（src/main/ipc/handlers/ssh.ts resolveSecret），
- * 渲染层不接触明文，防 XSS 窃取口令/私钥。
- */
-export function resolveSshConfig(config: SshConnectionConfig): SshConnectionConfig {
-  return config;
-}
-
 /** 设置/清除当前连接，并通知订阅者（侧栏状态点联动） */
 export function setCurrentSshId(id: string | null): void {
   store.setCurrentId(id);

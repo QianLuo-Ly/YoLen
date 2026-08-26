@@ -19,7 +19,7 @@ import { useRowEditing } from '../hooks/useRowEditing';
 import { useTableFilter } from '../hooks/useTableFilter';
 import { createAndOpenApiRequest } from '@/features/api-client';
 import { TABLE_COMMENT_EVENT } from '@/features/types';
-import { loadConnection, markConnected } from '../store';
+import { ensureConnected, loadConnection } from '../store';
 interface Props {
   connectionId: string;
   database: string;
@@ -87,39 +87,31 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     onClearSort: () => setSort(null)
   });
 
-  // 确保连接：已建立则直接就绪；未建立才自动连接（连接成功后置 ready 触发查询）
+  // 确保连接：已建立则直接就绪；未建立才自动连接（连接成功后置 ready 触发查询）。
+  // 先用主进程真实状态判定（本地镜像可能滞后，如 HMR/推送未达），已连接直接就绪，避免重复自动连接
   useEffect(() => {
     let cancelled = false;
 
-    const autoConnect = () => {
-      const config = loadConnection(connectionId);
-      if (!config) {
-        setError('连接配置不存在，请先在数据库模块创建连接');
-        return;
-      }
+    const autoConnect = async () => {
       setConnecting(true);
-      window.yolen
-        .connectDb(config)
-        .then((res) => {
-          if (cancelled) return;
-          if (res.ok) {
-            markConnected(connectionId);
-            setDriverMissing(false);
-            setReady(true);
-          } else {
-            setError(res.error ?? '自动连接失败，请在面板中手动连接');
-            // 驱动未安装：错误区给出「下载驱动」入口（下载成功后自动重连）
-            if (res.error?.includes('驱动未安装')) {
-              setDriverMissing(true);
-            }
+      try {
+        const res = await ensureConnected(connectionId);
+        if (cancelled) return;
+        if (res.ok) {
+          setDriverMissing(false);
+          setReady(true);
+        } else {
+          setError(res.error ?? '自动连接失败，请在面板中手动连接');
+          // 驱动未安装：错误区给出「下载驱动」入口（下载成功后自动重连）
+          if (res.error?.includes('驱动未安装')) {
+            setDriverMissing(true);
           }
-        })
-        .catch((e) => {
-          if (!cancelled) setError(String(e));
-        })
-        .finally(() => {
-          if (!cancelled) setConnecting(false);
-        });
+        }
+      } catch (e) {
+        if (!cancelled) setError(String(e));
+      } finally {
+        if (!cancelled) setConnecting(false);
+      }
     };
 
     window.yolen
@@ -129,11 +121,11 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         if (connected) {
           setReady(true);
         } else {
-          autoConnect();
+          void autoConnect();
         }
       })
       .catch(() => {
-        if (!cancelled) autoConnect();
+        if (!cancelled) void autoConnect();
       });
 
     return () => {

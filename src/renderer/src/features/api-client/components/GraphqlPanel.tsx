@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ApiRequestBody, ApiResponseResult, KeyValuePair } from '@shared/types';
 import { KeyValueTable } from './KeyValueTable';
 import { ResponseView } from './ResponseView';
 import { loadEnvVars, resolveEnvText } from '../store';
 import { FormField } from '@/components/ui/FormField';
+import { useDebouncedPersist } from '../hooks/useDebouncedPersist';
 
 interface Props {
   url: string;
@@ -39,11 +40,7 @@ export function GraphqlPanel({ url, headers, body, onChange }: Props) {
 
   // 防抖持久化：敲字符只更新本地 state，500ms 后批量写一次
   // （每键立即 saveRequest = 全量读+加密写盘+事件广播，tab 多/内容大时卡顿）
-  const persistTimerRef = useRef<number | null>(null);
-  const latestRef = useRef<{ q: string; v: string }>({ q: '', v: '' });
-
-  const flushPersist = () => {
-    const { q, v } = latestRef.current;
+  const persistBody = useDebouncedPersist<{ q: string; v: string }>(({ q, v }) => {
     const payload: Record<string, unknown> = { query: q };
     if (v.trim()) {
       try {
@@ -53,23 +50,9 @@ export function GraphqlPanel({ url, headers, body, onChange }: Props) {
       }
     }
     onChange({ body: { type: 'json', content: JSON.stringify(payload) } });
-  };
-
-  const persist = (q: string, v: string) => {
-    latestRef.current = { q, v };
-    if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
-    persistTimerRef.current = window.setTimeout(flushPersist, 500);
-  };
-
-  // 卸载时 flush 未落盘的内容（防抖窗口内切走 tab 不丢数据；重复写一次无害）
-  useEffect(
-    () => () => {
-      if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
-      flushPersist();
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅卸载时执行，flushPersist/onChange 取最新引用
-    []
-  );
+  });
+  // Headers 编辑同样防抖（避免逐键触发全量加密写盘）
+  const persistHeaders = useDebouncedPersist<KeyValuePair[]>((next) => onChange({ headers: next }));
 
   const handleSend = async () => {
     if (!url.trim()) {
@@ -127,7 +110,7 @@ export function GraphqlPanel({ url, headers, body, onChange }: Props) {
             spellCheck={false}
             onChange={(e) => {
               setQuery(e.target.value);
-              persist(e.target.value, variables);
+              persistBody.schedule({ q: e.target.value, v: variables });
             }}
           />
         </FormField>
@@ -139,7 +122,7 @@ export function GraphqlPanel({ url, headers, body, onChange }: Props) {
             spellCheck={false}
             onChange={(e) => {
               setVariables(e.target.value);
-              persist(query, e.target.value);
+              persistBody.schedule({ q: query, v: e.target.value });
             }}
           />
         </FormField>
@@ -148,7 +131,7 @@ export function GraphqlPanel({ url, headers, body, onChange }: Props) {
       <div className="request-tab-content">
         <KeyValueTable
           pairs={headers}
-          onChange={(next) => onChange({ headers: next })}
+          onChange={(next) => persistHeaders.schedule(next)}
           keyPlaceholder="Header 名"
           valuePlaceholder="值"
         />

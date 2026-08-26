@@ -1,5 +1,4 @@
 import { ipcMain } from 'electron';
-import { messageOf } from '@shared/utils';
 import {
   IpcChannels,
   type DbQueryOptions,
@@ -107,7 +106,8 @@ export function registerDbOpsHandlers(): void {
           rows: [],
           rowCount: 0,
           durationMs: Date.now() - start,
-          error: messageOf(error)
+          // 统一走 friendlyDbError 脱敏（剥离 URL 式凭据，防错误信息泄漏用户名/密码）
+          error: friendlyDbError(error, conn.kind)
         };
       }
     }

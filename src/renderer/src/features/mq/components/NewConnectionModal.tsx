@@ -5,6 +5,7 @@ import { ModalActions } from '@/components/ui/ModalActions';
 import { mqKindMeta, type MqConnectionConfig, type MqKind } from '@shared/types';
 import { MqKindSelect } from './MqKindSelect';
 import { DriverStatusRow } from '@/components/ui/DriverStatusRow';
+import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { useDriverStatus } from '@/hooks/useDriverStatus';
 import { createConnectionId, saveConnection, setCurrentConnectionId } from '../store';
 import { showToast } from '@/utils/toast';
@@ -190,6 +191,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
               />
             </FormField>
           )}
+          {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
+          {meta.needsPassword && <EncryptionWarning />}
         </div>
         {kind === 'rabbitmq' && (
           <>

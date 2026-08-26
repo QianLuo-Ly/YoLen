@@ -12,7 +12,7 @@ import { SQL_CONSOLE_KINDS, splitSqlStatements } from './sql';
 import { sqlFunctionCompletion } from './sqlCompletion';
 import { consoleHighlight } from './sqlHighlight';
 import { parseTableEntries } from '../dbTree';
-import { getTreeCache, isDbConnectedLocal, loadConnection, markConnected } from '../store';
+import { getTreeCache, ensureConnected, isDbConnectedLocal, loadConnection, subscribeDbState } from '../store';
 import { useTheme } from '@/providers/ThemeProvider';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSep } from '@/components/ui/Toolbar';
 import { CloseIcon, SendIcon } from '@/components/icons';
@@ -79,38 +79,41 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
   const kind: DbKind | undefined = conn?.kind;
   const isRelational = kind !== undefined && SQL_CONSOLE_KINDS.has(kind);
 
-  // 打开即自动连接（对齐 DataGrip：建控制台即连库）；失败不阻断，执行时 run() 会再尝试
+  // 打开即自动连接（对齐 DataGrip：建控制台即连库；ensureConnected 统一处理已连/未连与 markConnected）；
+  // 失败不阻断，执行时 run() 会再尝试
   useEffect(() => {
     let cancelled = false;
-    if (isDbConnectedLocal(connectionId)) return;
-    const config = loadConnection(connectionId);
-    if (!config) return;
-    const autoConnect = () => {
+    const autoConnect = async () => {
       setConnecting(true);
-      window.yolen
-        .connectDb(config)
-        .then((res) => {
-          if (cancelled) return;
-          if (res.ok) {
-            markConnected(connectionId);
-          } else {
-            setError(res.error ?? '自动连接失败，请检查连接配置后重试');
-          }
-        })
-        .catch((e) => {
-          if (!cancelled) setError(String(e));
-        })
-        .finally(() => {
-          if (!cancelled) setConnecting(false);
-        });
+      try {
+        const res = await ensureConnected(connectionId);
+        if (cancelled) return;
+        if (!res.ok) {
+          setError(res.error ?? '自动连接失败，请检查连接配置后重试');
+        }
+      } catch (e) {
+        if (!cancelled) setError(String(e));
+      } finally {
+        if (!cancelled) setConnecting(false);
+      }
     };
     // 微任务调度：规避 effect 内同步 setState 级联渲染（set-state-in-effect）
     void Promise.resolve().then(() => {
-      if (!cancelled) autoConnect();
+      if (!cancelled) void autoConnect();
     });
     return () => {
       cancelled = true;
     };
+  }, [connectionId]);
+
+  // 断连时清理该连接的串行执行队列（connRunQueues 为模块级 Map，断连后残留 promise 链永不清理）
+  useEffect(() => {
+    return subscribeDbState((changedId) => {
+      if (changedId !== connectionId) return;
+      if (!isDbConnectedLocal(connectionId)) {
+        connRunQueues.delete(connectionId);
+      }
+    });
   }, [connectionId]);
 
   // 库下拉：连接配置已选库 ∪ 树缓存库（右键打开未配置的库也能显示与执行）
@@ -191,6 +194,10 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
       return { sql: null };
     }
     if (!db) return { sql: null };
+    if (kind === 'oracle') {
+      // Oracle：db 下拉即 schema（owner），用 ALTER SESSION 切换当前 schema（oracledb 单连接串行执行）
+      return { sql: `ALTER SESSION SET CURRENT_SCHEMA = ${quoteIdent('oracle', db)}` };
+    }
     if (kind === 'mssql') {
       // 连接池逐请求换连接，独立 USE 会丢状态：改用与语句同批发送（见 run()）
       return { sql: `USE ${quoteIdent('mssql', db)}` };
@@ -219,19 +226,13 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
 
         // 未连接则先自动连接（对齐双击表行为），失败给出明确错误而不是逐条报「未连接数据库」
         if (!isDbConnectedLocal(connectionId)) {
-          const config = loadConnection(connectionId);
-          if (!config) {
-            setError('连接配置不存在，请先创建数据库连接');
-            return;
-          }
           setConnecting(true);
           try {
-            const res = await window.yolen.connectDb(config);
+            const res = await ensureConnected(connectionId);
             if (!res.ok) {
               setError(`连接失败：${res.error ?? '未知错误'}`);
               return;
             }
-            markConnected(connectionId);
           } catch (e) {
             setError(`连接失败：${String(e)}`);
             return;

@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron';
-import { messageOf, quoteIdent } from '@shared/utils';
+import { quoteIdent } from '@shared/utils';
 import {
   IpcChannels,
   PG_SYSTEM_SCHEMAS,
@@ -50,7 +50,7 @@ export function registerDbMetaHandlers(): void {
         return {
           ok: false,
           items: [],
-          error: messageOf(error)
+          error: friendlyDbError(error, conn.kind)
         };
       }
     }
@@ -64,9 +64,11 @@ export function registerDbMetaHandlers(): void {
       try {
         // ES：索引即 db 层，无二级表/集合
         if (conn.kind === 'es') return { ok: true, items: [] };
-        // 非关系型（redis/mongodb）用类型特有实现
+        // 非关系型（redis/mongodb）用类型特有实现；redis 大库可能返回截断标记
         if (conn.listTables) {
-          return { ok: true, items: await conn.listTables(database) };
+          const res = await conn.listTables(database);
+          if (Array.isArray(res)) return { ok: true, items: res };
+          return { ok: true, items: res.items, truncated: res.truncated };
         }
         if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
           const res = await conn.query(`SHOW TABLES FROM ${quoteIdent(conn.kind, database)}`);
@@ -106,7 +108,7 @@ export function registerDbMetaHandlers(): void {
         return {
           ok: false,
           items: [],
-          error: messageOf(error)
+          error: friendlyDbError(error, conn.kind)
         };
       }
     }
@@ -156,7 +158,7 @@ export function registerDbMetaHandlers(): void {
         );
         return { ok: true, items: res.rows.map((r) => String(r['name'])) };
       } catch (error) {
-        return { ok: false, items: [], error: messageOf(error) };
+        return { ok: false, items: [], error: friendlyDbError(error, conn.kind) };
       }
     }
   );
@@ -176,6 +178,9 @@ export function registerDbMetaHandlers(): void {
           await conn.createDatabase(dbName);
         } else if (conn.kind === 'redis') {
           return { ok: false, error: 'Redis 使用内置 db 编号（0-15），无需创建数据库' };
+        } else if (conn.kind === 'oracle') {
+          // Oracle 的 schema 即用户，创建需要 CREATE USER 权限且语义不同，不支持
+          return { ok: false, error: 'Oracle 的 schema 即数据库用户，请在数据库层面创建，不支持此处建库' };
         } else {
           // mysql / postgres / mssql：按类型引号风格（quoteIdent 内部按 kind 区分）
           await conn.query(`CREATE DATABASE ${quoteIdent(conn.kind, dbName)}`);
@@ -203,6 +208,7 @@ export function registerDbMetaHandlers(): void {
         conn.kind !== 'mysql' &&
         conn.kind !== 'mariadb' &&
         conn.kind !== 'postgres' &&
+        conn.kind !== 'oracle' &&
         conn.kind !== 'mssql' &&
         conn.kind !== 'clickhouse' &&
         conn.kind !== 'sqlite'
@@ -269,6 +275,43 @@ export function registerDbMetaHandlers(): void {
           );
           // 类型列补长度/精度（varchar(20)、numeric(10,2)、text[]）
           rows = res.rows.map((r) => ({ ...r, type: pgColumnType(r) }));
+        } else if (conn.kind === 'oracle') {
+          // Oracle：ALL_TAB_COLUMNS 取列（含类型/长度/精度），ALL_COL_COMMENTS 取注释，
+          // 主键用 ALL_CONSTRAINTS + ALL_CONS_COLUMNS（按列标注序号）。
+          // database 参数为 owner（schema），表名大小写不敏感（Oracle 默认大写存储）。
+          const owner = (database || conn.user || '').toUpperCase();
+          const res = await conn.query(
+            `SELECT c.column_name AS name,
+                    c.data_type ||
+                      CASE
+                        WHEN c.data_type IN ('VARCHAR2','CHAR','NVARCHAR2','NCHAR','RAW')
+                          THEN '(' || c.char_length || ')'
+                        WHEN c.data_type IN ('NUMBER') AND c.data_precision IS NOT NULL
+                          THEN '(' || c.data_precision ||
+                               CASE WHEN c.data_scale IS NOT NULL THEN ',' || c.data_scale ELSE '' END || ')'
+                        ELSE ''
+                      END AS type,
+                    COALESCE(cm.comments, '') AS comment,
+                    CASE WHEN pk.column_name IS NOT NULL THEN 1 ELSE 0 END AS is_primary,
+                    pk.position AS primary_order,
+                    -- Oracle 12c+ IDENTITY 列：服务端自动生成，新增行无需填写
+                    CASE WHEN c.identity_column = 'YES' THEN 1 ELSE 0 END AS is_identity
+             FROM all_tab_columns c
+             LEFT JOIN all_col_comments cm
+               ON cm.owner = c.owner AND cm.table_name = c.table_name AND cm.column_name = c.column_name
+             LEFT JOIN (
+               SELECT cc.owner, cc.table_name, cc.column_name, cc.position
+               FROM all_constraints con
+               JOIN all_cons_columns cc
+                 ON cc.owner = con.owner AND cc.constraint_name = con.constraint_name
+               WHERE con.constraint_type = 'P' AND con.owner = :1
+             ) pk
+               ON pk.owner = c.owner AND pk.table_name = c.table_name AND pk.column_name = c.column_name
+             WHERE c.owner = :1 AND c.table_name = :2
+             ORDER BY c.column_id`,
+            [owner, table.toUpperCase()]
+          );
+          rows = res.rows;
         } else if (conn.kind === 'mssql') {
           // SQL Server：sys.columns + sys.types 取类型（含长度/精度），
           // sys.extended_properties 取列注释（MS_Description），主键用 sys.indexes。
@@ -376,7 +419,7 @@ export function registerDbMetaHandlers(): void {
         return {
           ok: false,
           fields: [],
-          error: messageOf(error)
+          error: friendlyDbError(error, conn.kind)
         };
       }
     }
@@ -398,6 +441,7 @@ export function registerDbMetaHandlers(): void {
         conn.kind !== 'mysql' &&
         conn.kind !== 'mariadb' &&
         conn.kind !== 'postgres' &&
+        conn.kind !== 'oracle' &&
         conn.kind !== 'mssql' &&
         conn.kind !== 'clickhouse' &&
         conn.kind !== 'sqlite'
@@ -437,6 +481,15 @@ export function registerDbMetaHandlers(): void {
         } else if (conn.kind === 'sqlite') {
           // SQLite 无表注释概念
           comment = '';
+        } else if (conn.kind === 'oracle') {
+          // Oracle：ALL_TAB_COMMENTS 即表注释（database 参数为 owner）
+          const owner = (database || conn.user || '').toUpperCase();
+          const res = await conn.query(
+            `SELECT comments AS comment FROM all_tab_comments
+             WHERE owner = :1 AND table_name = :2`,
+            [owner, table.toUpperCase()]
+          );
+          comment = String(res.rows[0]?.['comment'] ?? '');
         } else {
           const res = await conn.query(
             `SELECT COALESCE(obj_description((quote_ident($1) || '.' || quote_ident($2))::regclass, ''), '') AS comment`,
@@ -446,7 +499,7 @@ export function registerDbMetaHandlers(): void {
         }
         return { ok: true, comment };
       } catch (error) {
-        return { ok: false, comment: '', error: messageOf(error) };
+        return { ok: false, comment: '', error: friendlyDbError(error, conn.kind) };
       }
     }
   );
@@ -467,6 +520,7 @@ export function registerDbMetaHandlers(): void {
         conn.kind !== 'mysql' &&
         conn.kind !== 'mariadb' &&
         conn.kind !== 'postgres' &&
+        conn.kind !== 'oracle' &&
         conn.kind !== 'mssql' &&
         conn.kind !== 'clickhouse' &&
         conn.kind !== 'sqlite'
@@ -539,6 +593,56 @@ export function registerDbMetaHandlers(): void {
           }
           return { ok: true, sql: `${create};` };
         }
+        if (conn.kind === 'oracle') {
+          // Oracle：无 SHOW CREATE TABLE，用 ALL_TAB_COLUMNS 拼简版 DDL（含主键约束）
+          const owner = (database || conn.user || '').toUpperCase();
+          const res = await conn.query(
+            `SELECT c.column_name AS name,
+                    c.data_type ||
+                      CASE
+                        WHEN c.data_type IN ('VARCHAR2','CHAR','NVARCHAR2','NCHAR','RAW')
+                          THEN '(' || c.char_length || ')'
+                        WHEN c.data_type IN ('NUMBER') AND c.data_precision IS NOT NULL
+                          THEN '(' || c.data_precision ||
+                               CASE WHEN c.data_scale IS NOT NULL THEN ',' || c.data_scale ELSE '' END || ')'
+                        ELSE ''
+                      END AS type,
+                    c.nullable AS nullable,
+                    c.data_default AS default
+             FROM all_tab_columns c
+             WHERE c.owner = :1 AND c.table_name = :2
+             ORDER BY c.column_id`,
+            [owner, table.toUpperCase()]
+          );
+          const columns = res.rows.map((r) => ({
+            name: String(r['name'] ?? ''),
+            type: String(r['type'] ?? ''),
+            nullable: String(r['nullable'] ?? 'Y'),
+            default: r['default'] == null ? null : String(r['default'])
+          }));
+          // 主键列集合（ALL_CONSTRAINTS + ALL_CONS_COLUMNS）
+          const pkRes = await conn.query(
+            `SELECT cc.column_name AS name
+             FROM all_constraints con
+             JOIN all_cons_columns cc
+               ON cc.owner = con.owner AND cc.constraint_name = con.constraint_name
+             WHERE con.constraint_type = 'P' AND con.owner = :1 AND con.table_name = :2
+             ORDER BY cc.position`,
+            [owner, table.toUpperCase()]
+          );
+          const pkCols = new Set(pkRes.rows.map((r) => String(r['name'] ?? '')));
+          const lines = columns.map((c) => {
+            let line = `  ${quoteIdent('oracle', c.name)} ${c.type}`;
+            if (pkCols.has(c.name)) line += ' PRIMARY KEY';
+            if (c.default) line += ` DEFAULT ${c.default}`;
+            if (c.nullable === 'N') line += ' NOT NULL';
+            return line;
+          });
+          return {
+            ok: true,
+            sql: `CREATE TABLE ${quoteIdent('oracle', owner)}.${quoteIdent('oracle', table)} (\n${lines.join(',\n')}\n);`
+          };
+        }
         // PostgreSQL：无 SHOW CREATE TABLE，用 information_schema 拼简版 DDL
         const res = await conn.query(
           `SELECT column_name AS name, data_type AS type,
@@ -572,7 +676,7 @@ export function registerDbMetaHandlers(): void {
         return {
           ok: false,
           sql: '',
-          error: messageOf(error)
+          error: friendlyDbError(error, conn.kind)
         };
       }
     }

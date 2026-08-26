@@ -5,7 +5,7 @@ import { FormField } from '@/components/ui/FormField';
 import { PlusIcon, TrashIcon } from '@/components/icons';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { quoteIdent, tableRef } from './sql';
-import { loadConnection, markConnected } from '../store';
+import { ensureConnected, loadConnection } from '../store';
 
 interface Props {
   connId: string;
@@ -39,6 +39,17 @@ const TYPE_SETS: Record<string, string[]> = {
     'BOOLEAN',
     'BIGINT',
     'JSON'
+  ],
+  oracle: [
+    'NUMBER',
+    'VARCHAR2(255)',
+    'NVARCHAR2(255)',
+    'CHAR(1)',
+    'DATE',
+    'TIMESTAMP',
+    'CLOB',
+    'BLOB',
+    'RAW(16)'
   ],
   mariadb: [
     'INT',
@@ -76,7 +87,7 @@ const TYPE_SETS: Record<string, string[]> = {
   clickhouse: ['UInt32', 'String', 'DateTime', 'Float64', 'Int64', 'Nullable(String)', 'Array(String)']
 };
 
-/** 各类型自增子句（SQLite 仅 INTEGER 主键可自增；ClickHouse 无自增） */
+/** 各类型自增子句（SQLite 仅 INTEGER 主键可自增；ClickHouse/Oracle 无自增列语法，需用序列+触发器） */
 const AUTO_INC_CLAUSE: Partial<Record<DbKind, string>> = {
   sqlite: 'AUTOINCREMENT',
   mysql: 'AUTO_INCREMENT',
@@ -90,6 +101,7 @@ const DEFAULT_TYPE: Record<string, string> = {
   mysql: 'VARCHAR(255)',
   mariadb: 'VARCHAR(255)',
   postgres: 'TEXT',
+  oracle: 'VARCHAR2(255)',
   mssql: 'NVARCHAR(255)',
   clickhouse: 'String'
 };
@@ -173,19 +185,11 @@ export function CreateTableModal({ connId, database = '', schema = '', onClose }
     setCreating(true);
     setError(null);
     try {
-      // 未连接时自动连接
-      const connected = await window.yolen.isDbConnected(connId);
-      if (!connected) {
-        if (!connection) {
-          setError('连接配置不存在，请先创建连接');
-          return;
-        }
-        const connRes = await window.yolen.connectDb(connection);
-        if (!connRes.ok) {
-          setError(`自动连接失败：${connRes.error ?? '未知错误'}`);
-          return;
-        }
-        markConnected(connId);
+      // 未连接时自动连接（ensureConnected 统一处理已连/未连与 markConnected）
+      const connRes = await ensureConnected(connId);
+      if (!connRes.ok) {
+        setError(`自动连接失败：${connRes.error ?? '未知错误'}`);
+        return;
       }
       const res = await window.yolen.queryDb(connId, createSql);
       if (!res.ok) {

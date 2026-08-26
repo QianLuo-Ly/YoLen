@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DbQueryResult } from '@shared/types';
-import { pairZsetRows, redisArg, redisValueCommand } from '../redis';
+import { pairHashRows, pairZsetRows, redisArg, redisValueCommand } from '../redis';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { dbNodeId } from '../dbTree';
 import { showToast } from '@/utils/toast';
@@ -39,6 +39,8 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // 请求代际号：effect 初始加载 / 手动 load() / 断线重载并发时，只接受最新代际响应（防旧响应覆盖新 TTL）
+  const requestSeqRef = useRef(0);
 
   /** 刷新树中当前 db 节点（Key 列表变化后同步侧栏） */
   const reloadTree = useCallback(() => {
@@ -71,6 +73,11 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
         if (type === 'zset') {
           const pairs = pairZsetRows(res.rows);
           value = { ...res, fields: ['member', 'score'], rows: pairs, rowCount: pairs.length };
+        } else if (type === 'hash') {
+          // hash：HGETALL 返回扁平 [field, value, field, value...]，配对为 {field, value}。
+          // 不配对时 row.field 恒 undefined → 就地编辑/删除会错写「空字段名」条目（数据错写）
+          const pairs = pairHashRows(res.rows);
+          value = { ...res, fields: ['field', 'value'], rows: pairs, rowCount: pairs.length };
         }
       } else {
         error = res.error ?? '读取值失败';
@@ -90,32 +97,37 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
   }, []);
 
   const load = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setLoading(true);
     try {
-      applyInfo(await fetchInfo());
+      const result = await fetchInfo();
+      if (seq !== requestSeqRef.current) return; // 代际守卫：旧响应不覆盖新状态
+      applyInfo(result);
     } catch (e) {
+      if (seq !== requestSeqRef.current) return;
       setLoaded(true);
       setError(String(e));
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) setLoading(false);
     }
   }, [fetchInfo, applyInfo]);
 
-  // 初始加载：纯查询函数 + .then/.catch 回调内 setState（符合 react-hooks 规则）
+  // 初始加载：纯查询函数 + .then/.catch 回调内 setState（符合 react-hooks 规则）；
+  // requestSeq 代际守卫：与手动 load()/断线重载并发时，只接受最新代际响应
   useEffect(() => {
-    let cancelled = false;
+    const seq = ++requestSeqRef.current;
     void fetchInfo()
       .then((result) => {
-        if (!cancelled) applyInfo(result);
+        if (seq !== requestSeqRef.current) return;
+        applyInfo(result);
       })
       .catch((e) => {
-        if (!cancelled) {
-          setLoaded(true);
-          setError(String(e));
-        }
+        if (seq !== requestSeqRef.current) return;
+        setLoaded(true);
+        setError(String(e));
       });
     return () => {
-      cancelled = true;
+      if (requestSeqRef.current === seq) requestSeqRef.current += 1;
     };
   }, [fetchInfo, applyInfo]);
 

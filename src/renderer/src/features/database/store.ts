@@ -1,7 +1,7 @@
 import type { DbConnectionConfig, DbKind } from '@shared/types';
 import { dbKindMeta } from '@shared/types';
 import { CONNECTION_DELETED_EVENT } from '@/features/types';
-import { persistLocal } from '@/utils/persist';
+import { persistLocal, removePersistedByPrefix } from '@/utils/persist';
 import { createConnectionStore, resolveSelectedConnection } from '@/utils/connectionStore';
 
 /** 连接配置持久化键 */
@@ -40,6 +40,31 @@ export function markDisconnected(id: string): void {
   next.delete(id);
   connectedIds = next;
   window.dispatchEvent(new CustomEvent(STATE_EVENT, { detail: id }));
+}
+
+/** 自动连接结果（error 供调用方展示，如「驱动未安装」判定） */
+export interface EnsureConnectedResult {
+  ok: boolean;
+  /** 连接失败原因（配置缺失 / connectDb 返回错误 / 异常） */
+  error?: string;
+}
+
+/**
+ * 确保连接已建立：未连接则自动连接（isDbConnectedLocal → connectDb → markConnected 三连统一入口，
+ * 消除各视图/弹窗重复样板）。返回是否成功及失败原因；失败不抛出，由调用方展示 error。
+ */
+export async function ensureConnected(connId: string): Promise<EnsureConnectedResult> {
+  if (isDbConnectedLocal(connId)) return { ok: true };
+  const config = loadConnection(connId);
+  if (!config) return { ok: false, error: '连接配置不存在' };
+  try {
+    const res = await window.yolen.connectDb(config);
+    if (!res.ok) return { ok: false, error: res.error ?? '连接失败' };
+    markConnected(connId);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
 }
 
 /**
@@ -108,6 +133,7 @@ export const DEFAULT_PORTS: Record<DbKind, number> = {
   mysql: dbKindMeta('mysql').defaultPort,
   mariadb: dbKindMeta('mariadb').defaultPort,
   postgres: dbKindMeta('postgres').defaultPort,
+  oracle: dbKindMeta('oracle').defaultPort,
   redis: dbKindMeta('redis').defaultPort,
   mongodb: dbKindMeta('mongodb').defaultPort,
   es: dbKindMeta('es').defaultPort,
@@ -136,6 +162,18 @@ const store = createConnectionStore<DbConnectionConfig>({
     // （disconnectDb 是异步的，本地先熄灭状态点，主进程推送随后也会覆盖）
     markDisconnected(id);
     deleteTreeCache(id);
+    // 清理该连接的列宽/列序记忆（useTableColumns 按 widthKey 持久化，删连接后成孤儿数据）：
+    // 表视图 widthKey = <connId>|…，Redis 视图 = redis|<connId>|…，控制台 = console|<connId>|…
+    for (const prefix of [
+      `yolen.db.colwidths.${id}|`,
+      `yolen.db.colorder.${id}|`,
+      `yolen.db.colwidths.console|${id}|`,
+      `yolen.db.colorder.console|${id}|`,
+      `yolen.db.colwidths.redis|${id}|`,
+      `yolen.db.colorder.redis|${id}|`
+    ]) {
+      removePersistedByPrefix(prefix);
+    }
     window.dispatchEvent(new CustomEvent(CONNECTION_DELETED_EVENT, { detail: id }));
   }
 });
@@ -247,9 +285,11 @@ export function createBlankConfig(
         ? 'root'
         : kind === 'postgres'
           ? 'postgres'
-          : kind === 'clickhouse'
-            ? 'default'
-            : ''
+          : kind === 'oracle'
+            ? 'system'
+            : kind === 'clickhouse'
+              ? 'default'
+              : ''
       : '',
     password: '',
     databases: [],

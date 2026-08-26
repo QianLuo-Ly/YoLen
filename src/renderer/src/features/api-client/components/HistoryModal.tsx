@@ -71,7 +71,17 @@ export function HistoryModal({ onClose }: Props) {
                 {kindBadge(h.request)}
               </span>
               <div className="history-item-main">
-                <div className="history-item-name">{h.request.name}</div>
+                <div className="history-item-name">
+                  {h.request.name}
+                  {h.ok === false && (
+                    <span
+                      style={{ color: 'var(--danger)', fontSize: 11, marginLeft: 6 }}
+                      title="发送失败（网络错误等），可点击恢复后重试"
+                    >
+                      失败
+                    </span>
+                  )}
+                </div>
                 <div className="history-item-url">{h.request.url}</div>
               </div>
               <span className="history-item-time">{formatDateTime(h.time)}</span>

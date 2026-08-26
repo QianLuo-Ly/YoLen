@@ -56,9 +56,9 @@ function persist(requests: ApiRequestItem[]): void {
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
 }
 
-/** 读取全部已保存请求 */
+/** 读取全部已保存请求（返回拷贝，避免调用方改坏内部缓存数组） */
 export function loadRequests(): ApiRequestItem[] {
-  return readAll();
+  return [...readAll()];
 }
 
 /** 按 id 读取单个请求 */
@@ -260,11 +260,13 @@ export function createBlankRequest(
 
 /* ===== 请求历史 ===== */
 
-/** 历史条目：发送时间 + 请求快照 */
+/** 历史条目：发送时间 + 请求快照 + 发送是否成功（失败重试不受 5 秒去重窗口限制） */
 export interface ApiHistoryItem {
   id: string;
   time: number;
   request: ApiRequestItem;
+  /** 发送是否成功；旧数据无此字段时按成功处理（兼容历史持久化） */
+  ok?: boolean;
 }
 
 function readHistory(): ApiHistoryItem[] {
@@ -292,13 +294,15 @@ export function loadHistory(): ApiHistoryItem[] {
 
 /**
  * 记录一次已发送的请求快照（最新在前，超上限截断）。
- * 与最近一条 method+url+body 相同的记录在 5 秒内视为重复发送，不重复记录。
+ * 去重仅对成功响应生效：与最近一条成功且 method+url+body 相同的记录在 5 秒内视为重复发送，
+ * 不重复记录；失败后的快速重试（如网络抖动重发）必须产生新历史，便于一键恢复重试。
  */
-export function addHistory(request: ApiRequestItem): void {
+export function addHistory(request: ApiRequestItem, ok = true): void {
   const history = readHistory();
   const key = JSON.stringify([request.method, request.url, request.body.content]);
   const last = history[0];
-  if (last && last.time > Date.now() - 5000) {
+  // 仅在「本次成功 + 上一条成功 + 5 秒窗口内」才去重；上一条为失败或本次失败均直接记录
+  if (ok && last && last.ok !== false && last.time > Date.now() - 5000) {
     const lastKey = JSON.stringify([
       last.request.method,
       last.request.url,
@@ -306,7 +310,7 @@ export function addHistory(request: ApiRequestItem): void {
     ]);
     if (lastKey === key) return;
   }
-  history.unshift({ id: `hist_${crypto.randomUUID()}`, time: Date.now(), request });
+  history.unshift({ id: `hist_${crypto.randomUUID()}`, time: Date.now(), request, ok });
   persistHistory(history.slice(0, MAX_HISTORY));
 }
 

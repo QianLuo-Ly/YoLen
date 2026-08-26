@@ -139,7 +139,10 @@ export function LoadTestModal({ request, onClose }: Props) {
           <div className="load-test-progress-bar">
             <div
               className="load-test-progress-fill"
-              style={{ width: `${total > 0 ? (progress / total) * 100 : 0}%` }}
+              style={{
+                // 钳制 100%：输入值被 JS 侧安全总量截断时进度不会溢出
+                width: `${total > 0 ? Math.min(100, (progress / total) * 100) : 0}%`
+              }}
             />
           </div>
           <span className="load-test-progress-text">

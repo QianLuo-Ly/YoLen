@@ -4,6 +4,7 @@ import { useSettings } from '@/providers/SettingsProvider';
 import { Switch } from '@/components/ui/Switch';
 import { FormField } from '@/components/ui/FormField';
 import { Card } from '@/components/ui/Card';
+import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { SettingsHeader } from './SettingsHeader';
 
 /** 代理设置面板：HTTP 代理（统一配置，供终端 / API 请求出网） */
@@ -110,6 +111,8 @@ export function ProxySettings() {
               onChange={(e) => handlePasswordChange(e.target.value)}
             />
           </FormField>
+          {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
+          <EncryptionWarning />
         </div>
       </Card>
 

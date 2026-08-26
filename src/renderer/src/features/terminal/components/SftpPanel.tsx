@@ -256,8 +256,10 @@ export function SftpPanel({ connId }: Props) {
     if (busy) return;
     const files = Array.from(e.dataTransfer.files);
     if (files.length === 0) return;
-    // 目录无法经 SFTP fastPut 直传，仅保留可解析出真实路径的文件条目
-    const paths = files
+    // 目录条目（size=0 且 type=''）无法经 SFTP fastPut 直传，先启发式排除（目录 File 也会进 drop 列表）
+    const fileEntries = files.filter((f) => !(f.size === 0 && f.type === ''));
+    const skippedDirs = files.length - fileEntries.length;
+    const paths = fileEntries
       .map((f) => window.yolen.getPathForFile(f))
       .filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
     if (paths.length === 0) {
@@ -267,7 +269,7 @@ export function SftpPanel({ connId }: Props) {
     void run(async () => {
       const res = await window.yolen.sftpUploadPaths(connId, path, paths);
       if (!res.ok) throw new Error(res.error ?? '上传失败');
-    }, `已上传 ${paths.length} 个文件`);
+    }, `已上传 ${paths.length} 个文件${skippedDirs > 0 ? `（跳过 ${skippedDirs} 个目录）` : ''}`);
   };
 
   return (

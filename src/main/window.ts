@@ -61,6 +61,20 @@ export function createMainWindow(): BrowserWindow {
     }
   });
 
+  // 子框架导航（iframe 等）与顶层同策略拦截：防未来引入远程内容 iframe 预览时
+  // 子框架导航到任意 origin 新增不可信 DOM 面（目前无 iframe，属纵深防御）
+  mainWindow.webContents.on('will-frame-navigate', (details) => {
+    if (!isTrustedUrl(details.url)) {
+      details.preventDefault();
+    }
+  });
+
+  // 权限请求一律拒绝（通知/地理位置/摄像头/麦克风等）：本应用无权限需求，
+  // 防止被攻陷的渲染层借权限请求扩大能力面
+  mainWindow.webContents.session.setPermissionRequestHandler(
+    (_webContents, _permission, callback) => callback(false)
+  );
+
   // 右键编辑菜单：Electron 默认不显示原生右键菜单，导致输入框无法右键粘贴/复制。
   // 这里为可编辑控件（input/textarea/contenteditable）与选中文本补标准编辑菜单
   // （撤销/重做/剪切/复制/粘贴/全选，按 editFlags 精确控制可用态）。

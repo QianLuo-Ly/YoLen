@@ -23,9 +23,15 @@ export function friendlyDbError(error: unknown, kind: DbKind): string {
   let msg = messageOf(error);
   // 脱敏：剥离 URL 式凭据（如 mongodb://user:pass@host），避免错误信息泄漏用户名/密码
   msg = msg.replace(/\/\/[^/@\s]+@/g, '//***@');
+  // Oracle 特有连接类错误：service name 无法解析（ORA-12505/12514）优先于认证判断
+  if (kind === 'oracle' && /ORA-12505|ORA-12514/i.test(msg)) {
+    return `连接失败：Service Name 无法解析（${msg}）。请确认「数据库」字段填写的服务名正确（如 XE / ORCLPDB1）`;
+  }
   // security_exception / not authorized：Elasticsearch 认证失败时错误 message 即 error.type（如 security_exception）
   if (
-    /authentication failed|auth failed|unauthorized|security_exception|not authorized/i.test(msg)
+    /authentication failed|auth failed|unauthorized|security_exception|not authorized|ORA-01017/i.test(
+      msg
+    )
   ) {
     if (kind === 'mongodb') {
       return '认证失败：本地 MongoDB 默认无认证，请清空用户名和密码后重试；若服务器开启了认证，请确认用户名/密码正确';
@@ -130,8 +136,13 @@ export interface ActiveConnection {
   }>;
   /** 类型特有：列出库 / 索引（redis / mongodb / es 各自实现；mysql / pg 走 query SQL） */
   listDatabases?: () => Promise<string[]>;
-  /** 类型特有：列出库下的表 / 集合 / keys（同上） */
-  listTables?: (database: string) => Promise<string[]>;
+  /**
+   * 类型特有：列出库下的表 / 集合 / keys（同上）。
+   * Redis 键较多时返回 { items, truncated } 携带截断标记（渲染层树提示仅显示前 N 个 key）。
+   */
+  listTables?: (
+    database: string
+  ) => Promise<string[] | { items: string[]; truncated?: boolean }>;
   /** 类型特有：新建数据库（mongodb 建集合隐式建库 / es 建索引；mysql/pg 走 query SQL） */
   createDatabase?: (name: string) => Promise<void>;
   /** MongoDB 文档写操作（insert / update / delete，仅 mongodb 实现） */
@@ -204,12 +215,29 @@ export function sanitize(value: unknown, transform?: (v: unknown) => unknown): u
   }
   if (typeof value === 'bigint') return value.toString();
   if (value instanceof Date) return value.toISOString();
-  if (Buffer.isBuffer(value)) return `0x${value.toString('hex')}`;
+  if (Buffer.isBuffer(value)) {
+    // 大 BLOB 截断：0x hex 会使体积翻倍，超限时只保留标记 + 前缀 hex 摘要，杜绝大值全量过 IPC 打爆内存
+    if (value.length > CELL_MAX_BYTES) {
+      return `[BLOB 已截断: ${value.length} bytes] 0x${value
+        .subarray(0, CELL_PREFIX_LEN / 2)
+        .toString('hex')}…`;
+    }
+    return `0x${value.toString('hex')}`;
+  }
   if (Array.isArray(value)) return value.map((v) => sanitize(v, transform));
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, sanitize(v, transform)])
     );
+  }
+  if (typeof value === 'string') {
+    // 超长文本截断：>64KB 的单元格只保留标记 + 前缀，防 IPC 大包
+    // （大值单元格在展示层明确标注已截断，编辑/导出如需原值请用 SQL 单独拉取）
+    if (value.length > CELL_MAX_BYTES) {
+      const bytes = Buffer.byteLength(value);
+      return `[BLOB 已截断: ${bytes} bytes] ${value.slice(0, CELL_PREFIX_LEN)}…`;
+    }
+    return value;
   }
   return value;
 }
@@ -251,6 +279,11 @@ export function buildConnectOptions(config: DbConnectionConfig) {
 /** 按配置创建连接（驱动按需加载：MySQL / PostgreSQL） */
 /** 查询结果行数硬上限：防大表全量拉取冻结内存/UI */
 export const QUERY_ROW_LIMIT = 1000;
+
+/** 单元格序列化上限（字节）：超长 BLOB/文本截断为标记，防大值全量过 IPC 打爆内存 */
+const CELL_MAX_BYTES = 64 * 1024;
+/** 截断标记中保留的前缀长度：Buffer 保留 CELL_PREFIX_LEN/2 字节的 hex（64 字符），字符串保留 64 字符 */
+const CELL_PREFIX_LEN = 64;
 
 /** 查询超时（毫秒）：mysql2 客户端侧上限，对齐 pg statement_timeout / mssql requestTimeout，防挂起占用连接 */
 export const QUERY_TIMEOUT_MS = 30_000;

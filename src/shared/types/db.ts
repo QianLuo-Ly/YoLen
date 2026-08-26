@@ -3,6 +3,7 @@ export type DbKind =
   | 'mysql'
   | 'mariadb'
   | 'postgres'
+  | 'oracle'
   | 'redis'
   | 'mongodb'
   | 'es'
@@ -70,6 +71,18 @@ export const DB_KINDS: DbKindMeta[] = [
     description: '端口 5432'
   },
   {
+    kind: 'oracle',
+    label: 'Oracle',
+    // oracledb@6 thin 纯 JS 模式；连接串为 host:port/service_name
+    defaultPort: 1521,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'system',
+    namePlaceholder: 'Oracle 连接',
+    description: '端口 1521'
+  },
+  {
     kind: 'mssql',
     label: 'SQL Server',
     defaultPort: 1433,
@@ -97,7 +110,8 @@ export const DB_KINDS: DbKindMeta[] = [
     label: 'Redis',
     defaultPort: 6379,
     needsDriver: true,
-    needsUser: false,
+    // 用户名可选：Redis 6+ 开启 ACL 时可指定非 default 用户；本地无认证留空
+    needsUser: true,
     needsPassword: true,
     userPlaceholder: '（可选）',
     namePlaceholder: 'Redis 连接',
@@ -239,6 +253,8 @@ export interface DbListResult {
   ok: boolean;
   items: string[];
   error?: string;
+  /** 列表因数量上限被截断（如 Redis 键较多只返回前 N 个），渲染层树可提示「仅显示前 N 个」 */
+  truncated?: boolean;
 }
 
 /** 表字段信息（列名 + 类型 + 注释 + 主键信息） */

@@ -263,6 +263,10 @@
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-md);
+  /* 类型增多后一次展示 6 项（单项约 30px + 菜单 padding 8px），超出滚动选择 */
+  max-height: 196px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .kind-select-item {

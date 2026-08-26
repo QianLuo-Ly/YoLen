@@ -2,11 +2,16 @@ import { quoteIdent } from '@shared/utils';
 import type { DbConnectionConfig } from '@shared/types';
 import { loadDriver, normalizeRows, resolvePassword, type ActiveConnection } from './util';
 
+/** mssql 结果集：行数组 + 列元数据（node-mssql 对每个结果集（含 0 行）都挂 columns，供空集取列名） */
+interface MssqlRecordset extends Array<Record<string, unknown>> {
+  columns?: Record<string, unknown>;
+}
+
 /** mssql Request 的最小链式类型（input 返回自身，支持连续绑定参数） */
 interface MssqlRequest {
   input(name: string, value: unknown): MssqlRequest;
   query(sqlStr: string): Promise<{
-    recordset?: Record<string, unknown>[];
+    recordset?: MssqlRecordset | null;
     rowsAffected?: number[];
   }>;
 }
@@ -58,11 +63,16 @@ export async function createMssqlConnection(config: DbConnectionConfig): Promise
         });
       }
       const result = await req.query(sqlStr);
-      // mssql：SELECT 返回 recordset（行集），其他返回 rowsAffected
-      if (Array.isArray(result.recordset) && result.recordset.length > 0) {
-        const rows = result.recordset as Record<string, unknown>[];
+      // mssql：SELECT 返回 recordset（行集，0 行时为空数组），其他返回 rowsAffected。
+      // 0 行 SELECT 也走归一化：行内无键时从驱动提供的 columns 元数据取列名，保住列头
+      // （与 mysql/pg 一致：即使无数据也能看到列结构，而非 fields:[]）
+      if (Array.isArray(result.recordset)) {
+        const rows = result.recordset;
         const keys = new Set<string>();
         rows.forEach((r) => Object.keys(r).forEach((k) => keys.add(k)));
+        if (result.recordset.columns) {
+          Object.keys(result.recordset.columns).forEach((k) => keys.add(k));
+        }
         return normalizeRows(rows, [...keys]);
       }
       return {

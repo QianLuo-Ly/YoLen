@@ -6,6 +6,8 @@ import type {
   WebSocketMessage,
   WebSocketStatus
 } from '@shared/types';
+import { useBoundedMessages } from '../hooks/useBoundedMessages';
+import { loadEnvVars, resolveEnvText } from '../store';
 
 const STATUS_LABEL: Record<WebSocketStatus, string> = {
   idle: '未连接',
@@ -23,7 +25,12 @@ function createConnId(): string {
 /** WebSocket 面板：连接状态 / 消息列表 / 发送（每个面板独立连接，多标签互不干扰） */
 export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
   const [status, setStatus] = useState<WebSocketStatus>('idle');
-  const [messages, setMessages] = useState<WebSocketMessage[]>([]);
+  // 消息列表有上限（超出丢弃最旧），避免长连接下无限增长
+  const {
+    messages,
+    append: appendMessage,
+    reset: resetMessages
+  } = useBoundedMessages<WebSocketMessage>();
   const [input, setInput] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   // 挂载时生成一次，整个面板生命周期不变
@@ -37,10 +44,7 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
       if (event.status === 'error') {
         setStatus('error');
       } else if (event.message !== undefined) {
-        setMessages((prev) => [
-          ...prev,
-          { direction: 'receive', data: event.message as string, time: event.time }
-        ]);
+        appendMessage({ direction: 'receive', data: event.message as string, time: event.time });
         setStatus('open');
       } else {
         setStatus(event.status);
@@ -53,7 +57,7 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
         // 连接可能已关闭，忽略
       });
     };
-  }, []);
+  }, [appendMessage]);
 
   // 新消息自动滚动到底部
   useEffect(() => {
@@ -61,11 +65,15 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
   }, [messages]);
 
   const handleConnect = () => {
-    setMessages([]);
-    void window.yolen.connectWebSocket(request.url, connectionIdRef.current).catch((e) => {
-      console.error('[ws] connect failed', e);
-      setStatus('closed');
-    });
+    resetMessages();
+    // 连接 URL 同样解析 {{key}} 环境变量（与 HTTP/SSE 面板语义一致）
+    const vars = loadEnvVars();
+    void window.yolen
+      .connectWebSocket(resolveEnvText(request.url.trim(), vars), connectionIdRef.current)
+      .catch((e) => {
+        console.error('[ws] connect failed', e);
+        setStatus('closed');
+      });
   };
 
   const handleDisconnect = () => {
@@ -80,7 +88,7 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
     void window.yolen.sendWebSocket(connectionIdRef.current, input).catch(() => {
       // 发送失败由连接状态事件体现
     });
-    setMessages((prev) => [...prev, { direction: 'send', data: input, time: Date.now() }]);
+    appendMessage({ direction: 'send', data: input, time: Date.now() });
     setInput('');
   };
 

@@ -79,10 +79,12 @@ export const IpcChannels = {
   DB_ES_WRITE: 'db:es-write',
   /** 在已连接的数据库上执行 SQL */
   DB_QUERY: 'db:query',
-  /** 加密敏感字符串（连接密码，safeStorage） */
-  DB_ENCRYPT_SECRET: 'db:encrypt-secret',
-  /** 解密敏感字符串 */
-  DB_DECRYPT_SECRET: 'db:decrypt-secret',
+  /** 加密敏感字符串（safeStorage；通用安全通道，供 db/ssh/mq/api 凭据共用） */
+  SECURITY_ENCRYPT_SECRET: 'security:encrypt-secret',
+  /** 解密敏感字符串（key 为存储用途白名单，防越权还原） */
+  SECURITY_DECRYPT_SECRET: 'security:decrypt-secret',
+  /** 查询系统安全存储（safeStorage）是否可用（不可用时凭据将无法加密落盘） */
+  SECURITY_ENCRYPTION_AVAILABLE: 'security:encryption-available',
   /** 测试 SSH 连接 */
   SSH_TEST: 'ssh:test',
   /** 建立 SSH 连接（连接常驻主进程，按 id 管理） */

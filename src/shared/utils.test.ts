@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest';
+import { buildQueryString, detectJsonFormat, joinRemotePath, messageOf, quoteIdent } from './utils';
+
+describe('quoteIdent', () => {
+  it('mysql / clickhouse 用反引号并双写转义', () => {
+    expect(quoteIdent('mysql', 'user`table')).toBe('`user``table`');
+    expect(quoteIdent('clickhouse', 't')).toBe('`t`');
+  });
+  it('mssql 用方括号并双写转义', () => {
+    expect(quoteIdent('mssql', 'a]b')).toBe('[a]]b]');
+  });
+  it('其余（pg / sqlite）用双引号并双写转义', () => {
+    expect(quoteIdent('postgres', 'a"b')).toBe('"a""b"');
+    expect(quoteIdent('sqlite', 't')).toBe('"t"');
+  });
+});
+
+describe('buildQueryString', () => {
+  it('仅追加已启用参数并正确编码', () => {
+    const url = buildQueryString('https://api.example.com/x', [
+      { key: 'a', value: '1', enabled: true },
+      { key: 'b', value: '2', enabled: false },
+      { key: 'c', value: 'x y', enabled: true }
+    ]);
+    expect(url).toBe('https://api.example.com/x?a=1&c=x+y');
+  });
+  it('URL 非法时原样返回（不抛异常）', () => {
+    expect(buildQueryString('not a url', [])).toBe('not a url');
+  });
+});
+
+describe('detectJsonFormat', () => {
+  it('trim 后 { / [ 开头判定为 json', () => {
+    expect(detectJsonFormat('{"a":1}')).toBe('json');
+    expect(detectJsonFormat('  [1,2]')).toBe('json');
+  });
+  it('其余为 text（含空串）', () => {
+    expect(detectJsonFormat('hello')).toBe('text');
+    expect(detectJsonFormat('')).toBe('text');
+  });
+});
+
+describe('messageOf / joinRemotePath', () => {
+  it('messageOf 提取 Error.message，其余 String 化', () => {
+    expect(messageOf(new Error('boom'))).toBe('boom');
+    expect(messageOf(42)).toBe('42');
+    expect(messageOf(null)).toBe('null');
+  });
+  it('joinRemotePath 处理根目录与普通目录', () => {
+    expect(joinRemotePath('/', 'a.txt')).toBe('/a.txt');
+    expect(joinRemotePath('/home/u', 'a.txt')).toBe('/home/u/a.txt');
+  });
+});

@@ -57,8 +57,8 @@ export interface SftpProgress {
 export interface SshEvent {
   /** 事件所属连接 id */
   connId: string;
-  /** data=终端输出；status=连接/会话状态；error=错误信息；exit=会话退出；sftp-progress=SFTP 传输进度 */
-  type: 'data' | 'status' | 'error' | 'exit' | 'sftp-progress';
+  /** data=终端输出；error=错误信息；exit=会话退出；sftp-progress=SFTP 传输进度 */
+  type: 'data' | 'error' | 'exit' | 'sftp-progress';
   data?: string;
   time: number;
 }

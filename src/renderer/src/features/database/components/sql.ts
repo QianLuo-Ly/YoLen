@@ -5,6 +5,7 @@ export const SQL_CONSOLE_KINDS = new Set<DbKind>([
   'mysql',
   'mariadb',
   'postgres',
+  'oracle',
   'mssql',
   'clickhouse',
   'sqlite'
@@ -57,6 +58,10 @@ export function tableRef(kind: DbKind, database: string, table: string, schema?:
   // SQLite 无库/schema 概念（固定 main），表引用仅表名
   if (kind === 'sqlite') {
     return quoteIdent(kind, table);
+  }
+  // Oracle：schema 即 owner（database 参数），表引用 "OWNER"."TABLE"
+  if (kind === 'oracle') {
+    return `${quoteIdent(kind, database)}.${quoteIdent(kind, table)}`;
   }
   return `${quoteIdent(kind, schema || 'public')}.${quoteIdent(kind, table)}`;
 }
@@ -153,6 +158,9 @@ export function buildSelectSql(
   if (kind === 'mssql') {
     // SQL Server 无 LIMIT/OFFSET：OFFSET-FETCH 必须带 ORDER BY（无排序时用 (SELECT NULL)）
     if (!order) parts.push(`ORDER BY (SELECT NULL)`);
+    parts.push(`OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`);
+  } else if (kind === 'oracle') {
+    // Oracle 12c+：OFFSET-FETCH 不强制 ORDER BY（无排序时直接分页即可）
     parts.push(`OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`);
   } else {
     parts.push(`LIMIT ${limit} OFFSET ${offset}`);

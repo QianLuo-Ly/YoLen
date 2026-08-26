@@ -9,7 +9,10 @@ interface Props {
   loading: boolean;
 }
 
-/** 轻量 JSON 语法高亮：把格式化文本拆成带颜色的 token */
+/** JSON 高亮渲染的最大 token 数（超出截断并提示，避免大 JSON 每 token 一个 span 拖垮渲染） */
+const MAX_RENDER_TOKENS = 5000;
+
+/** 轻量 JSON 语法高亮：把格式化文本拆成带颜色的 token；token 数超上限时截断并提示 */
 function highlightJson(text: string): ReactNode[] {
   const re =
     /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b|[{}[\],]/g;
@@ -18,6 +21,7 @@ function highlightJson(text: string): ReactNode[] {
   let m: RegExpExecArray | null;
   let i = 0;
   while ((m = re.exec(text))) {
+    if (i >= MAX_RENDER_TOKENS) break;
     if (m.index > last) out.push(text.slice(last, m.index));
     if (m[1]) {
       // 字符串；后跟冒号则是键名
@@ -53,7 +57,16 @@ function highlightJson(text: string): ReactNode[] {
     }
     last = re.lastIndex;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (i >= MAX_RENDER_TOKENS && last < text.length) {
+    out.push(
+      <span
+        key="truncated"
+        style={{ color: 'var(--fg-dim)', fontStyle: 'italic' }}
+      >{`\n…（JSON 过大，仅渲染前 ${MAX_RENDER_TOKENS} 个片段）`}</span>
+    );
+  } else if (last < text.length) {
+    out.push(text.slice(last));
+  }
   return out;
 }
 

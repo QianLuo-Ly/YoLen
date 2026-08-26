@@ -46,3 +46,13 @@ export function messageOf(error: unknown): string {
  * 主进程 db.ts/mq.ts 与渲染层 utils/secureStore.ts 共用，避免两端各写一份漂移。
  */
 export const ENC_PREFIX = 'enc:';
+
+/**
+ * 消息体展示格式自动探测：trim 后以 `{` 或 `[` 开头视为 JSON，其余为文本。
+ * 主进程（MQ tail/publish 消息格式标注）与渲染层（消息回显格式）共用单一实现，
+ * 避免「同样的前缀判定」两端各写一份漂移。
+ */
+export function detectJsonFormat(body: string): 'json' | 'text' {
+  const t = body.trim();
+  return t.startsWith('{') || t.startsWith('[') ? 'json' : 'text';
+}

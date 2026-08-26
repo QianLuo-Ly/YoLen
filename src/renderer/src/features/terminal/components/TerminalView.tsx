@@ -16,27 +16,20 @@ interface CtxMenuState {
   text: string;
 }
 
-/** 剥离控制字符与转义序列（提示行防注入：远端输出不能伪造状态行/超链接） */
+/**
+ * 剥离控制字符与转义序列（提示行防注入：远端输出不能伪造状态行/超链接）。
+ * 正则一次性剥离 CSI / OSC/DCS / 其余单字节 C0（no-control-regex 禁止字面控制字符，转义序列用 fromCharCode 构造）。
+ */
+const ESC = String.fromCharCode(27);
+/** CSI（ESC [ 参数 中间字节 最终字节）：颜色/光标/擦除等 */
+const CSI_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
+/** OSC/DCS（ESC ] ... 以 BEL 或 ESC \ 终止）：标题/超链接等 */
+const OSC_RE = new RegExp(`${ESC}\\]${'[\\s\\S]*?'}(?:\\x07|${ESC}\\\\)`, 'g');
+/** 其余单字节 C0 控制字符（保留 Tab/换行/回车） */
+const C0_RE = new RegExp(`[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]`, 'g');
+
 function sanitizeLine(text: string): string {
-  let out = '';
-  let skipEsc = false;
-  for (const ch of text) {
-    const code = ch.charCodeAt(0);
-    // ESC 开头：跳过整个转义序列（含 CSI 序列与 OSC 等，直到可打印字符结束）
-    if (skipEsc) {
-      if (code >= 0x20 && code < 0x7f) skipEsc = false;
-      continue;
-    }
-    if (ch === '\u001b') {
-      skipEsc = true;
-      continue;
-    }
-    // 跳过其余 C0 控制字符（保留 Tab/换行/回车）
-    if (code < 0x20 && ch !== '\t' && ch !== '\n' && ch !== '\r') continue;
-    if (code === 0x7f) continue;
-    out += ch;
-  }
-  return out;
+  return text.replace(CSI_RE, '').replace(OSC_RE, '').replace(C0_RE, '');
 }
 
 /**
@@ -104,8 +97,6 @@ export function TerminalView({ connId }: Props) {
       if (event.connId !== connId) return;
       if (event.type === 'data' && event.data) {
         term.write(event.data);
-      } else if (event.type === 'status') {
-        term.writeln(`\r\n\x1b[90m[${sanitizeLine(event.data ?? '')}]\x1b[0m`);
       } else if (event.type === 'error') {
         term.writeln(`\r\n\x1b[91m[${sanitizeLine(event.data ?? '')}]\x1b[0m`);
       } else if (event.type === 'exit') {
@@ -113,11 +104,21 @@ export function TerminalView({ connId }: Props) {
       }
     });
 
-    // 键盘输入 → 主进程 shell stdin
-    const disposeData = term.onData((data) => {
+    // 键盘输入 → 主进程 shell stdin（rAF 聚合：逐键合并到下一帧一次性发送，减少 IPC 洪泛）
+    let pendingInput = '';
+    let rafId: number | null = null;
+    const flushInput = () => {
+      rafId = null;
+      if (!pendingInput) return;
+      const data = pendingInput;
+      pendingInput = '';
       void window.yolen.sshShellInput(connId, data).catch(() => {
         // 会话可能已断开，忽略
       });
+    };
+    const disposeData = term.onData((data) => {
+      pendingInput += data;
+      if (rafId == null) rafId = requestAnimationFrame(flushInput);
     });
 
     // 尺寸变化 → fit + 通知主进程调整 shell 行列（节流 100ms：窗口拖拽期间避免大量无效 IPC）
@@ -149,6 +150,14 @@ export function TerminalView({ connId }: Props) {
     }
 
     return () => {
+      if (rafId != null) cancelAnimationFrame(rafId);
+      // 卸载前补发缓冲中的输入（连接可能仍存活，避免丢键）
+      if (pendingInput) {
+        void window.yolen.sshShellInput(connId, pendingInput).catch(() => {
+          // 会话可能已断开，忽略
+        });
+        pendingInput = '';
+      }
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeObserver.disconnect();
       disposeData.dispose();

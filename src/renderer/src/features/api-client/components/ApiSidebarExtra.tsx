@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { EnvVar } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
 import { ModalActions } from '@/components/ui/ModalActions';
@@ -29,6 +29,8 @@ function EnvModal({ onClose }: { onClose: () => void }) {
   const [showNew, setShowNew] = useState(false);
   const [newName, setNewName] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // 未保存草稿缓存：envId → 编辑中的变量列表（切换环境时暂存，切回时恢复，避免丢草稿）
+  const draftsRef = useRef<Record<string, EnvVar[]>>({});
 
   // 环境切换 / 新建 / 删除后同步刷新（store 会派发 ENV_CHANGE_EVENT）
   useEffect(
@@ -38,8 +40,10 @@ function EnvModal({ onClose }: { onClose: () => void }) {
         setEnvs(list);
         const id = getActiveEnvironmentId();
         setActiveId(id);
-        const vars = list.find((e) => e.id === id)?.vars ?? [];
-        setRows(vars.length > 0 ? vars : [{ key: '', value: '' }]);
+        const saved = list.find((e) => e.id === id)?.vars ?? [];
+        // 优先恢复该环境的未保存草稿，其次读已保存值
+        const vars = draftsRef.current[id] ?? (saved.length > 0 ? saved : [{ key: '', value: '' }]);
+        setRows(vars);
       }),
     []
   );
@@ -47,7 +51,12 @@ function EnvModal({ onClose }: { onClose: () => void }) {
   const update = (i: number, patch: Partial<EnvVar>) =>
     setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
 
-  const switchEnv = (id: string) => setActiveEnvironment(id);
+  const switchEnv = (id: string) => {
+    if (id === activeId) return;
+    // 暂存当前环境的编辑草稿，切回时恢复（避免切换环境丢失未保存输入）
+    draftsRef.current[activeId] = rows;
+    setActiveEnvironment(id);
+  };
 
   const handleCreate = () => {
     const name = newName.trim();
@@ -62,6 +71,8 @@ function EnvModal({ onClose }: { onClose: () => void }) {
   };
 
   const handleDelete = () => {
+    // 删除环境同时丢弃其草稿
+    delete draftsRef.current[activeId];
     deleteEnvironment(activeId);
   };
 
@@ -72,6 +83,8 @@ function EnvModal({ onClose }: { onClose: () => void }) {
     } else {
       saveEnvVars(rows);
     }
+    // 全部已保存，清空草稿缓存
+    draftsRef.current = {};
     onClose();
   };
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MqConnectionConfig, MqDestination, MqMessage } from '@shared/types';
 import { mqKindMeta } from '@shared/types';
+import { detectJsonFormat } from '@shared/utils';
 import { getCurrentConnectionId, setCurrentConnectionId } from '../store';
 import { showToast } from '@/utils/toast';
 import { formatDateTime } from '@/utils/format';
@@ -199,8 +200,7 @@ export function MqPanel({ connection }: Props) {
         const echoTarget =
           selectedDest && selectedDest.type !== 'exchange' && selectedDest.name === dest;
         if (echoTarget) {
-          const trimmed = sendBody.trim();
-          const fmt = trimmed.startsWith('{') || trimmed.startsWith('[') ? 'json' : 'text';
+          const fmt = detectJsonFormat(sendBody);
           setMessages((prev) => [
             ...prev,
             {
@@ -259,7 +259,7 @@ export function MqPanel({ connection }: Props) {
 
   /** 复制消息体（JSON 消息复制格式化后的内容，便于粘贴到其他工具） */
   const handleCopyMessage = async (msg: MqMessage): Promise<void> => {
-    const text = formatMessageBody(msg.body, msg.format);
+    const { content: text } = formatMessageBody(msg.body, msg.format);
     try {
       await navigator.clipboard.writeText(text);
       showToast('已复制消息内容');
@@ -327,7 +327,7 @@ export function MqPanel({ connection }: Props) {
     if (res.ok) {
       setConnected(true);
       setCurrentConnectionId(connection.id);
-      void loadDestinations();
+      // 目的地列表由 useEffect([connected]) 统一加载，这里不再重复请求（此前多发一次）
     } else {
       setListError(`连接失败：${res.error ?? '未知错误'}`);
     }
@@ -473,40 +473,44 @@ export function MqPanel({ connection }: Props) {
             {messages.length === 0 && !loadingTail ? (
               <EmptyState variant="hint" title="选择一个队列/主题后点击「拉取消息」查看最近数据" />
             ) : (
-              messages.map((m, i) => (
-                // key = 时间戳 + index 兜底：消息无唯一 id、内容可重复，index 仅保证同列表内不撞 key
-                <div key={`${m.timestamp ?? 't'}-${i}`} className="mq-msg">
-                  <div className="mq-msg-meta">
-                    {m.timestamp && <span>{formatDateTime(m.timestamp)}</span>}
-                    {m.key && <span className="mq-msg-key">key: {m.key}</span>}
-                    {m.headers && Object.keys(m.headers).length > 0 && (
-                      <span className="mq-msg-headers">
-                        {Object.entries(m.headers)
-                          .map(([k, v]) => `${k}: ${v}`)
-                          .join(' · ')}
-                      </span>
+              messages.map((m, i) => {
+                // key 优先用 broker 侧消息 id（RabbitMQ messageId / Kafka partition:offset），
+                // 无 id（ActiveMQ）时回退 timestamp + index 兜底：内容可重复，index 仅保证同列表内不撞 key
+                const msgKey = m.id ?? `${m.timestamp ?? 't'}-${i}`;
+                return (
+                  <div key={msgKey} className="mq-msg">
+                    <div className="mq-msg-meta">
+                      {m.timestamp && <span>{formatDateTime(m.timestamp)}</span>}
+                      {m.key && <span className="mq-msg-key">key: {m.key}</span>}
+                      {m.headers && Object.keys(m.headers).length > 0 && (
+                        <span className="mq-msg-headers">
+                          {Object.entries(m.headers)
+                            .map(([k, v]) => `${k}: ${v}`)
+                            .join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                    <MqMessageBody body={m.body} format={m.format} />
+                    <button
+                      className="mq-msg-copy"
+                      title="复制消息内容"
+                      onClick={() => void handleCopyMessage(m)}
+                    >
+                      复制
+                    </button>
+                    {/* 删除单条消息：内容匹配删除仅 RabbitMQ 支持（ActiveMQ/Kafka 消息无位置 ID） */}
+                    {connection.kind === 'rabbitmq' && (
+                      <button
+                        className="mq-msg-del"
+                        title="删除这条消息（从队列中移除）"
+                        onClick={() => void handleDeleteMessage(i, m)}
+                      >
+                        ×
+                      </button>
                     )}
                   </div>
-                  <MqMessageBody body={m.body} format={m.format} />
-                  <button
-                    className="mq-msg-copy"
-                    title="复制消息内容"
-                    onClick={() => void handleCopyMessage(m)}
-                  >
-                    复制
-                  </button>
-                  {/* 删除单条消息：内容匹配删除仅 RabbitMQ 支持（ActiveMQ/Kafka 消息无位置 ID） */}
-                  {connection.kind === 'rabbitmq' && (
-                    <button
-                      className="mq-msg-del"
-                      title="删除这条消息（从队列中移除）"
-                      onClick={() => void handleDeleteMessage(i, m)}
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-              ))
+                );
+              })
             )}
           </div>
 

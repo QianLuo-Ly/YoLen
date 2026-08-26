@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyValuePair, SseEvent, SseMessage, SseStatus } from '@shared/types';
 import { KeyValueTable } from './KeyValueTable';
 import { loadEnvVars, resolveEnvText } from '../store';
+import { useBoundedMessages } from '../hooks/useBoundedMessages';
+import { useDebouncedPersist } from '../hooks/useDebouncedPersist';
 
 interface Props {
   url: string;
@@ -21,12 +23,19 @@ function createConnId(): string {
  */
 export function SsePanel({ url, headers, onChange }: Props) {
   const [status, setStatus] = useState<SseStatus>('idle');
-  const [messages, setMessages] = useState<SseMessage[]>([]);
+  // 消息列表有上限（超出丢弃最旧），避免长连接下无限增长
+  const {
+    messages,
+    append: appendMessage,
+    reset: resetMessages
+  } = useBoundedMessages<SseMessage>();
   const [error, setError] = useState<string | null>(null);
   // 挂载时生成一次，整个面板生命周期不变
   const connectionIdRef = useRef<string>(createConnId());
   // 自增序号：消息追加型列表的稳定 key
   const msgSeqRef = useRef(0);
+  // Headers 编辑防抖持久化：避免逐键触发全量加密写盘（500ms 批量写一次）
+  const persistHeaders = useDebouncedPersist<KeyValuePair[]>((next) => onChange({ headers: next }));
 
   // useMemo：activeHeaders 稳定引用，避免每次渲染重建导致 handleStart 的 memo 失效
   const activeHeaders = useMemo(
@@ -43,10 +52,7 @@ export function SsePanel({ url, headers, onChange }: Props) {
         setStatus('error');
         setError(event.error ?? '连接错误');
       } else if (event.message) {
-        setMessages((prev) => [
-          ...prev,
-          { ...(event.message as SseMessage), seq: ++msgSeqRef.current }
-        ]);
+        appendMessage({ ...(event.message as SseMessage), seq: ++msgSeqRef.current });
         setStatus('open');
       } else {
         setStatus(event.status);
@@ -59,7 +65,7 @@ export function SsePanel({ url, headers, onChange }: Props) {
         // 连接可能已关闭，忽略
       });
     };
-  }, []);
+  }, [appendMessage]);
 
   const handleStart = useCallback(async () => {
     if (!url.trim()) {
@@ -67,7 +73,7 @@ export function SsePanel({ url, headers, onChange }: Props) {
       return;
     }
     setError(null);
-    setMessages([]);
+    resetMessages();
     setStatus('connecting');
     try {
       const vars = loadEnvVars();
@@ -76,16 +82,21 @@ export function SsePanel({ url, headers, onChange }: Props) {
         key: resolveEnvText(h.key, vars),
         value: resolveEnvText(h.value, vars)
       }));
-      await window.yolen.connectSse(
+      const res = await window.yolen.connectSse(
         resolveEnvText(url.trim(), vars),
         resolvedHeaders,
         connectionIdRef.current
       );
+      if (!res.ok) {
+        // URL 校验等失败：主进程已推送 error 事件（含原因），这里兜底同步状态
+        setStatus('error');
+        return;
+      }
     } catch (e) {
       setStatus('error');
       setError(String(e instanceof Error ? e.message : e));
     }
-  }, [url, activeHeaders]);
+  }, [url, activeHeaders, resetMessages]);
 
   const handleStop = useCallback(() => {
     void window.yolen.closeSse(connectionIdRef.current).catch(() => {
@@ -118,7 +129,7 @@ export function SsePanel({ url, headers, onChange }: Props) {
       <div className="request-tab-content">
         <KeyValueTable
           pairs={headers}
-          onChange={(next) => onChange({ headers: next })}
+          onChange={(next) => persistHeaders.schedule(next)}
           keyPlaceholder="Header 名"
           valuePlaceholder="值"
         />

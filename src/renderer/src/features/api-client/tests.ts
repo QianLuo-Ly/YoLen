@@ -1,5 +1,24 @@
 import type { ApiAssertion, ApiAssertionResult, ApiResponseResult } from '@shared/types';
 
+/** 断言正则长度上限（防超长正则对 10MB body 执行造成性能问题） */
+const MAX_ASSERTION_REGEX_LENGTH = 200;
+/**
+ * 嵌套量词检测：分组内以量词结尾且分组整体再被量词修饰（(.+)+、(a+)+、(a*)* 等 ReDoS 高危模式）。
+ * 仅匹配「量词结尾的原子 → 量词」结构，不误伤惰性量词（a+?）与普通分组量词（(abc)+）。
+ */
+const NESTED_QUANTIFIER_RE = /\([^()]*[+*?][^()]*\)\s*[+*?{]/;
+
+/** 校验断言正则是否安全（长度 + 嵌套量词）；不安全时返回拒绝原因 */
+function checkSafeRegexPattern(pattern: string): { ok: true } | { ok: false; reason: string } {
+  if (pattern.length > MAX_ASSERTION_REGEX_LENGTH) {
+    return { ok: false, reason: `正则长度超过 ${MAX_ASSERTION_REGEX_LENGTH} 字符限制，已跳过` };
+  }
+  if (NESTED_QUANTIFIER_RE.test(pattern)) {
+    return { ok: false, reason: '正则包含嵌套量词（如 (.+)+），存在 ReDoS 风险，已跳过' };
+  }
+  return { ok: true };
+}
+
 /** 按点号路径从解析后的 JSON 取值（data.user.id；支持数组下标 data.items.0.name） */
 function getByPath(obj: unknown, path: string): unknown {
   return path.split('.').reduce<unknown>((cur, key) => {
@@ -63,6 +82,10 @@ export function runAssertions(
           return { ...base, passed, actual: passed ? '已包含' : '未包含' };
         }
         case 'bodyMatches': {
+          const check = checkSafeRegexPattern(assertion.target);
+          if (!check.ok) {
+            return { ...base, passed: false, actual: '', error: check.reason };
+          }
           const re = new RegExp(assertion.target);
           const passed = re.test(response.bodyText);
           return { ...base, passed, actual: passed ? '已匹配' : '未匹配' };

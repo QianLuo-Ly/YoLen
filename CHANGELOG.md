@@ -1,5 +1,27 @@
 # YoLen 更新日志
 
+## [未发布] - 全模块代码质量与安全加固（2026-08）
+
+> 基于全模块代码审查（docs/CODE_REVIEW_2026-08.md）的 63 项修复 + 安全根因治理；
+> 开发规范已固化为 AGENTS.md §5「防返工编码守则」。
+
+### 🔒 安全
+- **生产 CSP 收紧**：`script-src` 去除 `unsafe-inline`（dev/prod 构建分离），新增 `object-src 'none'` / `base-uri 'none'`
+- **更新链路加固**：安装包 sha512 强制必填；安装前 Authenticode 数字签名校验（无效签名拒绝）
+- **凭据存储**：safeStorage 不可用时不再静默明文回退（连接表单/设置页明确告警）；新增加密可用性探测通道
+- **主进程加固**：单实例锁、子框架导航拦截、权限请求默认拒绝、异常限频兜底 + 崩溃日志落盘
+- **请求管道**：跨域重定向剥离自定义凭据头（≤5 跳校验）；响应体流式读取防 OOM
+
+### 🐛 修复
+- **终端**：SSH 输出流式 UTF-8 解码（中文分块乱码）；SFTP 进度节流；手动断开补发状态事件；并发连接竞态防泄漏
+- **数据库**：Redis hash 键视图配对（就地编辑/删除不再错写空字段）；MSSQL 空结果保留列头；驱动安装范围判定修复
+- **API 客户端**：SSE 连接失败不再卡"连接中"；消息列表上限；编辑防抖持久化；curl 导入 `-d` 参数合并修复
+- **MQ**：管理 API 按 vhost 收敛（防跨 vhost 误删）；deleteMessage 大队列漏删修复 + 事务原子性；重连指数退避
+
+### 🛠 优化
+- IPC 参数校验规范化（类型/长度/范围/白名单/结构）；大单元格 BLOB 截断标记；CSV 导出加 BOM
+- 共享层收敛：`detectJsonFormat` / `ensureConnected` / `useBoundedMessages` / `useDebouncedPersist` / 通用加密通道 `security:*`
+
 ## [1.6.0] - 2026-08-24（MariaDB / SQLite 数据库 + SSH 终端增强）🚀
 
 > 数据库扩至 9 种类型（新增 MariaDB / SQLite）；SSH 终端新增服务器监控与 SFTP 文件操作

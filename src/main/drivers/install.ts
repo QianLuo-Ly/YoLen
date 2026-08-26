@@ -206,7 +206,8 @@ async function installOne(packument: NpmPackument, meta: NpmVersionMeta): Promis
  * optionalDependencies 不安装——其中的原生绑定（kerberos / snappy / msnodesqlv8 等）
  * 在目标平台上不可用时官方安装器会跳过，且驱动运行不使用它们。
  * 并发去重按包名：同一包可能被多个依赖以不同 range 请求，同包只安装一次（复用任务），
- * 避免并发 rm/写同一目录冲突；升级语义：磁盘版本低于本次选中的最高版本时重装（只升不降）。
+ * 避免并发 rm/写同一目录冲突；重装语义：磁盘版本不在范围内即重装（pickVersion 取范围内最高，
+ * 天然只升不降；registry 范围回退后磁盘版本高于范围也会重新对齐）。
  */
 const installing = new Map<string, Promise<void>>();
 
@@ -218,7 +219,10 @@ async function installTree(name: string, range: string): Promise<void> {
     const packument = await getPackument(name);
     const meta = pickVersion(packument, range);
     const current = installedVersionOf(name);
-    if (current === null || semver.lt(current, meta.version)) {
+    // 磁盘版本不在范围内即重装：覆盖「磁盘版本高于范围内最高」（registry 范围回退后旧驱动
+    // 判定为未安装但 ensureDriver 每次都 ok 不装、UI 显示「下载驱动」永远无效）的缺陷；
+    // pickVersion 已保证取下范围内最高版本，满足范围内时不会降级
+    if (current === null || !semver.satisfies(current, range)) {
       await installOne(packument, meta);
     }
     const deps = Object.entries(meta.dependencies ?? {});
