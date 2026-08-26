@@ -1,9 +1,15 @@
 import { BrowserWindow, safeStorage } from 'electron';
 import { ENC_PREFIX, messageOf } from '@shared/utils';
-import { IpcChannels } from '@shared/types';
+import {
+  IpcChannels,
+  MYSQL_SYSTEM_DBS as MYSQL_SYSTEM_DBS_LIST,
+  type DbConnectionConfig,
+  type DbKind,
+  type DbQueryOptions,
+  type MongoWriteOp
+} from '@shared/types';
 import { DB_DRIVERS } from '../../../drivers/registry';
 import { loadDriverModule } from '../../../drivers/loader';
-import type { DbConnectionConfig, DbKind, DbQueryOptions, MongoWriteOp } from '@shared/types';
 
 /** 解析连接密码：加密存储的值（enc: 前缀）解密为明文，否则原样返回 */
 export function resolvePassword(password: string): string {
@@ -44,6 +50,10 @@ export function friendlyDbError(error: unknown, kind: DbKind): string {
     /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|socket hang up|timed out/i.test(msg)
   ) {
     return `${msg}（请确认使用 ClickHouse HTTP 端口，默认 8123；原生 TCP 9000 不在驱动支持范围）`;
+  }
+  // Doris：走 MySQL 协议（FE query 端口 9030），连接被拒/超时最常见是配成 HTTP 管理端口 8030 或 BE 端口
+  if (kind === 'doris' && /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|socket hang up|timed out/i.test(msg)) {
+    return `${msg}（请确认使用 Doris FE 查询端口，默认 9030（MySQL 协议）；HTTP 管理端口 8030 不支持数据库连接）`;
   }
   return msg;
 }
@@ -140,9 +150,7 @@ export interface ActiveConnection {
    * 类型特有：列出库下的表 / 集合 / keys（同上）。
    * Redis 键较多时返回 { items, truncated } 携带截断标记（渲染层树提示仅显示前 N 个 key）。
    */
-  listTables?: (
-    database: string
-  ) => Promise<string[] | { items: string[]; truncated?: boolean }>;
+  listTables?: (database: string) => Promise<string[] | { items: string[]; truncated?: boolean }>;
   /** 类型特有：新建数据库（mongodb 建集合隐式建库 / es 建索引；mysql/pg 走 query SQL） */
   createDatabase?: (name: string) => Promise<void>;
   /** MongoDB 文档写操作（insert / update / delete，仅 mongodb 实现） */
@@ -288,13 +296,8 @@ const CELL_PREFIX_LEN = 64;
 /** 查询超时（毫秒）：mysql2 客户端侧上限，对齐 pg statement_timeout / mssql requestTimeout，防挂起占用连接 */
 export const QUERY_TIMEOUT_MS = 30_000;
 
-/** MySQL 系统库（SHOW DATABASES 结果中过滤，与 pg/mssql 的系统库过滤一致） */
-export const MYSQL_SYSTEM_DBS = new Set([
-  'information_schema',
-  'mysql',
-  'performance_schema',
-  'sys'
-]);
+/** MySQL / MariaDB 系统库（SHOW DATABASES 结果中过滤，与 pg/mssql 的系统库过滤一致；来源 shared 单一事实源） */
+export const MYSQL_SYSTEM_DBS = new Set<string>(MYSQL_SYSTEM_DBS_LIST);
 
 function limitRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
   return rows.length > QUERY_ROW_LIMIT ? rows.slice(0, QUERY_ROW_LIMIT) : rows;

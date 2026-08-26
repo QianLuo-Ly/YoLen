@@ -1,23 +1,15 @@
 import { useEffect, useState } from 'react';
+import { DORIS_SYSTEM_DBS, MONGO_SYSTEM_DBS, MYSQL_SYSTEM_DBS, PG_SYSTEM_DBS } from '@shared/types';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { MultiSelectListModal } from '@/components/ui/MultiSelectListModal';
 import { isDbConnectedLocal, ensureConnected, loadConnection, saveConnection } from '../store';
 
-/** 数据库自带系统库（MySQL / PostgreSQL / MongoDB），区分展示并排在底部 */
-const SYSTEM_DBS = new Set([
-  // MySQL
-  'information_schema',
-  'mysql',
-  'performance_schema',
-  'sys',
-  // PostgreSQL
-  'postgres',
-  'template0',
-  'template1',
-  // MongoDB
-  'admin',
-  'config',
-  'local'
+/** 数据库自带系统库（主进程过滤集合 + 展示集合，均来自 shared 单一事实源），区分展示并排在底部 */
+const SYSTEM_DBS = new Set<string>([
+  ...MYSQL_SYSTEM_DBS,
+  ...DORIS_SYSTEM_DBS,
+  ...PG_SYSTEM_DBS,
+  ...MONGO_SYSTEM_DBS
 ]);
 
 interface Props {

@@ -26,6 +26,8 @@ export const DB_DRIVERS: Record<DbKind, DriverSpec> = {
   mysql: { package: 'mysql2', version: '^3.23.2', entry: 'mysql2/promise' },
   // MariaDB 协议与 MySQL 兼容，复用同一 mysql2 驱动；entry 也走 /promise
   mariadb: { package: 'mysql2', version: '^3.23.2', entry: 'mysql2/promise' },
+  // Doris 走 MySQL 协议（FE query 端口 9030），复用同一 mysql2 驱动；entry 也走 /promise
+  doris: { package: 'mysql2', version: '^3.23.2', entry: 'mysql2/promise' },
   postgres: { package: 'pg', version: '^8.22.0' },
   // oracledb@6 thin 模式纯 JS，无需 Oracle Client；版本范围与 package.json devDependencies 同步维护
   oracle: { package: 'oracledb', version: '^6.10.0' },

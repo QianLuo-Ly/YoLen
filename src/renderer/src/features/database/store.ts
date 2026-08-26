@@ -1,5 +1,4 @@
-import type { DbConnectionConfig, DbKind } from '@shared/types';
-import { dbKindMeta } from '@shared/types';
+import { dbKindMeta, isMysqlFamily, type DbConnectionConfig, type DbKind } from '@shared/types';
 import { CONNECTION_DELETED_EVENT } from '@/features/types';
 import { persistLocal, removePersistedByPrefix } from '@/utils/persist';
 import { createConnectionStore, resolveSelectedConnection } from '@/utils/connectionStore';
@@ -132,6 +131,7 @@ export const DEFAULT_PORTS: Record<DbKind, number> = {
   mssql: dbKindMeta('mssql').defaultPort,
   mysql: dbKindMeta('mysql').defaultPort,
   mariadb: dbKindMeta('mariadb').defaultPort,
+  doris: dbKindMeta('doris').defaultPort,
   postgres: dbKindMeta('postgres').defaultPort,
   oracle: dbKindMeta('oracle').defaultPort,
   redis: dbKindMeta('redis').defaultPort,
@@ -281,7 +281,7 @@ export function createBlankConfig(
     host: meta.fileBased ? '' : 'localhost',
     port: meta.defaultPort,
     user: meta.needsUser
-      ? kind === 'mysql' || kind === 'mariadb'
+      ? isMysqlFamily(kind)
         ? 'root'
         : kind === 'postgres'
           ? 'postgres'

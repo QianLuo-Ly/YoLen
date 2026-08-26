@@ -119,7 +119,9 @@ export function parseDfKb(line: string): { usedKb: number; totalKb: number } | n
 }
 
 /** 解析 /proc/loadavg 前三个字段 → 1/5/15 分钟平均负载 */
-export function parseLoadavg(line: string): { load1: number; load5: number; load15: number } | null {
+export function parseLoadavg(
+  line: string
+): { load1: number; load5: number; load15: number } | null {
   const parts = line.trim().split(/\s+/);
   if (parts.length < 3) return null;
   const [l1, l5, l15] = parts.map(Number);
@@ -220,7 +222,8 @@ export function parseMonitorOutput(
   const osRelease = osLine && osLine.length > 0 ? osLine : null;
   const arch = archLine && archLine.length > 0 ? archLine : null;
 
-  const netRates = prevNet && net ? netRate(prevNet, net, intervalSec) : { rxRate: null, txRate: null };
+  const netRates =
+    prevNet && net ? netRate(prevNet, net, intervalSec) : { rxRate: null, txRate: null };
 
   const stats: MonitorStats = {
     cpuPct: prevCpu && cpu ? cpuUsage(prevCpu, cpu) : null,

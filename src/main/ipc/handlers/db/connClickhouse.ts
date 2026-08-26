@@ -103,7 +103,13 @@ export async function createClickhouseConnection(
     // SSL 时放行自签名证书（对齐 PG ssl.rejectUnauthorized=false / MSSQL trustServerCertificate）：
     // 官方客户端内置 HTTPS 连接无法关闭证书校验，改用自定义 Agent（keepAlive/maxSockets 沿用客户端默认）
     ...(config.ssl
-      ? { http_agent: new https.Agent({ rejectUnauthorized: false, keepAlive: true, maxSockets: 10 }) }
+      ? {
+          http_agent: new https.Agent({
+            rejectUnauthorized: false,
+            keepAlive: true,
+            maxSockets: 10
+          })
+        }
       : {}),
     // 不设客户端级默认库：客户端级 database 会以 URL 参数覆盖会话内 USE 的结果，
     // 导致 SQL 控制台切库失效。控制台按标签持有 session_id，每次执行前先 USE 切库；

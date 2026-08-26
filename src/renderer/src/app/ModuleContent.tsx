@@ -154,6 +154,7 @@ export default function ModuleContent({
           {(!kind ||
             kind === 'mysql' ||
             kind === 'mariadb' ||
+            kind === 'doris' ||
             kind === 'postgres' ||
             kind === 'oracle' ||
             kind === 'mssql' ||

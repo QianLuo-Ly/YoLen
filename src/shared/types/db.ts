@@ -2,6 +2,7 @@
 export type DbKind =
   | 'mysql'
   | 'mariadb'
+  | 'doris'
   | 'postgres'
   | 'oracle'
   | 'redis'
@@ -58,6 +59,18 @@ export const DB_KINDS: DbKindMeta[] = [
     userPlaceholder: 'root',
     namePlaceholder: 'MariaDB 连接',
     description: '端口 3306'
+  },
+  {
+    kind: 'doris',
+    // Apache Doris 走 MySQL 协议（FE query 端口 9030），后端复用 mysql2 驱动与 mysql 链路，仅 UI 品牌区分
+    label: 'Doris',
+    defaultPort: 9030,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'root',
+    namePlaceholder: 'Doris 连接',
+    description: '端口 9030'
   },
   {
     kind: 'postgres',
@@ -161,6 +174,19 @@ export function dbKindMeta(kind: DbKind): DbKindMeta {
   return DB_KINDS.find((k) => k.kind === kind) ?? DB_KINDS[0];
 }
 
+/**
+ * MySQL 协议族（协议兼容，后端共用 mysql2 驱动与 mysql 链路，仅 UI 品牌区分）：
+ * MariaDB 协议与 MySQL 兼容、Doris 走 MySQL 协议（FE query 端口 9030）。
+ * 建连 / 元数据查询 / SQL 方言等「协议族共分支」判断的单一事实源，
+ * 新增协议兼容类型时只需维护此集合，避免各处 kind 列表漂移。
+ */
+export const MYSQL_FAMILY_KINDS = new Set<DbKind>(['mysql', 'mariadb', 'doris']);
+
+/** 是否为 MySQL 协议族（见 MYSQL_FAMILY_KINDS） */
+export function isMysqlFamily(kind: DbKind): boolean {
+  return MYSQL_FAMILY_KINDS.has(kind);
+}
+
 /** PostgreSQL 系统 schema（主进程过滤 / 渲染层置底展示共用，单一来源） */
 export const PG_SYSTEM_SCHEMAS = [
   'pg_catalog',
@@ -176,6 +202,26 @@ export const CLICKHOUSE_SYSTEM_DBS = [
   'INFORMATION_SCHEMA',
   'information_schema'
 ] as const;
+
+/** MySQL / MariaDB 系统数据库（主进程 listDatabases 过滤 + 渲染层选库弹窗置底展示共用，单一来源） */
+export const MYSQL_SYSTEM_DBS = [
+  'information_schema',
+  'mysql',
+  'performance_schema',
+  'sys'
+] as const;
+
+/** Doris 系统数据库（主进程 listDatabases 过滤：SHOW DATABASES 含信息库与内部元数据库，非用户库） */
+export const DORIS_SYSTEM_DBS = ['information_schema', 'mysql', '__internal_schema'] as const;
+
+/**
+ * PostgreSQL 系统数据库（渲染层选库弹窗置底展示用；主进程用 pg_database.datistemplate=false
+ * 过滤模板库，'postgres' 为主维护库会出现在列表、置底展示）
+ */
+export const PG_SYSTEM_DBS = ['postgres', 'template0', 'template1'] as const;
+
+/** MongoDB 系统数据库（渲染层选库弹窗置底展示用；主进程 listDatabases 不过滤，全部返回） */
+export const MONGO_SYSTEM_DBS = ['admin', 'config', 'local'] as const;
 
 /** 数据库连接配置（可保存到本地） */
 export interface DbConnectionConfig {

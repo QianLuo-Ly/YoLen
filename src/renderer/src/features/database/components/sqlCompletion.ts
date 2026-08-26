@@ -138,9 +138,10 @@ const ORACLE: FnDef[] = [
 
 /** 类型 → 独有函数集（未列出的类型（如 redis/mongo/es）不进入控制台，无需处理） */
 const KIND_FUNCTIONS: Partial<Record<DbKind, FnDef[]>> = {
-  // MariaDB 与 MySQL 语法兼容，复用同一函数补全集
+  // MariaDB 与 MySQL 语法兼容，复用同一函数补全集；Doris 函数集同样以 MySQL 兼容为主
   mysql: MYSQL,
   mariadb: MYSQL,
+  doris: MYSQL,
   postgres: POSTGRES,
   oracle: ORACLE,
   mssql: MSSQL,

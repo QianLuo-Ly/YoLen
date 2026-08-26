@@ -63,7 +63,11 @@ describe('parseDfKb', () => {
 
 describe('parseLoadavg', () => {
   it('解析 1/5/15 分钟负载', () => {
-    expect(parseLoadavg('0.50 0.40 0.30 1/234 1234')).toEqual({ load1: 0.5, load5: 0.4, load15: 0.3 });
+    expect(parseLoadavg('0.50 0.40 0.30 1/234 1234')).toEqual({
+      load1: 0.5,
+      load5: 0.4,
+      load15: 0.3
+    });
   });
   it('字段不足返回 null', () => {
     expect(parseLoadavg('0.5')).toBeNull();
@@ -103,9 +107,10 @@ describe('netRate', () => {
       rxRate: null,
       txRate: null
     });
-    expect(
-      netRate({ rxBytes: 100, txBytes: 100 }, { rxBytes: 50, txBytes: 50 }, 1)
-    ).toEqual({ rxRate: null, txRate: null });
+    expect(netRate({ rxBytes: 100, txBytes: 100 }, { rxBytes: 50, txBytes: 50 }, 1)).toEqual({
+      rxRate: null,
+      txRate: null
+    });
   });
 });
 
@@ -164,7 +169,10 @@ describe('parseMonitorOutput', () => {
     const prevCpu: CpuSample = { total: 960, idle: 810 };
     const prevNet: NetworkSample = { rxBytes: 1000, txBytes: 2000 };
     // 二次采样：total 1960 / idle 1410 → dTotal 1000 / dIdle 600 → 使用率 40%
-    const second = RAW.replace('cpu  100 0 50 800 10 0 0 0', 'cpu  100 0 50 1400 10 200 100 100').replace(
+    const second = RAW.replace(
+      'cpu  100 0 50 800 10 0 0 0',
+      'cpu  100 0 50 1400 10 200 100 100'
+    ).replace(
       '    eth0: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0',
       '    eth0: 2000 10 0 0 0 0 0 0 4000 20 0 0 0 0 0 0'
     );

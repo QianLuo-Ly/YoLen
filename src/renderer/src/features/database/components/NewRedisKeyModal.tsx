@@ -45,7 +45,9 @@ function buildArgs(type: string, keyName: string, text: string): string[] {
       for (const line of lines) {
         const idx = line.indexOf('=');
         if (idx < 0) {
-          throw new Error(`Hash 行缺少 = 分隔符：每行应为 field=value（如 name=张三），当前行：${line}`);
+          throw new Error(
+            `Hash 行缺少 = 分隔符：每行应为 field=value（如 name=张三），当前行：${line}`
+          );
         }
         const field = line.slice(0, idx).trim();
         if (!field) throw new Error('Hash 行缺少字段名（= 左侧不能为空）');

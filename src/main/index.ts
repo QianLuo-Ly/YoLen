@@ -37,7 +37,9 @@ function recordCrash(tag: string, detail: unknown): void {
     crashTimestamps.shift();
   }
   if (crashTimestamps.length >= CRASH_THRESHOLD) {
-    console.error(`[main] ${CRASH_WINDOW_MS / 1000}s 内崩溃 ${crashTimestamps.length} 次，主动退出防带病运行`);
+    console.error(
+      `[main] ${CRASH_WINDOW_MS / 1000}s 内崩溃 ${crashTimestamps.length} 次，主动退出防带病运行`
+    );
     app.exit(1);
     return;
   }
@@ -45,7 +47,11 @@ function recordCrash(tag: string, detail: unknown): void {
     const dir = join(app.getPath('userData'), 'logs');
     void mkdir(dir, { recursive: true })
       .then(() =>
-        appendFile(join(dir, 'crash.log'), `[${new Date().toISOString()}] ${tag}: ${message}\n`, 'utf-8')
+        appendFile(
+          join(dir, 'crash.log'),
+          `[${new Date().toISOString()}] ${tag}: ${message}\n`,
+          'utf-8'
+        )
       )
       .catch(() => undefined);
   } catch {

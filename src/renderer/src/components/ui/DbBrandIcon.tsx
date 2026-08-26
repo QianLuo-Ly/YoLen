@@ -6,6 +6,7 @@ import mariadbLogo from '@/assets/db-logos/mariadb.svg';
 import mariadbDarkLogo from '@/assets/db-logos/mariadb_dark.svg';
 import mysqlLogo from '@/assets/db-logos/mysql.svg';
 import mysqlDarkLogo from '@/assets/db-logos/mysql_dark.svg';
+import dorisLogo from '@/assets/db-logos/doris.svg';
 import postgresqlLogo from '@/assets/db-logos/postgresql.svg';
 import postgresqlDarkLogo from '@/assets/db-logos/postgresql_dark.svg';
 import redisLogo from '@/assets/db-logos/redis.svg';
@@ -28,6 +29,7 @@ const LOGOS: Record<DbKind, string> = {
   mssql: sqlServerLogo,
   mysql: mysqlLogo,
   mariadb: mariadbLogo,
+  doris: dorisLogo,
   postgres: postgresqlLogo,
   oracle: oracleLogo,
   redis: redisLogo,

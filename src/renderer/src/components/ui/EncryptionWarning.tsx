@@ -25,8 +25,6 @@ export function EncryptionWarning() {
 
   if (available) return null;
   return (
-    <p className="security-warn">
-      当前系统安全存储不可用，密码将以明文保存在本地，请谨慎使用
-    </p>
+    <p className="security-warn">当前系统安全存储不可用，密码将以明文保存在本地，请谨慎使用</p>
   );
 }

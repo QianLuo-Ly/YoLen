@@ -21,7 +21,7 @@ describe('genCurl', () => {
     expect(out).toContain('curl -X POST');
     expect(out).toContain("'https://api.example.com/x'");
     expect(out).toContain("-H 'Content-Type: application/json'");
-    expect(out).toContain("-d '{\"a\":1}'");
+    expect(out).toContain('-d \'{"a":1}\'');
   });
 
   it('body 内单引号正确转义（防 shell 注入）', () => {
@@ -36,7 +36,7 @@ describe('genFetch', () => {
     expect(out).toContain("fetch('https://api.example.com/x', {");
     expect(out).toContain("method: 'POST'");
     expect(out).toContain("'Content-Type': 'application/json'");
-    expect(out).toContain("body: '{\"a\":1}'");
+    expect(out).toContain('body: \'{"a":1}\'');
   });
 
   it('无 headers / 无 body 时省略对应字段', () => {

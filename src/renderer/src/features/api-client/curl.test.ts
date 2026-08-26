@@ -59,7 +59,9 @@ describe('parseCurl', () => {
 
   it('PowerShell 续行（^ 换行）与转义', () => {
     const parsed = expectParsed(
-      parseCurl('curl ^\n  -X POST "https://api.example.com/x" ^\n  -H "Content-Type: application/json"')
+      parseCurl(
+        'curl ^\n  -X POST "https://api.example.com/x" ^\n  -H "Content-Type: application/json"'
+      )
     );
     expect(parsed.method).toBe('POST');
     expect(parsed.url).toBe('https://api.example.com/x');

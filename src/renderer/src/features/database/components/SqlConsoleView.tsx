@@ -5,14 +5,20 @@ import { keymap } from '@codemirror/view';
 import { Prec } from '@codemirror/state';
 import { insertNewlineAndIndent } from '@codemirror/commands';
 import { oneDark } from '@codemirror/theme-one-dark';
-import type { DbKind, DbQueryResult } from '@shared/types';
+import { isMysqlFamily, type DbKind, type DbQueryResult } from '@shared/types';
 import { quoteIdent } from '@shared/utils';
 import { ResultTable } from './ResultTable';
 import { SQL_CONSOLE_KINDS, splitSqlStatements } from './sql';
 import { sqlFunctionCompletion } from './sqlCompletion';
 import { consoleHighlight } from './sqlHighlight';
 import { parseTableEntries } from '../dbTree';
-import { getTreeCache, ensureConnected, isDbConnectedLocal, loadConnection, subscribeDbState } from '../store';
+import {
+  getTreeCache,
+  ensureConnected,
+  isDbConnectedLocal,
+  loadConnection,
+  subscribeDbState
+} from '../store';
 import { useTheme } from '@/providers/ThemeProvider';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSep } from '@/components/ui/Toolbar';
 import { CloseIcon, SendIcon } from '@/components/icons';
@@ -159,9 +165,9 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
     return map;
   }, [connectionId, kind, dbSel, schemaSel, isRelational]);
 
-  // SQL 方言：MySQL / MariaDB / PostgreSQL / SQL Server（T-SQL）/ 其余回退标准 SQL（ClickHouse 无专属方言，SQLite 用标准 SQL）
+  // SQL 方言：MySQL 协议族（MySQL / MariaDB / Doris）/ PostgreSQL / SQL Server（T-SQL）/ 其余回退标准 SQL（ClickHouse 无专属方言，SQLite 用标准 SQL）
   const dialect =
-    kind === 'mysql' || kind === 'mariadb'
+    kind !== undefined && isMysqlFamily(kind)
       ? MySQL
       : kind === 'postgres'
         ? PostgreSQL
@@ -205,7 +211,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
     // ClickHouse 的 USE 依赖会话（session_id 由 consoleId 派生）；无会话时不切换
     // （正常路径 ModuleContent 恒传 consoleId，此分支仅为组件被误用时兜底）
     if (kind === 'clickhouse' && !consoleId) return { sql: null };
-    // MySQL / MariaDB / ClickHouse：会话内 USE（mysql 单连接持久；clickhouse 依赖标签级 session_id）
+    // MySQL / MariaDB / Doris / ClickHouse：会话内 USE（mysql/doris 单连接持久；clickhouse 依赖标签级 session_id）
     return { sql: `USE ${quoteIdent(kind, db)}` };
   }, [kind, dbSel, schemaSel, isRelational, conn, consoleId]);
 

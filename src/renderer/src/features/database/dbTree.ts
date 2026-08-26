@@ -30,6 +30,7 @@ export function parseTableEntries(
   if (
     kind === 'mysql' ||
     kind === 'mariadb' ||
+    kind === 'doris' ||
     kind === 'oracle' ||
     kind === 'clickhouse' ||
     kind === 'mongodb' ||

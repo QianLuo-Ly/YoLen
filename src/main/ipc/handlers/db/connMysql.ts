@@ -1,0 +1,86 @@
+import { isMysqlFamily, type DbConnectionConfig } from '@shared/types';
+import {
+  buildConnectOptions,
+  disconnect,
+  loadDriver,
+  normalizeRows,
+  QUERY_TIMEOUT_MS,
+  type ActiveConnection
+} from './util';
+
+/**
+ * MySQL 协议族连接（mysql / mariadb / doris 共用 mysql2 驱动）：
+ * MariaDB 协议与 MySQL 兼容、Doris 走 MySQL 协议（FE query 端口 9030）。
+ * 与其余类型一致按「一类型族一文件」组织，conn.ts 仅做分发。
+ */
+export async function createMysqlConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
+  // 防御：本函数只服务 MySQL 协议族（dispatch 已按 isMysqlFamily 分发，此处兜底防误调）
+  if (!isMysqlFamily(config.kind)) {
+    throw new Error(`不支持的数据库类型：${config.kind}`);
+  }
+  const driver = loadDriver('mysql') as {
+    createConnection: (opts: Record<string, unknown>) => Promise<{
+      end: () => Promise<void>;
+      query: (
+        sql: string | { sql: string; timeout: number },
+        values?: unknown[]
+      ) => Promise<unknown>;
+      on: (ev: string, fn: (err: Error) => void) => void;
+      /** mysql2 连接状态（'closed' 表示连接已失效，服务端断开/网络错误后） */
+      state?: string;
+    }>;
+  };
+  const conn = await driver.createConnection({
+    ...buildConnectOptions(config),
+    connectTimeout: 10_000,
+    // 连接字符集 utf8mb4：完整支持中文/emoji 等 4 字节字符（mysql2 默认 utf8mb3，插入 emoji 会报错或乱码）
+    charset: 'UTF8MB4_UNICODE_CI',
+    // 日期列以原生字符串返回（不转 JS Date），避免 ISO 格式被 MySQL 拒绝
+    dateStrings: true,
+    // BIGINT 大数（雪花 ID 等）以字符串返回，避免 JS 浮点静默丢精度（开启 supportBigNumbers 时必须同时开启）
+    supportBigNumbers: true,
+    bigNumberStrings: true,
+    // SSL：配置开启后启用（自签名证书也放行，兼容云端强制 SSL 的 MySQL/MariaDB/Doris 实例）
+    ...(config.ssl ? { ssl: { rejectUnauthorized: false } } : {})
+  });
+  // 服务端断连等异步错误必须监听，否则 mysql2 抛 uncaughtException 崩溃主进程（与 pg/redis 一致）；
+  // 连接已失效：从池中移除（残留 closed 连接会让后续查询反复失败；下次操作走 connectDb 幂等重建）
+  conn.on('error', (err: Error) => {
+    console.error(`[mysql] 连接错误（${config.name ?? config.host}）:`, err?.message ?? err);
+    void disconnect(config.id);
+  });
+  return {
+    kind: config.kind,
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    // 记录 SSL 配置：编辑连接后幂等比较发现差异 → 断开重建使新配置生效
+    ssl: Boolean(config.ssl),
+    close: () => conn.end(),
+    ping: async () => {
+      await conn.query('SELECT 1');
+    },
+    query: async (sql, params) => {
+      try {
+        // 查询超时保护：客户端侧 30s 上限（对齐 pg statement_timeout / mssql requestTimeout）
+        const [rows, fields] = (await conn.query({ sql, timeout: QUERY_TIMEOUT_MS }, params)) as [
+          unknown,
+          { map: (fn: (f: { name: string }) => string) => string[] } | undefined
+        ];
+        const fieldNames = fields?.map((f) => f.name) ?? [];
+        if (Array.isArray(rows)) {
+          return normalizeRows(rows, fieldNames);
+        }
+        const header = rows as { affectedRows?: number };
+        return { fields: [], rows: [], rowCount: header.affectedRows ?? 0 };
+      } catch (error) {
+        // 连接已失效（服务端断开/网络错误）：从池中移除，避免残留 closed 连接反复报错；
+        // 下次操作（刷新/重连）走 connectDb 的 ping 活性探测 → 自动重建
+        if (conn.state === 'closed') {
+          void disconnect(config.id);
+        }
+        throw error;
+      }
+    }
+  };
+}

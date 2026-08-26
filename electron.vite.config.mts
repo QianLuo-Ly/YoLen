@@ -77,10 +77,7 @@ export default defineConfig({
         name: 'strict-csp',
         apply: 'build',
         transformIndexHtml(html) {
-          return html.replace(
-            "script-src 'self' 'unsafe-inline'",
-            "script-src 'self'"
-          );
+          return html.replace("script-src 'self' 'unsafe-inline'", "script-src 'self'");
         }
       }
     ]

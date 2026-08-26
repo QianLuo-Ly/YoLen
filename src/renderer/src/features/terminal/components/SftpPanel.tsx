@@ -266,10 +266,13 @@ export function SftpPanel({ connId }: Props) {
       showToast('拖入的内容无法解析（目录暂不支持拖拽上传）', 'error');
       return;
     }
-    void run(async () => {
-      const res = await window.yolen.sftpUploadPaths(connId, path, paths);
-      if (!res.ok) throw new Error(res.error ?? '上传失败');
-    }, `已上传 ${paths.length} 个文件${skippedDirs > 0 ? `（跳过 ${skippedDirs} 个目录）` : ''}`);
+    void run(
+      async () => {
+        const res = await window.yolen.sftpUploadPaths(connId, path, paths);
+        if (!res.ok) throw new Error(res.error ?? '上传失败');
+      },
+      `已上传 ${paths.length} 个文件${skippedDirs > 0 ? `（跳过 ${skippedDirs} 个目录）` : ''}`
+    );
   };
 
   return (
@@ -465,7 +468,13 @@ export function SftpPanel({ connId }: Props) {
           ) : (
             <textarea
               className="text-input"
-              style={{ width: '100%', height: 400, fontFamily: 'monospace', fontSize: 13, resize: 'vertical' }}
+              style={{
+                width: '100%',
+                height: 400,
+                fontFamily: 'monospace',
+                fontSize: 13,
+                resize: 'vertical'
+              }}
               value={editorContent}
               spellCheck={false}
               onChange={(e) => setEditorContent(e.target.value)}

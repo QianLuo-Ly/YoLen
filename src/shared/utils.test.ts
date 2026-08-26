@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { buildQueryString, detectJsonFormat, joinRemotePath, messageOf, quoteIdent } from './utils';
 
 describe('quoteIdent', () => {
-  it('mysql / clickhouse 用反引号并双写转义', () => {
+  it('mysql 协议族（mysql / mariadb / doris）+ clickhouse 用反引号并双写转义', () => {
     expect(quoteIdent('mysql', 'user`table')).toBe('`user``table`');
+    expect(quoteIdent('mariadb', 'user`table')).toBe('`user``table`');
+    expect(quoteIdent('doris', 'user`table')).toBe('`user``table`');
     expect(quoteIdent('clickhouse', 't')).toBe('`t`');
   });
   it('mssql 用方括号并双写转义', () => {

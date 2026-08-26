@@ -256,14 +256,11 @@ export function registerK8sHandlers(): void {
     assertResourceName(ns, '命名空间');
     return listServices(ns);
   });
-  ipcMain.handle(
-    IpcChannels.K8S_POD_LOGS,
-    (_e, ns: string, pod: string, tailLines: number) => {
-      assertResourceName(ns, '命名空间');
-      assertResourceName(pod, 'Pod 名称');
-      return podLogs(ns, pod, clampTailLines(tailLines));
-    }
-  );
+  ipcMain.handle(IpcChannels.K8S_POD_LOGS, (_e, ns: string, pod: string, tailLines: number) => {
+    assertResourceName(ns, '命名空间');
+    assertResourceName(pod, 'Pod 名称');
+    return podLogs(ns, pod, clampTailLines(tailLines));
+  });
   ipcMain.handle(IpcChannels.K8S_DELETE_POD, (_e, ns: string, pod: string) => {
     assertResourceName(ns, '命名空间');
     assertResourceName(pod, 'Pod 名称');

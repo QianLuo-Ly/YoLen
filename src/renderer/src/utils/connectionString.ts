@@ -18,6 +18,8 @@ export interface ParsedConnectionString {
 const SCHEME_RE: Array<[RegExp, DbKind]> = [
   [/^jdbc:mysql:\/\//i, 'mysql'],
   [/^jdbc:mariadb:\/\//i, 'mariadb'],
+  // Doris 走 MySQL 协议（FE query 端口 9030），官方亦提供 jdbc:doris:// 前缀
+  [/^jdbc:doris:\/\//i, 'doris'],
   [/^jdbc:postgres(?:ql)?:\/\//i, 'postgres'],
   [/^rediss?:\/\//i, 'redis'],
   [/^mongodb(?:\+srv)?:\/\//i, 'mongodb'],

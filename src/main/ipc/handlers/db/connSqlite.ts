@@ -24,9 +24,7 @@ interface SqlJsDatabase {
     columns: string[];
     values: unknown[][];
   }>;
-  prepare: (
-    sql: string
-  ) => {
+  prepare: (sql: string) => {
     bind: (params: unknown[]) => boolean;
     step: () => boolean;
     getAsObject: () => Record<string, unknown>;
@@ -41,7 +39,9 @@ interface SqlJsModule {
 }
 
 /** 创建 SQLite 连接：文件路径作为 database，全部数据在内存中操作，写入后持久化 */
-export async function createSqliteConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
+export async function createSqliteConnection(
+  config: DbConnectionConfig
+): Promise<ActiveConnection> {
   const rawPath = config.filePath?.trim();
   if (!rawPath) throw new Error('SQLite 连接缺少文件路径');
 

@@ -294,7 +294,9 @@ export function ServerMonitorPanel({ connId }: Props) {
   const memPct =
     s?.memUsedMb != null && s.memTotalMb ? Math.round((s.memUsedMb / s.memTotalMb) * 100) : null;
   const diskPct =
-    s?.diskUsedKb != null && s.diskTotalKb ? Math.round((s.diskUsedKb / s.diskTotalKb) * 100) : null;
+    s?.diskUsedKb != null && s.diskTotalKb
+      ? Math.round((s.diskUsedKb / s.diskTotalKb) * 100)
+      : null;
 
   // 网络速率格式化
   const formatRate = (bytesPerSec: number | null): string => {

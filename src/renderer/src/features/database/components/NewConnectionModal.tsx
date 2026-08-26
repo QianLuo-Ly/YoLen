@@ -214,7 +214,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
               </div>
             </FormField>
             <p className="modal-confirm-text">
-              SQLite 文件型数据库：请选择 .db 数据库文件（不是 SQLite 软件安装目录）；若文件不存在，首次写入后自动创建。
+              SQLite 文件型数据库：请选择 .db 数据库文件（不是 SQLite
+              软件安装目录）；若文件不存在，首次写入后自动创建。
             </p>
           </>
         ) : (
@@ -255,7 +256,9 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 </FormField>
               )}
               <FormField
-                label={isEdit ? '密码（留空保持不变）' : meta.needsPassword ? '密码' : '密码（可选）'}
+                label={
+                  isEdit ? '密码（留空保持不变）' : meta.needsPassword ? '密码' : '密码（可选）'
+                }
               >
                 <input
                   type="password"
@@ -274,9 +277,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
             {/* 数据库（Redis = db 编号；ES 无库概念；Oracle = service name） */}
             {kind !== 'es' && (
               <FormField
-                label={
-                  kind === 'redis' ? 'DB 编号' : kind === 'oracle' ? 'Service Name' : '数据库'
-                }
+                label={kind === 'redis' ? 'DB 编号' : kind === 'oracle' ? 'Service Name' : '数据库'}
               >
                 <input
                   className="text-input"
@@ -293,11 +294,12 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 />
               </FormField>
             )}
-            {/* SSL 开关（PostgreSQL / MySQL / MariaDB / ClickHouse / Oracle）：云端实例常强制 SSL，
-                开启后自签名证书也放行（ClickHouse 走 HTTPS 8443；MySQL/MariaDB 与 PG 同语义；Oracle thin 走 ?ssl=true） */}
+            {/* SSL 开关（PostgreSQL / MySQL / MariaDB / Doris / ClickHouse / Oracle）：云端实例常强制 SSL，
+                开启后自签名证书也放行（ClickHouse 走 HTTPS 8443；MySQL/MariaDB/Doris 与 PG 同语义；Oracle thin 走 ?ssl=true） */}
             {(kind === 'postgres' ||
               kind === 'mysql' ||
               kind === 'mariadb' ||
+              kind === 'doris' ||
               kind === 'clickhouse' ||
               kind === 'oracle') && (
               <FormField label="SSL">

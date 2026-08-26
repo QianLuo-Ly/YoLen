@@ -62,6 +62,22 @@ const TYPE_SETS: Record<string, string[]> = {
     'BIGINT',
     'JSON'
   ],
+  doris: [
+    'BOOLEAN',
+    'TINYINT',
+    'SMALLINT',
+    'INT',
+    'BIGINT',
+    'LARGEINT',
+    'DOUBLE',
+    'DECIMAL(10,2)',
+    'DATE',
+    'DATETIME',
+    'VARCHAR(255)',
+    'STRING',
+    'JSONB',
+    'ARRAY<INT>'
+  ],
   postgres: [
     'INTEGER',
     'BIGINT',
@@ -84,10 +100,20 @@ const TYPE_SETS: Record<string, string[]> = {
     'BIT',
     'UNIQUEIDENTIFIER'
   ],
-  clickhouse: ['UInt32', 'String', 'DateTime', 'Float64', 'Int64', 'Nullable(String)', 'Array(String)']
+  clickhouse: [
+    'UInt32',
+    'String',
+    'DateTime',
+    'Float64',
+    'Int64',
+    'Nullable(String)',
+    'Array(String)'
+  ]
 };
 
-/** 各类型自增子句（SQLite 仅 INTEGER 主键可自增；ClickHouse/Oracle 无自增列语法，需用序列+触发器） */
+/** 各类型自增子句（SQLite 仅 INTEGER 主键可自增；ClickHouse/Oracle 无自增列语法，需用序列+触发器；
+ * Doris 自增列仅 Unique Key 模型支持（且须为 BIGINT），本弹窗生成的 CREATE TABLE 不带 key model
+ * （默认 DUPLICATE Key），勾选自增必然失败，故不提供——需要自增请用 SQL 控制台手写建表语句 */
 const AUTO_INC_CLAUSE: Partial<Record<DbKind, string>> = {
   sqlite: 'AUTOINCREMENT',
   mysql: 'AUTO_INCREMENT',
@@ -100,6 +126,7 @@ const DEFAULT_TYPE: Record<string, string> = {
   sqlite: 'TEXT',
   mysql: 'VARCHAR(255)',
   mariadb: 'VARCHAR(255)',
+  doris: 'VARCHAR(255)',
   postgres: 'TEXT',
   oracle: 'VARCHAR2(255)',
   mssql: 'NVARCHAR(255)',
@@ -115,7 +142,14 @@ export function CreateTableModal({ connId, database = '', schema = '', onClose }
   const kind = connection?.kind ?? 'sqlite';
   const [tableName, setTableName] = useState('');
   const [columns, setColumns] = useState<ColumnDef[]>([
-    { name: 'id', type: kind === 'sqlite' ? 'INTEGER' : DEFAULT_TYPE[kind], isPrimary: true, isAutoInc: kind === 'sqlite', notNull: false, defaultVal: '' }
+    {
+      name: 'id',
+      type: kind === 'sqlite' ? 'INTEGER' : DEFAULT_TYPE[kind],
+      isPrimary: true,
+      isAutoInc: kind === 'sqlite',
+      notNull: false,
+      defaultVal: ''
+    }
   ]);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -130,7 +164,14 @@ export function CreateTableModal({ connId, database = '', schema = '', onClose }
   const addColumn = () => {
     setColumns((prev) => [
       ...prev,
-      { name: '', type: DEFAULT_TYPE[kind] ?? 'TEXT', isPrimary: false, isAutoInc: false, notNull: false, defaultVal: '' }
+      {
+        name: '',
+        type: DEFAULT_TYPE[kind] ?? 'TEXT',
+        isPrimary: false,
+        isAutoInc: false,
+        notNull: false,
+        defaultVal: ''
+      }
     ]);
   };
 
@@ -142,21 +183,26 @@ export function CreateTableModal({ connId, database = '', schema = '', onClose }
   const createSql = useMemo(() => {
     const name = tableName.trim();
     if (!name) return '';
-    const pkCols = columns.filter((c) => c.isPrimary).map((c) => c.name.trim()).filter(Boolean);
+    const pkCols = columns
+      .filter((c) => c.isPrimary)
+      .map((c) => c.name.trim())
+      .filter(Boolean);
 
-    const lines = columns.map((c) => {
-      const colName = c.name.trim();
-      if (!colName) return '';
-      const parts = [quoteIdent(kind, colName), c.type.trim() || (DEFAULT_TYPE[kind] ?? 'TEXT')];
-      // 主键列：单列主键行内标注（SQLite 自增主键必须行内 INTEGER PRIMARY KEY AUTOINCREMENT）
-      if (c.isPrimary && pkCols.length === 1) {
-        parts.push('PRIMARY KEY');
-        if (c.isAutoInc && autoIncClause) parts.push(autoIncClause);
-      }
-      if (c.notNull) parts.push('NOT NULL');
-      if (c.defaultVal.trim()) parts.push(`DEFAULT ${c.defaultVal.trim()}`);
-      return parts.join(' ');
-    }).filter(Boolean);
+    const lines = columns
+      .map((c) => {
+        const colName = c.name.trim();
+        if (!colName) return '';
+        const parts = [quoteIdent(kind, colName), c.type.trim() || (DEFAULT_TYPE[kind] ?? 'TEXT')];
+        // 主键列：单列主键行内标注（SQLite 自增主键必须行内 INTEGER PRIMARY KEY AUTOINCREMENT）
+        if (c.isPrimary && pkCols.length === 1) {
+          parts.push('PRIMARY KEY');
+          if (c.isAutoInc && autoIncClause) parts.push(autoIncClause);
+        }
+        if (c.notNull) parts.push('NOT NULL');
+        if (c.defaultVal.trim()) parts.push(`DEFAULT ${c.defaultVal.trim()}`);
+        return parts.join(' ');
+      })
+      .filter(Boolean);
 
     // 联合主键：多列主键单独成行
     if (pkCols.length > 1) {

@@ -39,7 +39,9 @@ interface OracleConnection {
   close: () => Promise<void>;
 }
 
-export async function createOracleConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
+export async function createOracleConnection(
+  config: DbConnectionConfig
+): Promise<ActiveConnection> {
   const driver = loadDriver('oracle') as {
     getConnection: (opts: Record<string, unknown>) => Promise<OracleConnection>;
     OUT_FORMAT_OBJECT: number;

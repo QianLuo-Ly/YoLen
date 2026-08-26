@@ -2,6 +2,8 @@ import { ipcMain } from 'electron';
 import { quoteIdent } from '@shared/utils';
 import {
   IpcChannels,
+  DORIS_SYSTEM_DBS,
+  isMysqlFamily,
   PG_SYSTEM_SCHEMAS,
   type DbCreateResult,
   type DbDdlResult,
@@ -11,6 +13,9 @@ import {
   type DbTableCommentResult
 } from '@shared/types';
 import { connections, friendlyDbError, MYSQL_SYSTEM_DBS, mssqlDdlType, pgColumnType } from './util';
+
+/** Doris 系统库小写集合（listDatabases 过滤用；模块级复用，避免每请求重建 Set） */
+const DORIS_SYS_DBS_LOWER = new Set(DORIS_SYSTEM_DBS.map((d) => d.toLowerCase()));
 
 /**
  * 数据库元数据类 IPC 处理器：库/表/schema 列表、字段元数据、表注释、DDL、建库。
@@ -28,15 +33,17 @@ export function registerDbMetaHandlers(): void {
         if (conn.listDatabases) {
           return { ok: true, items: await conn.listDatabases() };
         }
-        if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
+        if (isMysqlFamily(conn.kind)) {
           const res = await conn.query('SHOW DATABASES');
-          // 过滤系统库（information_schema/mysql/performance_schema/sys），与 pg/mssql 一致；
+          // 过滤系统库（mysql 系：information_schema/mysql/performance_schema/sys；
+          // Doris 另有 __internal_schema 内部元数据库），与 pg/mssql 一致；
           // 大小写不敏感匹配（MySQL 系统库名恒为小写，防御自定义大小写变体）
+          const sysDbs = conn.kind === 'doris' ? DORIS_SYS_DBS_LOWER : MYSQL_SYSTEM_DBS;
           return {
             ok: true,
             items: res.rows
               .map((r) => String(Object.values(r)[0]))
-              .filter((name) => !MYSQL_SYSTEM_DBS.has(name.toLowerCase()))
+              .filter((name) => !sysDbs.has(name.toLowerCase()))
           };
         }
         if (conn.kind !== 'postgres') {
@@ -70,7 +77,7 @@ export function registerDbMetaHandlers(): void {
           if (Array.isArray(res)) return { ok: true, items: res };
           return { ok: true, items: res.items, truncated: res.truncated };
         }
-        if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
+        if (isMysqlFamily(conn.kind)) {
           const res = await conn.query(`SHOW TABLES FROM ${quoteIdent(conn.kind, database)}`);
           return { ok: true, items: res.rows.map((r) => String(Object.values(r)[0])) };
         }
@@ -180,7 +187,10 @@ export function registerDbMetaHandlers(): void {
           return { ok: false, error: 'Redis 使用内置 db 编号（0-15），无需创建数据库' };
         } else if (conn.kind === 'oracle') {
           // Oracle 的 schema 即用户，创建需要 CREATE USER 权限且语义不同，不支持
-          return { ok: false, error: 'Oracle 的 schema 即数据库用户，请在数据库层面创建，不支持此处建库' };
+          return {
+            ok: false,
+            error: 'Oracle 的 schema 即数据库用户，请在数据库层面创建，不支持此处建库'
+          };
         } else {
           // mysql / postgres / mssql：按类型引号风格（quoteIdent 内部按 kind 区分）
           await conn.query(`CREATE DATABASE ${quoteIdent(conn.kind, dbName)}`);
@@ -207,6 +217,7 @@ export function registerDbMetaHandlers(): void {
       if (
         conn.kind !== 'mysql' &&
         conn.kind !== 'mariadb' &&
+        conn.kind !== 'doris' &&
         conn.kind !== 'postgres' &&
         conn.kind !== 'oracle' &&
         conn.kind !== 'mssql' &&
@@ -217,7 +228,7 @@ export function registerDbMetaHandlers(): void {
       }
       try {
         let rows: Record<string, unknown>[] = [];
-        if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
+        if (isMysqlFamily(conn.kind)) {
           const res = await conn.query(
             `SHOW FULL COLUMNS FROM ${quoteIdent('mysql', database)}.${quoteIdent('mysql', table)}`
           );
@@ -381,20 +392,28 @@ export function registerDbMetaHandlers(): void {
           return { ok: false, fields: [], error: `暂不支持该类型（${conn.kind}）的字段元数据` };
         }
         const fields: DbFieldInfo[] = rows.map((r) => {
-          // PG/mssql SQL 别名为 is_primary（PG 返回 boolean / mssql 返回 1-0），MySQL 用 Key=PRI 标记
-          // SQLite 的 pk 为数字 0/1/2...（联合主键递增），非 0 即主键列
+          // PG/mssql SQL 别名为 is_primary（PG 返回 boolean / mssql 返回 1-0），MySQL 用 Key=PRI 标记；
+          // Doris Unique Key 模型的主键列 Key 值为 UNI（即行标识），同样视为主键，供行编辑按主键定位
           const sqlitePk = Number(r['pk'] ?? 0);
           const isPrimary =
             r['is_primary'] != null
               ? Boolean(r['is_primary'])
-              : sqlitePk > 0 || String(r['Key'] ?? '') === 'PRI';
-          const rawOrder = r['primary_order'] ?? r['__pk_order'] ?? (isPrimary ? sqlitePk : undefined);
+              : sqlitePk > 0 ||
+                String(r['Key'] ?? '') === 'PRI' ||
+                (conn.kind === 'doris' && String(r['Key'] ?? '') === 'UNI');
+          const rawOrder =
+            r['primary_order'] ??
+            r['__pk_order'] ??
+            // sqlitePk 仅 SQLite 有效（pragma pk 递增序号）；其余类型（doris UNI / clickhouse 等）
+            // 无序号来源时回退 undefined → 下方 ?? 1 归一为 1，避免出现 0 号主键
+            (conn.kind === 'sqlite' && isPrimary ? sqlitePk : undefined);
           const primaryOrder = rawOrder != null && rawOrder !== '' ? Number(rawOrder) : undefined;
           // 自增列判定：PG identity（YES）/ 序列默认值；SQL Server is_identity（bit 可能为 true/1/'1'）；MySQL Extra 含 auto_increment；
           // ClickHouse default_kind 非空（DEFAULT/MATERIALIZED/ALIAS）→ 服务器生成列，新增行无需填写
           const rawIdentity = r['is_identity'];
           // SQLite：INTEGER PRIMARY KEY（含 AUTOINCREMENT）即 rowid 别名，自动生成，新增行无需填写
-          const sqliteAutoInc = conn.kind === 'sqlite' && sqlitePk > 0 && /integer/i.test(String(r['type'] ?? ''));
+          const sqliteAutoInc =
+            conn.kind === 'sqlite' && sqlitePk > 0 && /integer/i.test(String(r['type'] ?? ''));
           const isAutoIncrement = Boolean(
             sqliteAutoInc ||
             rawIdentity === true ||
@@ -440,6 +459,7 @@ export function registerDbMetaHandlers(): void {
       if (
         conn.kind !== 'mysql' &&
         conn.kind !== 'mariadb' &&
+        conn.kind !== 'doris' &&
         conn.kind !== 'postgres' &&
         conn.kind !== 'oracle' &&
         conn.kind !== 'mssql' &&
@@ -450,7 +470,7 @@ export function registerDbMetaHandlers(): void {
       }
       try {
         let comment: string;
-        if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
+        if (isMysqlFamily(conn.kind)) {
           const res = await conn.query(
             `SELECT TABLE_COMMENT AS comment FROM information_schema.TABLES
              WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
@@ -519,6 +539,7 @@ export function registerDbMetaHandlers(): void {
       if (
         conn.kind !== 'mysql' &&
         conn.kind !== 'mariadb' &&
+        conn.kind !== 'doris' &&
         conn.kind !== 'postgres' &&
         conn.kind !== 'oracle' &&
         conn.kind !== 'mssql' &&
@@ -528,7 +549,7 @@ export function registerDbMetaHandlers(): void {
         return { ok: true, sql: '' };
       }
       try {
-        if (conn.kind === 'mysql' || conn.kind === 'mariadb') {
+        if (isMysqlFamily(conn.kind)) {
           const res = await conn.query(
             `SHOW CREATE TABLE ${quoteIdent(conn.kind, database)}.${quoteIdent(conn.kind, table)}`
           );

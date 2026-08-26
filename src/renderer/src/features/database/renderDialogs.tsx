@@ -268,9 +268,7 @@ export function renderDbContextDialog(
   const [, , dbOrIndex, schemaOrTable, tableName] = item.id.split('|');
   const dbName = decodeIdPart(dbOrIndex ?? '');
   // schema 节点：第三段是 database、第四段是 schema；其余节点第三段是 table
-  const schema = item.id.startsWith('schema|')
-    ? decodeIdPart(schemaOrTable ?? '')
-    : '';
+  const schema = item.id.startsWith('schema|') ? decodeIdPart(schemaOrTable ?? '') : '';
   const table = decodeIdPart(tableName ?? '');
   const reloadNode = (nodeId: string) => {
     window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: nodeId }));

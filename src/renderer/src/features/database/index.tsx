@@ -86,7 +86,7 @@ export const databaseModule: ModuleMeta = {
       // SQLite 文件型数据库：侧栏描述用文件路径（无 user@host:port 概念）
       const description =
         c.kind === 'sqlite'
-          ? (c.filePath || '(未指定文件)')
+          ? c.filePath || '(未指定文件)'
           : `${c.user}@${c.host}:${c.port}/${c.databases.length ? c.databases.join('、') : '(未选库)'}`;
       return {
         id: c.id,
@@ -403,6 +403,7 @@ export const databaseModule: ModuleMeta = {
       if (
         c.kind === 'mysql' ||
         c.kind === 'mariadb' ||
+        c.kind === 'doris' ||
         c.kind === 'postgres' ||
         c.kind === 'oracle' ||
         c.kind === 'mssql' ||
