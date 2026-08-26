@@ -1,4 +1,5 @@
 import { isMysqlFamily, type DbConnectionConfig } from '@shared/types';
+import { assertNever } from '@shared/utils';
 import type { ActiveConnection } from './util';
 import { createClickhouseConnection } from './connClickhouse';
 import { createEsConnection } from './connEs';
@@ -26,6 +27,7 @@ export async function createConnection(config: DbConnectionConfig): Promise<Acti
   if (config.kind === 'clickhouse') return createClickhouseConnection(config);
   if (config.kind === 'sqlite') return createSqliteConnection(config);
   if (config.kind === 'oracle') return createOracleConnection(config);
-  // 显式守卫：未知类型直接拒绝，杜绝新增类型误落任何既有连接逻辑
-  throw new Error(`不支持的数据库类型：${config.kind}`);
+  // 穷尽性兜底：新增 DbKind 类型而未在此分发时编译期报错（isMysqlFamily 为类型守卫，
+  // 走完上方全部分支后此处收窄为 never；到达即分支判断与类型定义脱节）
+  return assertNever(config.kind, `不支持的数据库类型：${config.kind}`);
 }

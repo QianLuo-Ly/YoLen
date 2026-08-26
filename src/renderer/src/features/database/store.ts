@@ -205,28 +205,43 @@ export function deleteConnection(id: string): void {
 
 /* ================= 库/表树缓存（本地持久化，未连接时复用） ================= */
 
+/** 树缓存有效期（ms，24h）：未连接时仅复用有效期内缓存，过期视为无缓存，
+ * 避免展示过期的库/表误导用户（连接后自动刷新） */
+export const TREE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
 /** 单个连接的树缓存 */
 export interface DbTreeCache {
   databases: string[];
   /** 库名 → 表名列表 */
   tables: Record<string, string[]>;
-  /** 最近一次在线获取时间（ms） */
+  /** 最近一次在线获取时间（ms），供 TTL 过期判断（isTreeCacheFresh） */
   cachedAt: number;
 }
 
 type TreeCacheMap = Record<string, DbTreeCache>;
 
+/** 树缓存是否在有效期内（无缓存 / 过期返回 false） */
+export function isTreeCacheFresh(cache: DbTreeCache | null): boolean {
+  return cache !== null && Date.now() - cache.cachedAt < TREE_CACHE_TTL_MS;
+}
+
+// 内存缓存：树展开多次读同一 map，避免每次操作都 localStorage + JSON.parse（写入时同步维护）
+let treeCacheMemory: TreeCacheMap | null = null;
+
 function readTreeCacheMap(): TreeCacheMap {
+  if (treeCacheMemory) return treeCacheMemory;
   try {
     const raw = localStorage.getItem(TREE_CACHE_KEY);
-    if (raw) return JSON.parse(raw) as TreeCacheMap;
+    treeCacheMemory = raw ? (JSON.parse(raw) as TreeCacheMap) : {};
   } catch {
     // 解析失败回退空缓存
+    treeCacheMemory = {};
   }
-  return {};
+  return treeCacheMemory;
 }
 
 function persistTreeCacheMap(map: TreeCacheMap): void {
+  treeCacheMemory = map;
   persistLocal(TREE_CACHE_KEY, JSON.stringify(map));
 }
 
@@ -237,7 +252,7 @@ export function getTreeCache(connId: string): DbTreeCache | null {
 
 /**
  * 更新某连接的树缓存（增量：只写该连接，不影响其他连接）。
- * 在线拉取成功后调用，下次未连接打开应用即可复用。
+ * 在线拉取成功后调用，下次未连接打开应用即可复用（24h 内）。
  */
 export function saveTreeCache(
   connId: string,

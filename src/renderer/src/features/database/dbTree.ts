@@ -1,7 +1,7 @@
 import type { DbKind } from '@shared/types';
 import type { ModuleItem } from '@shared/types';
 import { encodeIdPart } from '@/features/types';
-import { getTreeCache, loadConnection, saveTreeCache } from './store';
+import { getTreeCache, isTreeCacheFresh, loadConnection, saveTreeCache } from './store';
 
 /** 树形节点 id 编码：库 / schema / 表（名称段经 encodeIdPart 编码，兼容名称含 | / % 等特殊字符） */
 export function dbNodeId(connId: string, database: string): string {
@@ -66,7 +66,9 @@ export async function listDatabasesOf(
     saveTreeCache(connId, result.items, getTreeCache(connId)?.tables ?? {});
     return { items: result.items };
   }
-  return { items: getTreeCache(connId)?.databases ?? [] };
+  // 未连接：仅复用有效期内缓存（24h），过期视为无缓存，避免展示过期库列表误导
+  const cache = getTreeCache(connId);
+  return { items: cache !== null && isTreeCacheFresh(cache) ? cache.databases : [] };
 }
 
 /**
@@ -119,8 +121,11 @@ export async function loadTablesOf(
       ];
     }
   } else {
-    // 未连接：复用缓存表
-    const cached = getTreeCache(connId)?.tables?.[database];
+    // 未连接：仅复用有效期内缓存（24h）；过期提示刷新，避免展示过期表误导
+    const cache = getTreeCache(connId);
+    if (!cache) return hint('连接未建立', '请先连接数据库');
+    if (!isTreeCacheFresh(cache)) return hint('缓存已过期', '请连接数据库刷新缓存');
+    const cached = cache.tables?.[database];
     if (!cached) return hint('连接未建立', '请先连接数据库');
     entries = parseTableEntries(kind, cached);
   }

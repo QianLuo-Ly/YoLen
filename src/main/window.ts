@@ -40,6 +40,9 @@ export function createMainWindow(): BrowserWindow {
     }
   });
 
+  // 启动默认最大化：占满屏幕但保留任务栏与窗口按钮（窗口尚为隐藏态时最大化，ready-to-show 展示即满屏，无闪动）
+  mainWindow.maximize();
+
   mainWindow.on('ready-to-show', () => {
     mainWindow.show();
   });

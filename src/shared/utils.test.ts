@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildQueryString, detectJsonFormat, joinRemotePath, messageOf, quoteIdent } from './utils';
+import {
+  assertNever,
+  buildQueryString,
+  detectJsonFormat,
+  joinRemotePath,
+  messageOf,
+  quoteIdent
+} from './utils';
 
 describe('quoteIdent', () => {
   it('mysql 协议族（mysql / mariadb / doris）+ clickhouse 用反引号并双写转义', () => {
@@ -51,5 +58,9 @@ describe('messageOf / joinRemotePath', () => {
   it('joinRemotePath 处理根目录与普通目录', () => {
     expect(joinRemotePath('/', 'a.txt')).toBe('/a.txt');
     expect(joinRemotePath('/home/u', 'a.txt')).toBe('/home/u/a.txt');
+  });
+  it('assertNever 抛出（穷尽性兜底：理论不可达，到达即分支脱节）', () => {
+    expect(() => assertNever('x' as never)).toThrow('未处理的类型：x');
+    expect(() => assertNever('x' as never, '自定义信息')).toThrow('自定义信息');
   });
 });

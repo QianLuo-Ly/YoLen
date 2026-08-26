@@ -50,12 +50,14 @@ import {
   type UpdateCheckResult,
   type UpdateDownloadProgress,
   type UpdateDownloadResult,
-  type WebSocketEvent
+  type WebSocketEvent,
+  type YolenApi
 } from '@shared/types';
 
 /**
- * preload 暴露给渲染进程的 API。
- * 类型由 shared/types 约束，保证主进程 / preload / 渲染进程三方一致。
+ * preload 暴露给渲染进程的 API（window.yolen）。
+ * 类型单一来源：shared/types/preload.ts 的 YolenApi，本对象以 satisfies 双向校验
+ * （新增方法忘同步 / 声明了未实现方法 / 签名不符均编译报错），渲染层 env.d.ts 直接引用同一类型。
  */
 export const api = {
   platform: process.platform,
@@ -442,6 +444,4 @@ export const api = {
   /** 删除 Pod */
   deleteK8sPod: (namespace: string, pod: string): Promise<K8sActionResult> =>
     ipcRenderer.invoke(IpcChannels.K8S_DELETE_POD, namespace, pod)
-} as const;
-
-export type YolenApi = typeof api;
+} as const satisfies YolenApi;

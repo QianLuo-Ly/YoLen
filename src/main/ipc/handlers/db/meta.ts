@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron';
-import { quoteIdent } from '@shared/utils';
+import { assertNever, quoteIdent } from '@shared/utils';
 import {
   IpcChannels,
   DORIS_SYSTEM_DBS,
@@ -388,8 +388,8 @@ export function registerDbMetaHandlers(): void {
           );
           rows = res.rows;
         } else {
-          // 已排除的关系型类型之外（理论不可达：前面已拦截非 mysql/pg/mssql/clickhouse）
-          return { ok: false, fields: [], error: `暂不支持该类型（${conn.kind}）的字段元数据` };
+          // 穷尽性兜底：上方已覆盖全部关系型类型（类型守卫收窄），新增类型漏分支时编译期报错
+          return assertNever(conn.kind, `暂不支持该类型（${conn.kind}）的字段元数据`);
         }
         const fields: DbFieldInfo[] = rows.map((r) => {
           // PG/mssql SQL 别名为 is_primary（PG 返回 boolean / mssql 返回 1-0），MySQL 用 Key=PRI 标记；
@@ -510,12 +510,15 @@ export function registerDbMetaHandlers(): void {
             [owner, table.toUpperCase()]
           );
           comment = String(res.rows[0]?.['comment'] ?? '');
-        } else {
+        } else if (conn.kind === 'postgres') {
           const res = await conn.query(
             `SELECT COALESCE(obj_description((quote_ident($1) || '.' || quote_ident($2))::regclass, ''), '') AS comment`,
             [schema || 'public', table]
           );
           comment = String(res.rows[0]?.['comment'] ?? '');
+        } else {
+          // 穷尽性兜底：上方已覆盖全部关系型类型，新增类型漏分支时编译期报错
+          return assertNever(conn.kind, `暂不支持该类型（${conn.kind}）的表注释`);
         }
         return { ok: true, comment };
       } catch (error) {
@@ -664,35 +667,39 @@ export function registerDbMetaHandlers(): void {
             sql: `CREATE TABLE ${quoteIdent('oracle', owner)}.${quoteIdent('oracle', table)} (\n${lines.join(',\n')}\n);`
           };
         }
-        // PostgreSQL：无 SHOW CREATE TABLE，用 information_schema 拼简版 DDL
-        const res = await conn.query(
-          `SELECT column_name AS name, data_type AS type,
-                  character_maximum_length AS max_len,
-                  numeric_precision AS precision, numeric_scale AS scale,
-                  udt_name AS udt_name,
-                  is_nullable AS nullable, column_default AS default
-           FROM information_schema.columns
-           WHERE table_schema = $1 AND table_name = $2
-           ORDER BY ordinal_position`,
-          [schema || 'public', table]
-        );
-        const columns = res.rows.map((r) => ({
-          name: String(r['name'] ?? ''),
-          type: pgColumnType(r),
-          nullable: String(r['nullable'] ?? 'YES'),
-          default: r['default'] == null ? null : String(r['default'])
-        }));
-        // 列名走 quoteIdent（含双引号的列名也能正确生成），与 mssql 分支一致
-        const lines = columns.map((c) => {
-          let line = `  ${quoteIdent('postgres', c.name)} ${c.type}`;
-          if (c.default) line += ` DEFAULT ${c.default}`;
-          if (c.nullable === 'NO') line += ' NOT NULL';
-          return line;
-        });
-        return {
-          ok: true,
-          sql: `CREATE TABLE ${quoteIdent('postgres', schema || 'public')}.${quoteIdent('postgres', table)} (\n${lines.join(',\n')}\n);`
-        };
+        if (conn.kind === 'postgres') {
+          // PostgreSQL：无 SHOW CREATE TABLE，用 information_schema 拼简版 DDL
+          const res = await conn.query(
+            `SELECT column_name AS name, data_type AS type,
+                    character_maximum_length AS max_len,
+                    numeric_precision AS precision, numeric_scale AS scale,
+                    udt_name AS udt_name,
+                    is_nullable AS nullable, column_default AS default
+             FROM information_schema.columns
+             WHERE table_schema = $1 AND table_name = $2
+             ORDER BY ordinal_position`,
+            [schema || 'public', table]
+          );
+          const columns = res.rows.map((r) => ({
+            name: String(r['name'] ?? ''),
+            type: pgColumnType(r),
+            nullable: String(r['nullable'] ?? 'YES'),
+            default: r['default'] == null ? null : String(r['default'])
+          }));
+          // 列名走 quoteIdent（含双引号的列名也能正确生成），与 mssql 分支一致
+          const lines = columns.map((c) => {
+            let line = `  ${quoteIdent('postgres', c.name)} ${c.type}`;
+            if (c.default) line += ` DEFAULT ${c.default}`;
+            if (c.nullable === 'NO') line += ' NOT NULL';
+            return line;
+          });
+          return {
+            ok: true,
+            sql: `CREATE TABLE ${quoteIdent('postgres', schema || 'public')}.${quoteIdent('postgres', table)} (\n${lines.join(',\n')}\n);`
+          };
+        }
+        // 穷尽性兜底：上方已覆盖全部关系型类型，新增类型漏分支时编译期报错
+        return assertNever(conn.kind, `暂不支持该类型（${conn.kind}）的建表语句`);
       } catch (error) {
         return {
           ok: false,

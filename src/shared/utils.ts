@@ -45,6 +45,16 @@ export function messageOf(error: unknown): string {
 }
 
 /**
+ * 穷尽性检查兜底（编译期防漏分支）：
+ * 在 if/else 链或 switch 的 default 末尾调用，若该处类型未被穷尽收窄为 never，
+ * TypeScript 会直接编译报错——新增联合成员（如 DbKind 新类型）漏处理任何一处分发时立即暴露。
+ * 运行时理论不可达；若到达说明分支判断与类型定义脱节。
+ */
+export function assertNever(value: never, message?: string): never {
+  throw new Error(message ?? `未处理的类型：${String(value)}`);
+}
+
+/**
  * safeStorage 加密密文前缀（加密值统一以 enc: 开头标记）。
  * 主进程 db.ts/mq.ts 与渲染层 utils/secureStore.ts 共用，避免两端各写一份漂移。
  */

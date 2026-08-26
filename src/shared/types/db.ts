@@ -179,11 +179,12 @@ export function dbKindMeta(kind: DbKind): DbKindMeta {
  * MariaDB 协议与 MySQL 兼容、Doris 走 MySQL 协议（FE query 端口 9030）。
  * 建连 / 元数据查询 / SQL 方言等「协议族共分支」判断的单一事实源，
  * 新增协议兼容类型时只需维护此集合，避免各处 kind 列表漂移。
+ * 声明为类型守卫：分支内将 kind 收窄为协议族成员，配合 assertNever 实现编译期穷尽性检查。
  */
 export const MYSQL_FAMILY_KINDS = new Set<DbKind>(['mysql', 'mariadb', 'doris']);
 
-/** 是否为 MySQL 协议族（见 MYSQL_FAMILY_KINDS） */
-export function isMysqlFamily(kind: DbKind): boolean {
+/** 是否为 MySQL 协议族（类型守卫，见 MYSQL_FAMILY_KINDS） */
+export function isMysqlFamily(kind: DbKind): kind is 'mysql' | 'mariadb' | 'doris' {
   return MYSQL_FAMILY_KINDS.has(kind);
 }
 
