@@ -5,7 +5,12 @@ import { FormField } from '@/components/ui/FormField';
 import { ModalActions } from '@/components/ui/ModalActions';
 import { Select } from '@/components/ui/Select';
 import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
-import { createBlankSshConfig, saveSshConnection, setCurrentSshId } from '../store';
+import {
+  createBlankSshConfig,
+  markSshConnected,
+  notifySshReconnected,
+  saveSshConnection
+} from '../store';
 
 interface Props {
   onClose: (id?: string) => void;
@@ -86,11 +91,15 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
         password: config.password || savedPasswordRef.current,
         privateKey: plainKey
       });
+      // 编辑场景：连接已被重建（旧 shell 已销毁），无论成败都通知会话视图重新校验——
+      // 成功 → 视图重启 shell；失败 → 视图显示「已断开」（防「显示已连接但终端假死」）
+      if (isEdit) notifySshReconnected(config.id);
       if (!res.ok) {
         setTestResult({ ok: false, message: `连接失败：${res.error ?? '未知错误'}` });
         return;
       }
-      setCurrentSshId(config.id);
+      // 登记连接池（消除推送到达前的竞态；主进程 SSH_CONNECTED_CHANGED 推送也会同步）
+      markSshConnected(config.id);
       onClose(config.id);
     } catch (error) {
       setTestResult({ ok: false, message: String(error) });

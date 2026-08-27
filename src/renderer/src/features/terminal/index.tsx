@@ -2,65 +2,65 @@ import { lazy, Suspense } from 'react';
 import type { ModuleMeta } from '../types';
 import type { SshConnectionConfig } from '@shared/types';
 import { TerminalIcon } from '@/components/icons';
-import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { formatConnAddress } from '@/utils/connectionString';
 import {
   deleteSshConnection,
-  getCurrentSshId,
+  isSshConnectedLocal,
   loadSshConnection,
   loadSshConnections as loadSshConnectionsFromStore,
-  setCurrentSshId,
+  refreshSshConnectedIds,
+  replaceSshConnectedIds,
   subscribeSshConnections,
   subscribeSshState
 } from './store';
 
-// 重组件懒加载：会话视图（含 xterm）与新建/编辑弹窗仅在用到时下载代码
-const SshSessionView = lazy(() =>
-  import('./components/SshSessionView').then((m) => ({ default: m.SshSessionView }))
-);
+// 新建/编辑弹窗懒加载（仅在打开弹窗时下载代码）
 const NewSshConnectionModal = lazy(() =>
   import('./components/NewSshConnectionModal').then((m) => ({ default: m.NewSshConnectionModal }))
 );
 
+// 从主进程拉取已建立连接（渲染层 HMR 重载后补齐状态点；正常路径由 SSH_CONNECTED_CHANGED 推送维持）
+void refreshSshConnectedIds();
+
 /**
  * 终端模块注册。
- * 侧栏条目为保存的 SSH 连接（动态源）；点击条目进入会话视图（终端 + SFTP）。
- * 本地终端（node-pty）规划中。
+ * 侧栏条目为保存的 SSH 连接（动态源）；点击条目打开/激活该连接的会话标签（多会话，
+ * 标签由 App 的 useSshTabs 管理，会话视图渲染在 ModuleContent）。状态点反映主进程
+ * 连接池（多个连接可同时在线）。本地终端（node-pty）已评估不计划。
  */
 export const terminalModule: ModuleMeta = {
   key: 'terminal',
   label: '终端',
-  description: 'SSH 远程终端（xterm.js + ssh2，支持 SFTP 文件传输）',
+  description: 'SSH 远程终端（xterm.js + ssh2，支持 SFTP 文件传输、多会话标签）',
   icon: <TerminalIcon />,
   items: [],
   getDynamicItems: () => {
-    const currentId = getCurrentSshId();
     return loadSshConnectionsFromStore().map((c) => ({
       id: c.id,
       name: c.name,
-      status: c.id === currentId ? ('online' as const) : ('offline' as const),
+      // 状态点反映「实际已建立」的连接池（多连接可同时在线），不再受「当前连接」单点语义限制
+      status: isSshConnectedLocal(c.id) ? ('online' as const) : ('offline' as const),
       subtitle: formatConnAddress(c.host, c.port, c.user),
       description: formatConnAddress(c.host, c.port, c.user)
     }));
   },
   subscribeItems: (listener) => {
-    // 连接配置变更 + 运行时连接状态变更都触发侧栏刷新（状态点联动）
+    // 连接配置变更 + 连接池状态变更都触发侧栏刷新（状态点多连接联动）
     const unsubConfig = subscribeSshConnections(listener);
     const unsubState = subscribeSshState(listener);
+    // 主进程连接池推送（连接建立/断开/服务端掉线）→ 同步本地镜像 → subscribeSshState 触发刷新
+    const unsubPush = window.yolen.onSshConnectedChanged((ids) => {
+      replaceSshConnectedIds(ids);
+    });
     return () => {
       unsubConfig();
       unsubState();
+      unsubPush();
     };
   },
   NewDialog: NewSshConnectionModal,
   // 侧栏连接条目图标：终端 logo（SSH 无品牌图形，用模块图标替代状态点）
   renderItemIcon: () => <TerminalIcon size={16} />,
-  // 点击连接条目 → 会话视图（自动连接 + 终端/SFTP 面板）
-  renderItem: (item) => (
-    <ViewSuspense>
-      <SshSessionView key={item.id} connId={item.id} />
-    </ViewSuspense>
-  ),
   // 右键菜单：编辑 / 断开 / 删除连接
   contextMenuItems: (item) => {
     if (!loadSshConnection(item.id)) return null;
@@ -70,7 +70,6 @@ export const terminalModule: ModuleMeta = {
         label: '断开连接',
         onSelect: () => {
           void window.yolen.disconnectSsh(item.id);
-          if (getCurrentSshId() === item.id) setCurrentSshId(null);
         }
       },
       {

@@ -16,6 +16,7 @@ import {
 } from './features/types';
 import { useModuleItems } from './hooks/useModuleItems';
 import { useTableTabs } from './hooks/useTableTabs';
+import { useSshTabs } from './hooks/useSshTabs';
 import type { ModuleKey, ModuleItem } from '@shared/types';
 import appIcon from '@/assets/icon.png';
 
@@ -96,6 +97,22 @@ export default function App() {
     handleCloseAll
   } = useTableTabs();
 
+  // 终端多会话标签页：点击侧栏连接 → 打开/激活标签；关闭标签 = 断开连接；切换标签复用主进程连接
+  const {
+    tabs: sshTabs,
+    activeTabId: activeSshTabId,
+    openSshTab,
+    handleActivateTab: handleActivateSshTab,
+    handleCloseTab: handleCloseSshTab,
+    handleCloseOthers: handleCloseSshOthers,
+    handleCloseAll: handleCloseSshAll
+  } = useSshTabs();
+  // 最新标签列表：供 handleModuleSelect 判断「终端是否已有打开的会话」（避免闭包过期）
+  const sshTabsRef = useRef<string[]>([]);
+  useEffect(() => {
+    sshTabsRef.current = sshTabs;
+  }, [sshTabs]);
+
   // SQL 控制台：侧栏「控制台」按钮 / 右键库节点 → 切换到数据库模块并新建控制台标签（对齐 DataGrip Console）
   useEffect(() => {
     const onOpenConsole = (e: Event) => {
@@ -163,11 +180,17 @@ export default function App() {
     // 切换模块时，默认选中该模块的第一个条目
     const mod = MODULES.find((m) => m.key === key);
     const firstId = mod?.getDynamicItems?.()?.[0]?.id ?? mod?.items[0]?.id ?? null;
+    // 终端：无已打开会话时自动打开第一个连接标签（与旧版「进入即显示首个连接」体验对齐）
+    if (key === 'terminal' && sshTabsRef.current.length === 0 && firstId) {
+      openSshTab(firstId);
+    }
     setSelectedId(firstId);
   };
 
   const handleItemSelect = (id: string) => {
     setSelectedId(id);
+    // 终端：点击侧栏连接 = 打开/激活该连接的会话标签（多会话）
+    if (activeModule === 'terminal') openSshTab(id);
   };
 
   const handleNew = () => {
@@ -182,7 +205,11 @@ export default function App() {
 
   const handleDialogClose = (id?: string) => {
     setNewDialogOpen(false);
-    if (id) setSelectedId(id);
+    if (id) {
+      setSelectedId(id);
+      // 终端：新建/编辑连接保存后打开（或激活）其会话标签
+      if (activeModule === 'terminal') openSshTab(id);
+    }
   };
 
   return (
@@ -229,6 +256,12 @@ export default function App() {
             onCloseTab={handleCloseTab}
             onCloseOthers={handleCloseOthers}
             onCloseAll={handleCloseAll}
+            sshTabs={sshTabs}
+            activeSshTabId={activeSshTabId}
+            onActivateSshTab={handleActivateSshTab}
+            onCloseSshTab={handleCloseSshTab}
+            onCloseSshOthers={handleCloseSshOthers}
+            onCloseSshAll={handleCloseSshAll}
           />
         </main>
       </div>

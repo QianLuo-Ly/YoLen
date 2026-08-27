@@ -153,6 +153,10 @@ export interface YolenApi {
   testSsh: (config: SshConnectionConfig) => Promise<SshConnectResult>;
   connectSsh: (config: SshConnectionConfig) => Promise<SshConnectResult>;
   isSshConnected: (connId: string) => Promise<boolean>;
+  /** 列出主进程已建立的 SSH 连接 id（侧栏状态点多连接同步；挂载时拉取弥补重载丢状态） */
+  listSshConnected: () => Promise<string[]>;
+  /** 订阅 SSH 连接池变化（连接建立/断开/服务端掉线 → 状态点实时同步），返回取消订阅函数 */
+  onSshConnectedChanged: (listener: (ids: string[]) => void) => () => void;
   disconnectSsh: (connId: string) => Promise<void>;
   startSshShell: (connId: string) => Promise<SshConnectResult>;
   sshShellInput: (connId: string, data: string) => Promise<void>;

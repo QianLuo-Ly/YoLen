@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react';
 import { TerminalView } from './TerminalView';
 import { SftpPanel } from './SftpPanel';
 import { ServerMonitorPanel } from './ServerMonitorPanel';
-import { getCurrentSshId, loadSshConnection, setCurrentSshId } from '../store';
+import {
+  loadSshConnection,
+  markSshConnected,
+  markSshDisconnected,
+  subscribeSshReconnected
+} from '../store';
 import { formatConnAddress } from '@/utils/connectionString';
 
 interface Props {
@@ -23,6 +28,16 @@ export function SshSessionView({ connId }: Props) {
   const [tab, setTab] = useState<'terminal' | 'files' | 'monitor'>('terminal');
   // 重连触发：递增后 effect 重新执行自动连接
   const [retryTick, setRetryTick] = useState(0);
+  // 编辑保存后的重连触发：递增后 effect 重新校验连接状态并重启 shell
+  const [reconnectTick, setReconnectTick] = useState(0);
+
+  // 编辑连接保存后（主进程重建连接、旧 shell 已静默销毁）：重新校验状态——
+  // 已连接 → 重启 shell；未连接 → 显示「已断开」（防「显示已连接但终端假死」）
+  useEffect(() => {
+    return subscribeSshReconnected((id) => {
+      if (id === connId) setReconnectTick((t) => t + 1);
+    });
+  }, [connId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,7 +69,7 @@ export function SshSessionView({ connId }: Props) {
             return;
           }
         }
-        setCurrentSshId(connId);
+        markSshConnected(connId);
         setStatus('connected');
         setError(null);
         const shellRes = await window.yolen.startSshShell(connId);
@@ -72,11 +87,11 @@ export function SshSessionView({ connId }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [connId, retryTick]);
+  }, [connId, retryTick, reconnectTick]);
 
   const handleDisconnect = async () => {
     await window.yolen.disconnectSsh(connId);
-    if (getCurrentSshId() === connId) setCurrentSshId(null);
+    markSshDisconnected(connId);
     setStatus('disconnected');
     setError(null);
   };
@@ -95,12 +110,12 @@ export function SshSessionView({ connId }: Props) {
       if (event.type === 'exit') {
         // 断线（shell close / 连接关闭）：置为已断开；不清空 error——
         // shell error 通常紧跟 exit，若先收到 error 需保留其错误信息
+        markSshDisconnected(connId);
         setStatus('disconnected');
-        if (getCurrentSshId() === connId) setCurrentSshId(null);
       } else if (event.type === 'error') {
+        markSshDisconnected(connId);
         setStatus('disconnected');
         setError(event.data ?? '连接已断开');
-        if (getCurrentSshId() === connId) setCurrentSshId(null);
       }
     });
   }, [connId]);

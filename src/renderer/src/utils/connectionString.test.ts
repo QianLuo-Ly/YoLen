@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { parseConnectionString } from './connectionString';
+import { formatConnAddress, parseConnectionString } from './connectionString';
+
+describe('formatConnAddress（连接地址展示）', () => {
+  it('IPv4 / hostname 常规拼接', () => {
+    expect(formatConnAddress('10.0.0.1', 22, 'root')).toBe('root@10.0.0.1:22');
+    expect(formatConnAddress('example.com', 22)).toBe('example.com:22');
+  });
+  it('IPv6 地址补方括号（防 user@::1:22 误读）', () => {
+    expect(formatConnAddress('::1', 22, 'root')).toBe('root@[::1]:22');
+    expect(formatConnAddress('fe80::1', 22)).toBe('[fe80::1]:22');
+  });
+  it('已带方括号的 IPv6 不重复包裹', () => {
+    expect(formatConnAddress('[::1]', 22, 'root')).toBe('root@[::1]:22');
+  });
+});
 
 describe('parseConnectionString（连接串自动解析）', () => {
   it('jdbc:mysql 基础解析（含 query 参数忽略）', () => {

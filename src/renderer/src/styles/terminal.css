@@ -113,6 +113,24 @@
   display: block;
 }
 
+/* 多会话标签页（module-page--full 下）：标签栏下方各会话面板叠放，
+   非激活面板 display:none 保活（xterm 实例常驻，切回时 ResizeObserver 恢复尺寸） */
+.ssh-tab-panes {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.ssh-tab-pane {
+  position: absolute;
+  inset: 0;
+  display: none;
+}
+
+.ssh-tab-pane.active {
+  display: block;
+}
+
 .ssh-terminal {
   height: 100%;
   /* 容器透明：终端背景由 xterm theme（rgba 半透明）绘制，透出内容区背景图；

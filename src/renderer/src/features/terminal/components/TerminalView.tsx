@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
+import { stripAnsi } from '@shared/utils';
 import { REPRODUCE_API_EVENT, type ReproduceApiPayload } from '@/features/types';
 import { extractTraceId, parseLogRequest } from '../parseLog';
 
@@ -14,22 +15,6 @@ interface CtxMenuState {
   x: number;
   y: number;
   text: string;
-}
-
-/**
- * 剥离控制字符与转义序列（提示行防注入：远端输出不能伪造状态行/超链接）。
- * 正则一次性剥离 CSI / OSC/DCS / 其余单字节 C0（no-control-regex 禁止字面控制字符，转义序列用 fromCharCode 构造）。
- */
-const ESC = String.fromCharCode(27);
-/** CSI（ESC [ 参数 中间字节 最终字节）：颜色/光标/擦除等 */
-const CSI_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
-/** OSC/DCS（ESC ] ... 以 BEL 或 ESC \ 终止）：标题/超链接等 */
-const OSC_RE = new RegExp(`${ESC}\\]${'[\\s\\S]*?'}(?:\\x07|${ESC}\\\\)`, 'g');
-/** 其余单字节 C0 控制字符（保留 Tab/换行/回车） */
-const C0_RE = new RegExp(`[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]`, 'g');
-
-function sanitizeLine(text: string): string {
-  return text.replace(CSI_RE, '').replace(OSC_RE, '').replace(C0_RE, '');
 }
 
 /**
@@ -98,9 +83,9 @@ export function TerminalView({ connId }: Props) {
       if (event.type === 'data' && event.data) {
         term.write(event.data);
       } else if (event.type === 'error') {
-        term.writeln(`\r\n\x1b[91m[${sanitizeLine(event.data ?? '')}]\x1b[0m`);
+        term.writeln(`\r\n\x1b[91m[${stripAnsi(event.data ?? '')}]\x1b[0m`);
       } else if (event.type === 'exit') {
-        term.writeln(`\r\n\x1b[90m[${sanitizeLine(event.data ?? '')}]\x1b[0m`);
+        term.writeln(`\r\n\x1b[90m[${stripAnsi(event.data ?? '')}]\x1b[0m`);
       }
     });
 

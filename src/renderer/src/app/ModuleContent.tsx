@@ -6,6 +6,8 @@ import { dbKindCapabilities } from '@shared/types';
 import { TabBar } from '@/components/ui/TabBar';
 import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { loadConnectionById } from '@/features/database';
+import { loadSshConnection } from '@/features/terminal/store';
+import { formatConnAddress } from '@/utils/connectionString';
 import { DbBrandIcon } from '@/components/ui/DbBrandIcon';
 import { TableIcon } from '@/components/icons';
 
@@ -26,6 +28,12 @@ const SqlConsoleView = lazy(() =>
     default: m.SqlConsoleView
   }))
 );
+// 终端会话视图（含 xterm）按需加载
+const SshSessionView = lazy(() =>
+  import('@/features/terminal/components/SshSessionView').then((m) => ({
+    default: m.SshSessionView
+  }))
+);
 
 interface Props {
   module: ModuleMeta;
@@ -41,6 +49,13 @@ interface Props {
   onCloseOthers?: (id: string) => void;
   /** 关闭全部标签 */
   onCloseAll?: () => void;
+  /** 已打开的 SSH 会话标签（终端多会话；连接 id 列表） */
+  sshTabs: string[];
+  activeSshTabId: string | null;
+  onActivateSshTab: (id: string) => void;
+  onCloseSshTab: (id: string) => void;
+  onCloseSshOthers?: (id: string) => void;
+  onCloseSshAll?: () => void;
 }
 
 /** 右侧大窗口：标签页（多表）优先，其次模块自定义视图 / 叶子视图 / 空状态 */
@@ -53,7 +68,13 @@ export default function ModuleContent({
   onActivateTab,
   onCloseTab,
   onCloseOthers,
-  onCloseAll
+  onCloseAll,
+  sshTabs,
+  activeSshTabId,
+  onActivateSshTab,
+  onCloseSshTab,
+  onCloseSshOthers,
+  onCloseSshAll
 }: Props) {
   // 多表标签页：仅在数据库模块下渲染（切到其他模块不显示表视图，但标签保留）
   const activeTab = module.key === 'database' ? tabs.find((t) => t.id === activeTabId) : undefined;
@@ -73,6 +94,39 @@ export default function ModuleContent({
         )
     };
   };
+
+  // 终端多会话标签页：多个连接同时在线，标签切换（会话视图常驻，CSS 隐藏保活 xterm 内容）
+  if (module.key === 'terminal' && activeSshTabId) {
+    const sshTabMeta = sshTabs.map((id) => {
+      const cfg = loadSshConnection(id);
+      return {
+        id,
+        label: cfg?.name || id,
+        badge: cfg ? formatConnAddress(cfg.host, cfg.port, cfg.user) : undefined
+      };
+    });
+    return (
+      <ViewSuspense>
+        <section className="module-page module-page--full">
+          <TabBar
+            tabs={sshTabMeta}
+            activeId={activeSshTabId}
+            onActivate={onActivateSshTab}
+            onClose={onCloseSshTab}
+            onCloseOthers={onCloseSshOthers}
+            onCloseAll={onCloseSshAll}
+          />
+          <div className="ssh-tab-panes">
+            {sshTabs.map((id) => (
+              <div key={id} className={`ssh-tab-pane${id === activeSshTabId ? ' active' : ''}`}>
+                <SshSessionView connId={id} />
+              </div>
+            ))}
+          </div>
+        </section>
+      </ViewSuspense>
+    );
+  }
 
   // SQL 控制台标签：大编辑区 + 结果区（无表名标题行）
   if (activeTab?.type === 'console') {

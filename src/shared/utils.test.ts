@@ -5,7 +5,8 @@ import {
   detectJsonFormat,
   joinRemotePath,
   messageOf,
-  quoteIdent
+  quoteIdent,
+  stripAnsi
 } from './utils';
 
 describe('quoteIdent', () => {
@@ -62,5 +63,23 @@ describe('messageOf / joinRemotePath', () => {
   it('assertNever 抛出（穷尽性兜底：理论不可达，到达即分支脱节）', () => {
     expect(() => assertNever('x' as never)).toThrow('未处理的类型：x');
     expect(() => assertNever('x' as never, '自定义信息')).toThrow('自定义信息');
+  });
+});
+
+describe('stripAnsi', () => {
+  const esc = String.fromCharCode(27);
+  it('剥离 CSI 颜色/光标序列，保留正文', () => {
+    expect(stripAnsi(`${esc}[31m红色${esc}[0m`)).toBe('红色');
+    expect(stripAnsi(`光标${esc}[2J`)).toBe('光标');
+  });
+  it('剥离 OSC/DCS（标题/超链接，以 BEL 或 ESC \\ 终止）', () => {
+    expect(stripAnsi(`${esc}]0;标题${String.fromCharCode(7)}`)).toBe('');
+    expect(stripAnsi(`${esc}]8;;https://x.com${esc}\\链接${esc}]8;;${esc}\\`)).toBe('链接');
+  });
+  it('剥离其余 C0 控制字符（保留 Tab/换行/回车）', () => {
+    expect(stripAnsi(`a${String.fromCharCode(1)}b\tc\nd\r`)).toBe('ab\tc\nd\r');
+  });
+  it('无转义文本原样返回', () => {
+    expect(stripAnsi('hello world')).toBe('hello world');
   });
 });

@@ -103,6 +103,10 @@ export const IpcChannels = {
   SSH_EXEC: 'ssh:exec',
   /** 主进程 → 渲染进程：SSH 会话事件（输出/状态/错误） */
   SSH_EVENT: 'ssh:event',
+  /** 查询已建立的 SSH 连接 id 列表（侧栏状态点多连接同步；挂载时拉取弥补重载丢状态） */
+  SSH_LIST_CONNECTED: 'ssh:list-connected',
+  /** 主进程 → 渲染进程：SSH 连接池变化（负载 = 当前在线连接 id 列表） */
+  SSH_CONNECTED_CHANGED: 'ssh:connected-changed',
   /** SFTP：列出远程目录 */
   SFTP_LIST: 'sftp:list',
   /** SFTP：上传本地文件到远程（主进程弹选择框） */

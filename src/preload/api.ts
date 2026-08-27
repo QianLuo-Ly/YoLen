@@ -243,6 +243,14 @@ export const api = {
   /** 查询 SSH 连接是否已建立 */
   isSshConnected: (connId: string): Promise<boolean> =>
     ipcRenderer.invoke(IpcChannels.SSH_IS_CONNECTED, connId),
+  /** 列出主进程已建立的 SSH 连接 id（侧栏状态点多连接同步；挂载时拉取弥补重载丢状态） */
+  listSshConnected: (): Promise<string[]> => ipcRenderer.invoke(IpcChannels.SSH_LIST_CONNECTED),
+  /** 订阅 SSH 连接池变化（连接建立/断开/服务端掉线 → 状态点实时同步），返回取消订阅函数 */
+  onSshConnectedChanged: (listener: (ids: string[]) => void): (() => void) => {
+    const handler = (_event: unknown, ids: string[]) => listener(ids);
+    ipcRenderer.on(IpcChannels.SSH_CONNECTED_CHANGED, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.SSH_CONNECTED_CHANGED, handler);
+  },
   /** 断开 SSH 连接 */
   disconnectSsh: (connId: string): Promise<void> =>
     ipcRenderer.invoke(IpcChannels.SSH_DISCONNECT, connId),

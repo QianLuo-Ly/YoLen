@@ -137,10 +137,12 @@ function safeDecode(value: string): string {
 
 /**
  * 连接地址格式化：user@host:port（无 user 时 host:port）。
- * 侧栏描述 / 会话标题等展示统一。
+ * IPv6 地址需方括号包裹（含冒号的 host 视为 IPv6；hostname / IPv4 无冒号不受影响），
+ * 否则 user@::1:22 会被误读。侧栏描述 / 会话标题 / 标签等展示统一。
  */
 export function formatConnAddress(host: string, port: number, user?: string): string {
-  return user ? `${user}@${host}:${port}` : `${host}:${port}`;
+  const fmtHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  return user ? `${user}@${fmtHost}:${port}` : `${fmtHost}:${port}`;
 }
 
 /**
