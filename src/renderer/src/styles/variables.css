@@ -75,6 +75,65 @@
   /* ── 毛玻璃面板 ── */
   --glass-panel: rgba(23, 23, 26, 0.55);
   --glass-panel-strong: rgba(23, 23, 26, 0.78);
+
+  /* ── 彩色背景上的固定白色文字（双主题不变，如选中勾/徽标字/补全图标字） ── */
+  --on-accent: #ffffff;
+
+  /* ── HTTP 方法色（请求方法徽标 / 下拉，GitHub 式约定色） ── */
+  --method-get: #22c55e;
+  --method-post: #3b82f6;
+  --method-put: #f59e0b;
+  --method-patch: #a855f7;
+  --method-delete: #ef4444;
+  --method-ws: #06b6d4;
+
+  /* ── 状态补充色 ── */
+  --status-offline: #8a8a8a; /* 状态点离线灰 */
+  --success-strong: #1a7f37; /* 亮色主题下 success 深绿（保证白底对比度） */
+
+  /* ── 数据库品牌色（官方色相；深色提亮、浅色用官方标准色，供品牌图标/徽章引用） ── */
+  --brand-mysql: #79a8cc;
+  --brand-mysql-light: #4479a1;
+  --brand-postgres: #6fb3e0;
+  --brand-postgres-light: #336791;
+  --brand-redis: #ff5a4e;
+  --brand-redis-light: #ff4438;
+  --brand-mongodb: #5cc36a;
+  --brand-mongodb-light: #47a248;
+  --brand-es: #3f93bd;
+  --brand-es-light: #005571;
+
+  /* ── SQL 控制台编辑区（用户要求纯黑/纯白，不走 app 灰底） ── */
+  --editor-bg: #000000;
+  --editor-bg-light: #ffffff;
+
+  /* ── SQL 补全弹窗（One Dark 系配色） ── */
+  --cm-bg-dark: #21252b;
+  --cm-bg-light: #ffffff;
+  --cm-select-bg-dark: rgba(97, 175, 239, 0.22);
+  --cm-select-bg-light: #d6e9ff;
+  --cm-select-fg-light: #1f2328;
+  --cm-icon-keyword: #cc7832;
+  --cm-icon-function: #61afef;
+  --cm-icon-type: #56b6c2;
+  --cm-icon-variable: #d19a66;
+  --cm-icon-property: #98c379;
+  --cm-icon-constant: #c678dd;
+  --cm-icon-text: #9ca3af;
+
+  /* ── 层级（z-index scale；值保持现状，改层级只动此处） ── */
+  --z-bg: 0;
+  --z-content: 1;
+  --z-cell-pin: 4;
+  --z-table-header: 5;
+  --z-overlay: 20;
+  --z-toolbar: 30;
+  --z-col-resizer: 998;
+  --z-cell-editor: 999;
+  --z-modal: 100;
+  --z-context-menu: 1000;
+  --z-tooltip-fixed: 2000; /* 字段提示浮层（fixed 定位，需盖过弹窗） */
+  --z-toast: 9999;
 }
 
 /* 亮色主题（柔和米白） */
@@ -147,7 +206,7 @@ body,
 }
 
 body {
-  font-family: var(--font-ui, sans-serif), sans-serif;
+  font-family: var(--font-ui);
   font-size: var(--font-ui-size, 13px);
   color: var(--fg);
   /* DataGrip 风格：实色深灰背景，无光晕无渐变 */

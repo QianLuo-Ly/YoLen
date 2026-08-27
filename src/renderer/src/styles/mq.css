@@ -28,7 +28,7 @@
 }
 
 .mq-kind {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 700;
   padding: 3px 8px;
@@ -86,7 +86,7 @@
 /* 交换机类型标签（direct/topic/fanout/headers） */
 .mq-dest-xtype {
   font-size: 10px;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   color: var(--fg-dim);
   background: var(--bg-active);
   padding: 0 5px;
@@ -97,7 +97,7 @@
 /* 内置交换机徽标（amq.*，broker 自带不可删除） */
 .mq-dest-builtin {
   font-size: 10px;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   color: var(--fg-dim);
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
@@ -150,7 +150,7 @@
 }
 
 .mq-form-args {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   resize: vertical;
   min-height: 56px;
@@ -189,7 +189,7 @@
   width: 16px;
   height: 16px;
   border-radius: 4px;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
   background: var(--bg-active);
@@ -215,7 +215,7 @@
 .mq-dest-dlq {
   font-size: 10px;
   font-weight: 700;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   color: var(--danger);
   background: rgba(248, 113, 113, 0.12);
   padding: 1px 5px;
@@ -237,7 +237,7 @@
 .mq-dest-dlq-target {
   font-size: 10px;
   font-weight: 700;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   color: var(--warning);
   background: var(--warning-dim);
   padding: 1px 5px;
@@ -270,7 +270,7 @@
 }
 
 .mq-dlq-hint code {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   color: var(--danger);
 }
 
@@ -289,7 +289,7 @@
 }
 
 .mq-dlq-target-hint code {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   color: var(--warning);
 }
 
@@ -344,7 +344,7 @@
 }
 
 .mq-binding-queue {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   color: var(--accent);
   flex: 1;
   overflow: hidden;
@@ -353,7 +353,7 @@
 }
 
 .mq-binding-rk {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-dim);
 }
@@ -388,7 +388,7 @@
 }
 
 .mq-selected-dest {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   color: var(--fg-dim);
   margin-left: 4px;
@@ -495,13 +495,13 @@
 }
 
 .mq-msg-headers {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
 }
 
 .mq-msg-body {
   margin: 0;
   padding: 10px;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -568,7 +568,7 @@
 }
 
 .mq-send-body {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.5;
   color: var(--fg);

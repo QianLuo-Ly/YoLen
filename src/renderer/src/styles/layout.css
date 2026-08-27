@@ -164,7 +164,7 @@
   width: 5px;
   margin-left: -2px;
   cursor: col-resize;
-  z-index: 20;
+  z-index: var(--z-overlay);
   background: transparent;
   transition: background 0.15s ease;
 }
@@ -303,7 +303,7 @@ body.resizing {
 /* HTTP 方法彩色徽标（侧栏条目 / 方法选择） */
 .method-tag {
   display: inline-block;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
   line-height: 16px;
@@ -315,28 +315,28 @@ body.resizing {
 
 .method-get,
 .method-head {
-  color: #22c55e;
-  background: color-mix(in srgb, #22c55e 14%, transparent);
+  color: var(--method-get);
+  background: color-mix(in srgb, var(--method-get) 14%, transparent);
 }
 
 .method-post {
-  color: #3b82f6;
-  background: color-mix(in srgb, #3b82f6 14%, transparent);
+  color: var(--method-post);
+  background: color-mix(in srgb, var(--method-post) 14%, transparent);
 }
 
 .method-put {
-  color: #f59e0b;
-  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: var(--method-put);
+  background: color-mix(in srgb, var(--method-put) 16%, transparent);
 }
 
 .method-patch {
-  color: #a855f7;
-  background: color-mix(in srgb, #a855f7 16%, transparent);
+  color: var(--method-patch);
+  background: color-mix(in srgb, var(--method-patch) 16%, transparent);
 }
 
 .method-delete {
-  color: #ef4444;
-  background: color-mix(in srgb, #ef4444 14%, transparent);
+  color: var(--method-delete);
+  background: color-mix(in srgb, var(--method-delete) 14%, transparent);
 }
 
 .method-options {
@@ -345,13 +345,13 @@ body.resizing {
 }
 
 .method-ws {
-  color: #06b6d4;
-  background: color-mix(in srgb, #06b6d4 14%, transparent);
+  color: var(--method-ws);
+  background: color-mix(in srgb, var(--method-ws) 14%, transparent);
 }
 
 /* 请求栏方法下拉：选中方法用对应颜色渲染 */
 .request-method[data-method='GET'] .select {
-  color: #22c55e;
+  color: var(--method-get);
 }
 
 .request-method[data-method='HEAD'] .select {
@@ -359,19 +359,19 @@ body.resizing {
 }
 
 .request-method[data-method='POST'] .select {
-  color: #3b82f6;
+  color: var(--method-post);
 }
 
 .request-method[data-method='PUT'] .select {
-  color: #f59e0b;
+  color: var(--method-put);
 }
 
 .request-method[data-method='PATCH'] .select {
-  color: #a855f7;
+  color: var(--method-patch);
 }
 
 .request-method[data-method='DELETE'] .select {
-  color: #ef4444;
+  color: var(--method-delete);
 }
 
 .request-method[data-method='OPTIONS'] .select {
@@ -392,7 +392,7 @@ body.resizing {
 }
 
 .sidebar-status.offline {
-  background: #8a8a8a;
+  background: var(--status-offline);
 }
 
 .sidebar-status.plain {
@@ -419,7 +419,7 @@ body.resizing {
 /* 右键菜单：浮层必须不透明（--bg-sidebar 为 transparent，透明会透出下方内容） */
 .ctx-menu {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-context-menu);
   min-width: 150px;
   padding: 4px;
   background: var(--bg-elevated);
@@ -550,4 +550,76 @@ body.resizing {
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* 鍥炬爣鎸夐挳锛堝伐鍏锋爮 icon-only锛?*/
+.btn-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-active);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.btn-icon:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.btn-icon.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.btn-icon:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 鍗遍櫓鎿嶄綔鎸夐挳锛堝垹闄わ級 */
+.btn-danger {
+  padding: 5px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 4px;
+  background: rgba(229, 83, 75, 0.12);
+  color: var(--danger);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: rgba(229, 83, 75, 0.22);
+  color: var(--danger-bright);
+}
+
+.btn-danger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 鍗遍櫓鏂囧瓧鎸夐挳锛堝垹闄ょ‘璁わ級 */
+.btn-danger-text {
+  padding: 6px 16px;
+  border: 1px solid var(--danger);
+  border-radius: 4px;
+  background: rgba(229, 83, 75, 0.14);
+  color: var(--danger);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.btn-danger-text:hover:not(:disabled) {
+  background: rgba(229, 83, 75, 0.24);
+  color: var(--danger-bright);
+}
+
+.btn-danger-text:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

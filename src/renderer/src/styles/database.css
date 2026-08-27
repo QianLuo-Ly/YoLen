@@ -89,7 +89,7 @@
 .pick-db-item.checked .pick-db-checkbox {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 /* 系统库分区标题 */
@@ -163,7 +163,7 @@
 .conn-str-input {
   flex: 1;
   min-width: 0;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
 }
 
@@ -257,7 +257,7 @@
   top: calc(100% + 4px);
   left: 0;
   right: 0;
-  z-index: 30;
+  z-index: var(--z-toolbar);
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -442,7 +442,7 @@
 }
 
 .db-host {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-dim);
 }
@@ -471,7 +471,7 @@
 .sql-textarea {
   width: 100%;
   min-height: 140px;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 14px;
   line-height: 1.6;
   color: var(--fg);
@@ -535,7 +535,7 @@
      只剩右侧一小节（用户报告：向右拖动看后面字段时「共 XX 行」栏缺失） */
   left: 0;
   right: 0;
-  z-index: 4;
+  z-index: var(--z-cell-pin);
   background: var(--bg-content);
   border-top: 1px solid var(--border);
   font-size: 11px;
@@ -587,7 +587,7 @@
   /* sticky 表头必须 separate（collapse 下 Chrome 的 position:sticky 失效，表头会随滚动消失） */
   border-collapse: separate;
   border-spacing: 0;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 14px;
 }
 
@@ -648,7 +648,7 @@
 .result-table th {
   position: sticky;
   top: 0;
-  z-index: 5; /* 滚动时表头盖住数据行 */
+  z-index: var(--z-table-header); /* 滚动时表头盖住数据行 */
   background: var(--bg-active);
   color: var(--fg-bright);
   font-weight: 600;
@@ -666,7 +666,7 @@
   color: var(--fg-dim);
   opacity: 0.55;
   font-size: 11px;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   user-select: none;
   background: color-mix(in srgb, var(--bg-sidebar) 50%, transparent);
@@ -731,7 +731,7 @@
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 999;
+  z-index: var(--z-cell-editor);
   display: flex;
   align-items: center;
   padding: 5px 9px;
@@ -740,7 +740,7 @@
   border: 1px solid var(--accent);
   border-radius: var(--radius-md);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
@@ -757,7 +757,7 @@
 /* 拖拽中的插入指示线（落点精确到目标列前/后） */
 .result-col-drop-line {
   position: fixed;
-  z-index: 998;
+  z-index: var(--z-col-resizer);
   width: 2px;
   border-radius: 1px;
   background: var(--accent);
@@ -813,7 +813,7 @@
   outline: none;
   background: var(--bg-content);
   color: var(--fg-bright);
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
 }
@@ -866,7 +866,7 @@
 }
 
 .insert-action-btn.cancel:hover {
-  color: var(--danger, #f87171);
+  color: var(--danger);
 }
 
 /* 待提交删除行（红色 + 删除线，点「提交」后生效） */
@@ -886,7 +886,7 @@
 
 /* 待提交更新单元格（黄色，点「提交」后生效） */
 .result-cell-pending-update {
-  background: color-mix(in srgb, #fbbf24 16%, transparent);
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
 }
 
 /* 工具栏待提交数量徽标 */
@@ -899,7 +899,7 @@
   border-radius: 8px;
   text-align: center;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -926,7 +926,7 @@
 .result-checkbox.checked {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .result-row-selected {
@@ -1056,7 +1056,7 @@
   background: var(--bg-app);
   color: var(--fg-bright);
   font-size: 13px;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   outline: none;
   transition:
     border-color var(--transition-fast),
@@ -1093,7 +1093,7 @@
 }
 
 .sql-result-meta span {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
 }
 
 .sql-result-wrap .result-table-wrap {
@@ -1134,7 +1134,7 @@
 }
 
 .sql-result-stmt {
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   color: var(--fg);
 }
 
@@ -1169,7 +1169,7 @@
   flex-shrink: 0;
   font-size: 11px;
   color: var(--fg-dim);
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
 }
 
 /* API 请求历史弹窗 */
@@ -1211,7 +1211,7 @@
 .history-item-url {
   font-size: 11px;
   color: var(--fg-dim);
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1280,7 +1280,7 @@
 .load-test-progress-text {
   font-size: 12px;
   color: var(--fg-dim);
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   flex-shrink: 0;
 }
 
@@ -1308,15 +1308,15 @@
 .load-test-value {
   font-size: 16px;
   font-weight: 600;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
 }
 
 .load-test-value.ok {
-  color: var(--success, #4caf50);
+  color: var(--success);
 }
 
 .load-test-value.err {
-  color: var(--danger, #e53935);
+  color: var(--danger);
 }
 
 .load-test-value.accent {
@@ -1337,7 +1337,7 @@
 
 .load-test-status-chip {
   font-size: 11px;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   color: var(--fg-dim);
   background: var(--bg-hover);
   padding: 2px 8px;
@@ -1366,7 +1366,7 @@
 .test-eq {
   flex-shrink: 0;
   color: var(--fg-dim);
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
 }
 
 /* 断言结果 */
@@ -1391,11 +1391,11 @@
 }
 
 .assertion-row.passed {
-  color: var(--success, #4caf50);
+  color: var(--success);
 }
 
 .assertion-row.failed {
-  color: var(--danger, #e53935);
+  color: var(--danger);
 }
 
 .assertion-mark {
@@ -1413,7 +1413,7 @@
 
 .assertion-actual {
   flex-shrink: 0;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   opacity: 0.85;
 }
@@ -1427,7 +1427,7 @@
 .sql-history-sql {
   flex: 1;
   min-width: 0;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   color: var(--fg);
   white-space: nowrap;
@@ -1470,7 +1470,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: #000;
+  background: var(--editor-bg);
   /* 让 CodeMirror 的 .cm-theme 包裹层撑满盒子：该层无高度时，
      .cm-editor 的 height:100% 会因父级 auto 高度失效，编辑器塌缩成一行高 */
   display: flex;
@@ -1482,7 +1482,7 @@
 
 /* 浅色主题：编辑区纯白 */
 [data-theme='light'] .sql-console-editor {
-  background: #fff;
+  background: var(--editor-bg-light);
 }
 
 /* CodeMirror 外层包裹 div（主题字符串时为 .cm-theme-light，扩展主题时为 .cm-theme） */
@@ -1500,19 +1500,19 @@
 .sql-console-editor .cm-editor {
   /* 字体放大：14px → 16px，长 SQL 更易读 */
   font-size: 16px;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   height: 100%;
 }
 
 /* 编辑区与行号槽背景跟随纯黑/纯白（覆盖 oneDark 的深灰蓝 / 默认主题底色） */
 .sql-console-editor .cm-editor,
 .sql-console-editor .cm-gutters {
-  background: #000;
+  background: var(--editor-bg);
 }
 
 [data-theme='light'] .sql-console-editor .cm-editor,
 [data-theme='light'] .sql-console-editor .cm-gutters {
-  background: #fff;
+  background: var(--editor-bg-light);
 }
 
 .sql-console-editor .cm-editor.cm-focused {
@@ -1532,22 +1532,22 @@
 .sql-console .cm-tooltip.cm-tooltip-autocomplete {
   border: 1px solid var(--border);
   border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-md);
   overflow: hidden;
   font-size: 13px;
 }
 
 [data-theme='dark'] .sql-console .cm-tooltip.cm-tooltip-autocomplete {
-  background: #21252b;
+  background: var(--cm-bg-dark);
 }
 
 [data-theme='light'] .sql-console .cm-tooltip.cm-tooltip-autocomplete {
-  background: #fff;
+  background: var(--cm-bg-light);
 }
 
 .sql-console .cm-tooltip-autocomplete > ul {
   /* DataGrip 补全列表用 UI 字体而非等宽 */
-  font-family: var(--font-ui, system-ui, sans-serif);
+  font-family: var(--font-ui);
   min-width: 280px;
   max-height: 320px;
   padding: 4px;
@@ -1571,13 +1571,13 @@
 
 /* 选中行：浅蓝底 + 正常文字色（不像默认那样整行反白） */
 [data-theme='dark'] .sql-console .cm-tooltip-autocomplete ul li[aria-selected] {
-  background: rgba(97, 175, 239, 0.22);
-  color: #e6e6e9;
+  background: var(--cm-select-bg-dark);
+  color: var(--fg);
 }
 
 [data-theme='light'] .sql-console .cm-tooltip-autocomplete ul li[aria-selected] {
-  background: #d6e9ff;
-  color: #1f2328;
+  background: var(--cm-select-bg-light);
+  color: var(--cm-select-fg-light);
 }
 
 /* 已输入前缀：加粗高亮（替换默认下划线） */
@@ -1606,7 +1606,7 @@
   border-radius: 4px;
   font-size: 11px;
   font-weight: 700;
-  color: #fff;
+  color: var(--on-accent);
   opacity: 1;
   padding: 0;
   box-sizing: border-box;
@@ -1618,43 +1618,43 @@
 }
 
 .sql-console .cm-completionIcon-keyword {
-  background: #cc7832;
+  background: var(--cm-icon-keyword);
 }
 .sql-console .cm-completionIcon-keyword:after {
   content: 'K';
 }
 .sql-console .cm-completionIcon-function {
-  background: #61afef;
+  background: var(--cm-icon-function);
 }
 .sql-console .cm-completionIcon-function:after {
   content: 'ƒ';
 }
 .sql-console .cm-completionIcon-type {
-  background: #56b6c2;
+  background: var(--cm-icon-type);
 }
 .sql-console .cm-completionIcon-type:after {
   content: 'T';
 }
 .sql-console .cm-completionIcon-variable {
-  background: #d19a66;
+  background: var(--cm-icon-variable);
 }
 .sql-console .cm-completionIcon-variable:after {
   content: '𝑥';
 }
 .sql-console .cm-completionIcon-property {
-  background: #98c379;
+  background: var(--cm-icon-property);
 }
 .sql-console .cm-completionIcon-property:after {
   content: '□';
 }
 .sql-console .cm-completionIcon-constant {
-  background: #c678dd;
+  background: var(--cm-icon-constant);
 }
 .sql-console .cm-completionIcon-constant:after {
   content: 'C';
 }
 .sql-console .cm-completionIcon-text {
-  background: #9ca3af;
+  background: var(--cm-icon-text);
 }
 .sql-console .cm-completionIcon-text:after {
   content: 'a';
@@ -1668,4 +1668,478 @@
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* 鍔犺浇鏇村锛堣〃鏍煎簳閮級 */
+.table-loadmore {
+  display: flex;
+  justify-content: center;
+  padding: 14px 0 6px;
+}
+
+/* 鍒楀鎷栨嫿鎵嬫焺 */
+.col-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 5px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.col-resizer:hover {
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+.result-empty {
+  color: var(--fg-dim);
+  text-align: center;
+}
+
+/* 琛ㄦ暟鎹鍥惧崰浣嶏紙鍗曞嚮鏈墦寮€鏃讹紝鎳掑姞杞芥彁绀猴級 */
+.table-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 8px;
+  color: var(--fg-dim);
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* 鑷畾涔夊瓧娈垫彁绀烘诞灞傦紙鏇夸唬鍘熺敓 title锛屽搧鐗岄鏍硷級 */
+.field-tooltip {
+  position: fixed;
+  z-index: var(--z-tooltip-fixed);
+  max-width: 360px;
+  padding: 8px 12px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  white-space: pre-line;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* SQL 鏌ヨ宸ヤ綔鍙?*/
+.query-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 360px;
+}
+
+.query-editor {
+  width: 100%;
+  min-height: 120px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-active);
+  color: var(--fg-bright);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+  user-select: text;
+}
+
+.query-editor:focus {
+  border-color: var(--accent);
+}
+
+.query-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.query-hint {
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.query-result {
+  flex: 1;
+  min-height: 0;
+  max-height: 320px;
+  overflow: auto;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* 瀵煎嚭寮圭獥 */
+.export-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.export-format {
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-active);
+  color: var(--fg-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.export-format:hover {
+  color: var(--fg-bright);
+}
+
+.export-format.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.export-file-name {
+  flex: 1;
+  font-size: 12px;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  user-select: text;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* DDL 寤鸿〃璇彞灞曠ず */
+.ddl-sql {
+  margin: 0;
+  padding: 14px 16px;
+  max-height: 420px;
+  overflow: auto;
+  background: var(--bg-active);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--fg-bright);
+  user-select: text;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+.table-placeholder p {
+  font-size: 15px;
+  color: var(--fg-bright);
+}
+
+.table-placeholder span {
+  font-size: 14px;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* 琛ㄧ粨鏋勮鍥撅紙鍗曞嚮琛ㄨ妭鐐瑰睍绀哄瓧娈靛垪琛級 */
+.schema-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+}
+
+.schema-view-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.schema-view-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fg-bright);
+}
+
+.schema-view-meta {
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+.schema-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.schema-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.schema-table th,
+.schema-table td {
+  padding: 7px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.schema-table th:last-child,
+.schema-table td:last-child {
+  border-right: none;
+}
+
+.schema-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-sidebar);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.schema-col-name {
+  font-weight: 500;
+  color: var(--fg-bright);
+}
+
+.schema-col-type {
+  font-family: var(--font-mono);
+  color: var(--fg);
+}
+
+.schema-col-pk {
+  color: var(--warning);
+  font-size: 12px;
+}
+
+.schema-col-comment {
+  color: var(--fg-dim);
+  white-space: normal;
+  min-width: 160px;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* 闈炲叧绯诲瀷瑙嗗浘琛ュ厖鏍峰紡锛圧edis / MongoDB / ES锛?*/
+.toolbar-key-name {
+  flex-shrink: 0;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redis-ttl {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  padding: 0 4px;
+}
+
+/* key 绫诲瀷锛氭櫘閫氬急鍖栨枃瀛楋紙杩炴帴鍚嶇敤鍦嗚寰界珷锛岀被鍨嬩笉鍐嶉噸澶嶇敤寰界珷鏍峰紡锛?*/
+.redis-type {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-dim);
+  padding: 0 4px;
+}
+
+.redis-value-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* 璐磋竟濉弧锛堜笌琛ㄦ暟鎹?/ SQL 缁撴灉瑙嗗浘涓€鑷达級锛氬幓鎺夊乏鍙?搴曢儴鐣欑櫧 */
+  padding: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.redis-value-area {
+  flex: 1;
+  min-height: 120px;
+  resize: none;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--fg-bright);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  outline: none;
+}
+
+.redis-value-area:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* 鏁版嵁鍖烘粴鍔ㄥ鍣細濉弧鍓╀綑绌洪棿锛屾敮鎸佸弻鍚戞粴鍔?*/
+.table-view > .sql-result-wrap,
+.table-view > .result-table-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0; /* 鍏抽敭锛氬厑璁稿唴瀹硅秴鍑烘椂鍐呴儴婊氬姩鑰岄潪鎾戠牬瀹瑰櫒 */
+  overflow: auto; /* 鍙屽悜婊氬姩锛氬瀭鐩?+ 妯悜 */
+}
+
+/* 琛ㄥ悕鏍囬琛岋紙鏈€椤讹級锛氳〃鍚?+ 娉ㄩ噴 + 搴撀疯繛鎺ュ悕锛屼笌鏍囩鏍忓悓搴曡壊杩炴垚闈㈡澘 */
+.table-view-header {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+}
+
+.table-view-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.table-view-name {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--fg-bright);
+  letter-spacing: 0.3px;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* 鏁版嵁搴撳搧鐗屽浘鏍囷細娴呰壊鑳屾櫙鐢ㄦ繁鑹插墠鏅紝娣辫壊鑳屾櫙鐢ㄦ祬鑹插墠鏅紝currentColor 椹卞姩 SVG 鍐呴儴瀛楄壊 */
+.db-brand-img {
+  display: inline-block;
+  object-fit: contain;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+/* 鏁版嵁搴撳搧鐗屽浘鏍囬鑹诧細娣辫壊涓婚鎻愪寒銆佹祬鑹蹭富棰樼敤瀹樻柟鏍囧噯鑹诧紝淇濊瘉涓ょ鑳屾櫙涓嬮兘娓呮櫚 */
+.db-brand--mysql {
+  --db-brand-color: var(--brand-mysql);
+}
+
+.db-brand--postgres {
+  --db-brand-color: var(--brand-postgres);
+}
+
+[data-theme='light'] .db-brand--mysql {
+  --db-brand-color: var(--brand-mysql-light);
+}
+
+[data-theme='light'] .db-brand--postgres {
+  --db-brand-color: var(--brand-postgres-light);
+}
+
+/* 鏂板绫诲瀷锛歊edis / MongoDB / Elasticsearch 鈥斺€?瀹樻柟鑹茬浉锛屾繁鑹蹭粎鎻愪寒浜害涓嶆敼鑹茬浉 */
+.db-brand--redis {
+  --db-brand-color: var(--brand-redis);
+}
+
+[data-theme='light'] .db-brand--redis {
+  --db-brand-color: var(--brand-redis-light);
+}
+
+.db-brand--mongodb {
+  --db-brand-color: var(--brand-mongodb);
+}
+
+[data-theme='light'] .db-brand--mongodb {
+  --db-brand-color: var(--brand-mongodb-light);
+}
+
+.db-brand--es {
+  --db-brand-color: var(--brand-es);
+}
+
+[data-theme='light'] .db-brand--es {
+  --db-brand-color: var(--brand-es-light);
+}
+
+/* 鏁版嵁搴撶被鍨嬪窘绔狅細鍝佺墝鑹插渾瑙掓爣绛撅紝涓€鐪煎尯鍒?MySQL / PostgreSQL */
+.db-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  line-height: 1.5;
+  user-select: none;
+}
+
+.db-kind-badge.db-kind--mysql {
+  color: #e8a87c;
+  background: rgba(232, 168, 124, 0.14);
+  border: 1px solid rgba(232, 168, 124, 0.4);
+}
+
+.db-kind-badge.db-kind--postgres {
+  color: #6fb3e0;
+  background: rgba(111, 179, 224, 0.14);
+  border: 1px solid rgba(111, 179, 224, 0.4);
+}
+
+.db-kind-badge.db-kind--redis {
+  color: #ff7a6e;
+  background: rgba(230, 57, 46, 0.14);
+  border: 1px solid rgba(230, 57, 46, 0.4);
+}
+
+.db-kind-badge.db-kind--mongodb {
+  color: #63c96d;
+  background: rgba(71, 162, 72, 0.14);
+  border: 1px solid rgba(71, 162, 72, 0.4);
+}
+
+.db-kind-badge.db-kind--es {
+  color: #4aa3d8;
+  background: rgba(0, 119, 204, 0.14);
+  border: 1px solid rgba(0, 119, 204, 0.4);
+}
+
+/* ClickHouse锛氬畼鏂瑰搧鐗岄粍锛?FFCC01锛夛紝娣辫壊涓婚鎻愪寒銆佹祬鑹蹭富棰樺帇鏆椾繚璇佸彲璇绘€?*/
+.db-kind-badge.db-kind--clickhouse {
+  color: #eab308;
+  background: rgba(255, 204, 1, 0.14);
+  border: 1px solid rgba(255, 204, 1, 0.45);
+}
+
+[data-theme='light'] .db-kind-badge.db-kind--clickhouse {
+  color: #8a6d00;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+/* 琛ㄦ敞閲婏細灏忓瓧寮卞寲锛屼笌琛ㄥ悕闅斿紑 */
+.table-view-desc {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--fg-dim);
+  padding-left: 2px;
+}
+
+.table-view-meta {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
 }

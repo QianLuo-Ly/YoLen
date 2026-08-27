@@ -21,7 +21,7 @@
 .content-bg {
   position: absolute;
   inset: 0;
-  z-index: 0;
+  z-index: var(--z-bg);
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -32,7 +32,7 @@
 /* 内容本体置于背景层之上 */
 .content > :not(.content-bg) {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-content);
 }
 
 .module-page {
@@ -275,14 +275,14 @@
 }
 
 .module-badge.online {
-  border-color: #2b7d46;
-  background: rgba(35, 134, 54, 0.12);
-  color: #89d185;
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
 }
 
 .module-badge.offline {
-  border-color: #666;
-  background: rgba(138, 138, 138, 0.1);
+  border-color: color-mix(in srgb, var(--fg-dim) 45%, transparent);
+  background: color-mix(in srgb, var(--fg-dim) 10%, transparent);
   color: var(--fg-dim);
 }
 
@@ -372,8 +372,8 @@
 /* ===== 亮色主题下的徽章适配 ===== */
 
 [data-theme='light'] .module-badge.online {
-  color: #1a7f37;
-  background: rgba(26, 127, 55, 0.1);
+  color: var(--success-strong);
+  background: color-mix(in srgb, var(--success-strong) 10%, transparent);
 }
 
 [data-theme='light'] .module-badge.dev {

@@ -8,7 +8,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 100;
+  z-index: var(--z-modal);
   animation: modal-fade-in 0.16s ease;
 }
 
@@ -281,7 +281,7 @@
 .curl-textarea {
   width: 100%;
   min-height: 140px;
-  font-family: var(--font-mono, monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 14px;
   line-height: 1.6;
   color: var(--fg);
@@ -406,4 +406,34 @@
   gap: 4px;
   font-size: 13px;
   padding: 4px 12px;
+}
+
+/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
+
+/* 删除确认弹窗文案 */
+.modal-confirm-text {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--fg);
+  user-select: text;
+}
+
+.modal-confirm-text b {
+  color: var(--fg-bright);
+}
+
+.modal-confirm-text code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bg-active);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  /* 超长标识符（如长 Redis key / 表名）单行省略，不换行撑爆弹窗 */
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-size: 14px;
 }
