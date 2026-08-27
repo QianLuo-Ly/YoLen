@@ -100,3 +100,26 @@ const ANSI_C0_RE = new RegExp(`[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u0
 export function stripAnsi(text: string): string {
   return text.replace(ANSI_CSI_RE, '').replace(ANSI_OSC_RE, '').replace(ANSI_C0_RE, '');
 }
+
+/**
+ * 并发限制执行：最多 limit 个任务同时进行，按序写入结果（与输入同序）。
+ * 纯函数（无 Electron 依赖），主进程驱动安装（install.ts）、Jolokia 探测（mq/jolokia.ts）
+ * 等场景共用，避免各模块各写一份（§5.6 复用优先）。
+ * limit ≤ 0 时退化为 0 并发（不执行任何任务）；items 为空直接返回空数组。
+ */
+export async function mapWithLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let index = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (index < items.length) {
+      const i = index++;
+      results[i] = await fn(items[i]!, i);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}

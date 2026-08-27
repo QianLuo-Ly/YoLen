@@ -8,7 +8,7 @@ import { tmpdir } from 'os';
 import { pathToFileURL } from 'url';
 import semver from 'semver';
 import * as tar from 'tar';
-import { messageOf } from '@shared/utils';
+import { messageOf, mapWithLimit } from '@shared/utils';
 import type { DriverSpec } from './registry';
 
 /**
@@ -62,21 +62,6 @@ interface NpmPackument {
 
 /** 并发上限：避免同时打爆官方源触发限流（限流表现为 tarball 下载超时） */
 const MAX_CONCURRENCY = 6;
-
-async function mapWithConcurrency<T>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<void>
-): Promise<void> {
-  let index = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (index < items.length) {
-      const item = items[index++];
-      await fn(item);
-    }
-  });
-  await Promise.all(workers);
-}
 
 /** 驱动统一管理目录：userData/drivers（旧版单文件产物 *.cjs 会被清理） */
 function driversDir(): string {
@@ -226,7 +211,7 @@ async function installTree(name: string, range: string): Promise<void> {
       await installOne(packument, meta);
     }
     const deps = Object.entries(meta.dependencies ?? {});
-    await mapWithConcurrency(deps, MAX_CONCURRENCY, ([dep, depRange]) =>
+    await mapWithLimit(deps, MAX_CONCURRENCY, ([dep, depRange]) =>
       installTree(dep, depRange)
     );
   })();

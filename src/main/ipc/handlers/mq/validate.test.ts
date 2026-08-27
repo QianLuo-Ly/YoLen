@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import {
+  checkBindingParams,
+  checkBody,
+  checkConnectConfig,
+  checkDestName,
+  checkId,
+  checkOptionalNumber,
+  checkPort,
+  checkTailCount
+} from './validate';
+
+/** 合法连接配置样例（RabbitMQ 全字段） */
+function validConfig(): Record<string, unknown> {
+  return {
+    id: 'conn-1',
+    kind: 'rabbitmq',
+    name: '测试连接',
+    host: 'localhost',
+    port: 5672,
+    user: 'guest',
+    password: 'enc:xxx',
+    vhost: '/',
+    ssl: false
+  };
+}
+
+describe('checkId / checkName 类校验', () => {
+  it('合法 id 通过；空 / 非字符串 / 超长拒绝', () => {
+    expect(checkId('conn-1')).toBeNull();
+    expect(checkId('')).toContain('不能为空');
+    expect(checkId(42)).toContain('类型不合法');
+    expect(checkId('x'.repeat(254))).toContain('超长');
+  });
+});
+
+describe('checkPort（端口范围）', () => {
+  it('1-65535 通过；越界 / 非数字 / NaN 拒绝', () => {
+    expect(checkPort(5672)).toBeNull();
+    expect(checkPort(1)).toBeNull();
+    expect(checkPort(65535)).toBeNull();
+    expect(checkPort(0)).toContain('超出范围');
+    expect(checkPort(70000)).toContain('超出范围');
+    expect(checkPort('5672')).toContain('不合法');
+    expect(checkPort(NaN)).toContain('不合法');
+  });
+});
+
+describe('checkBody（消息体 1MB 上限，§5.1）', () => {
+  it('普通消息通过；超 1MB 拒绝', () => {
+    expect(checkBody('hello')).toBeNull();
+    expect(checkBody('x'.repeat(1024 * 1024))).toBeNull();
+    expect(checkBody('x'.repeat(1024 * 1024 + 1))).toContain('超长');
+    expect(checkBody(123)).toContain('类型不合法');
+  });
+});
+
+describe('checkTailCount（拉取条数）', () => {
+  it('1-500 通过；越界 / 非数字拒绝', () => {
+    expect(checkTailCount(20)).toBeNull();
+    expect(checkTailCount(1)).toBeNull();
+    expect(checkTailCount(500)).toBeNull();
+    expect(checkTailCount(0)).toContain('超出范围');
+    expect(checkTailCount(501)).toContain('超出范围');
+    expect(checkTailCount('20')).toContain('不合法');
+  });
+});
+
+describe('checkDestName（目的地名称）', () => {
+  it('非空 + ≤255 通过；空 / 超长拒绝', () => {
+    expect(checkDestName('order.queue')).toBeNull();
+    expect(checkDestName('')).toContain('不能为空');
+    expect(checkDestName('x'.repeat(256))).toContain('超长');
+  });
+});
+
+describe('checkOptionalNumber（可选数值）', () => {
+  it('undefined / null 合法；越界拒绝', () => {
+    expect(checkOptionalNumber(undefined, '管理端口', 1, 65535)).toBeNull();
+    expect(checkOptionalNumber(8161, '管理端口', 1, 65535)).toBeNull();
+    expect(checkOptionalNumber(0, '管理端口', 1, 65535)).toContain('超出范围');
+    expect(checkOptionalNumber(NaN, '管理端口', 1, 65535)).toContain('不合法');
+  });
+});
+
+describe('checkConnectConfig（连接配置结构校验，§5.2）', () => {
+  it('合法 RabbitMQ 配置：通过', () => {
+    expect(checkConnectConfig(validConfig())).toBeNull();
+  });
+
+  it('非对象 / 数组：拒绝', () => {
+    expect(checkConnectConfig(null)).toContain('不合法');
+    expect(checkConnectConfig([])).toContain('不合法');
+  });
+
+  it('缺 id / 缺 kind：拒绝', () => {
+    const noId = validConfig();
+    delete noId['id'];
+    expect(checkConnectConfig(noId)).toContain('连接 id');
+    const noKind = validConfig();
+    noKind['kind'] = undefined;
+    expect(checkConnectConfig(noKind)).toContain('不支持');
+  });
+
+  it('kind 白名单：未知类型拒绝', () => {
+    const cfg = validConfig();
+    cfg['kind'] = 'rocketmq-unknown';
+    expect(checkConnectConfig(cfg)).toContain('不支持');
+    // rocketmq 是合法类型（驱动层给「开发中」提示，此处应通过）
+    const rocket = validConfig();
+    rocket['kind'] = 'rocketmq';
+    expect(checkConnectConfig(rocket)).toBeNull();
+  });
+
+  it('host / port / user / password 校验', () => {
+    const badHost = validConfig();
+    badHost['host'] = 42;
+    expect(checkConnectConfig(badHost)).toContain('主机');
+    const badPort = validConfig();
+    badPort['port'] = 99999;
+    expect(checkConnectConfig(badPort)).toContain('端口');
+    const badUser = validConfig();
+    badUser['user'] = 'x'.repeat(300);
+    expect(checkConnectConfig(badUser)).toContain('用户名');
+    const badPass = validConfig();
+    badPass['password'] = 'x'.repeat(1_400_001);
+    expect(checkConnectConfig(badPass)).toContain('密码');
+  });
+
+  it('类型差异字段：rabbitmq vhost / ssl；activemq adminPort/adminSsl', () => {
+    const badVhost = validConfig();
+    badVhost['vhost'] = 123;
+    expect(checkConnectConfig(badVhost)).toContain('VHost');
+    const badSsl = validConfig();
+    badSsl['ssl'] = 'yes';
+    expect(checkConnectConfig(badSsl)).toContain('SSL');
+    const amq = { ...validConfig(), kind: 'activemq', adminPort: 8161, adminSsl: true };
+    expect(checkConnectConfig(amq)).toBeNull();
+    const badAdminPort = { ...amq, adminPort: 0 };
+    expect(checkConnectConfig(badAdminPort)).toContain('管理端口');
+  });
+});
+
+describe('checkBindingParams（绑定参数）', () => {
+  it('合法通过；任一项超长拒绝', () => {
+    expect(checkBindingParams('ex', 'q', 'rk')).toBeNull();
+    expect(checkBindingParams('x'.repeat(256), 'q', 'rk')).toContain('交换机名称');
+    expect(checkBindingParams('ex', 'x'.repeat(256), 'rk')).toContain('队列名称');
+    expect(checkBindingParams('ex', 'q', 'x'.repeat(256))).toContain('路由键');
+  });
+});

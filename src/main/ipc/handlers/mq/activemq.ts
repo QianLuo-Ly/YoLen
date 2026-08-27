@@ -275,7 +275,7 @@ export async function connectActiveMq(
       // 永远收不到已入队消息——订阅前先确保 ANYCAST 队列存在。
       const dest = stompDest(destination, destType, brokerType);
       if (!(await ensureQueueExists(cfg, destination, destType, brokerType))) {
-        console.error(
+        console.warn(
           `[mq:amq] tail 无法确认队列存在（${destination}）：可能拉取不到已入队消息（Artemis 需先创建队列）`
         );
       }
@@ -347,7 +347,7 @@ export async function connectActiveMq(
       } finally {
         // 断开临时连接：unacked 消息 requeue，消息保留在队列可反复预览
         await disconnectTemp(temp);
-        console.error(
+        console.log(
           `[mq:amq] tail 完成（${dest}）：收到 ${messages.length} 条，临时连接已断开（消息应已 requeue）`
         );
       }
@@ -362,7 +362,7 @@ export async function connectActiveMq(
       // 表现为「发消息后拉取为空」——发送前先确保 ANYCAST 队列存在。
       const dest = stompDest(destination, destType, brokerType);
       if (!(await ensureQueueExists(cfg, destination, destType, brokerType))) {
-        console.error(
+        console.warn(
           `[mq:amq] publish 无法确认队列存在（${destination}）：消息可能被 broker 丢弃（Artemis 需先创建队列）`
         );
       }
@@ -398,10 +398,9 @@ export async function connectActiveMq(
     /** 新建队列/主题：走管理 API（Jolokia exec）；未配置管理端口时提示用发送消息自动创建 */
     async createQueue(name, opts) {
       const destType = opts?.destType === 'topic' ? 'topic' : 'queue';
-      console.error(`[mq:amq] createQueue 开始（${name}，${destType}，管理端口 ${cfg.adminPort}）`);
       try {
         await jolokiaCreateQueue(cfg, name, destType);
-        console.error(`[mq:amq] createQueue 成功（${name}）`);
+        console.log(`[mq:amq] createQueue 成功（${name}，${destType}）`);
       } catch (error) {
         console.error(
           `[mq:amq] createQueue 失败（${name}）：${error instanceof Error ? error.message : String(error)}`
@@ -411,10 +410,9 @@ export async function connectActiveMq(
     },
     /** 删除队列：走管理 API（Jolokia exec destroyQueue / removeQueue） */
     async deleteQueue(name) {
-      console.error(`[mq:amq] deleteQueue 开始（${name}，管理端口 ${cfg.adminPort}）`);
       try {
         await jolokiaDeleteQueue(cfg, name);
-        console.error(`[mq:amq] deleteQueue 成功（${name}）`);
+        console.log(`[mq:amq] deleteQueue 成功（${name}）`);
       } catch (error) {
         console.error(
           `[mq:amq] deleteQueue 失败（${name}）：${error instanceof Error ? error.message : String(error)}`
@@ -424,10 +422,9 @@ export async function connectActiveMq(
     },
     /** 清空队列消息：走管理 API（Jolokia exec removeAllMessages / purgeQueue） */
     async purge(name) {
-      console.error(`[mq:amq] purge 开始（${name}，管理端口 ${cfg.adminPort}）`);
       try {
         await jolokiaPurgeQueue(cfg, name);
-        console.error(`[mq:amq] purge 成功（${name}）`);
+        console.log(`[mq:amq] purge 成功（${name}）`);
       } catch (error) {
         console.error(
           `[mq:amq] purge 失败（${name}）：${error instanceof Error ? error.message : String(error)}`
@@ -441,10 +438,9 @@ export async function connectActiveMq(
       if (!adminPort || adminPort <= 0) {
         throw new Error('删除单条消息需要管理端口：可在连接配置中填写管理端口（默认 8161）');
       }
-      console.error(`[mq:amq] deleteMessage 开始（${destination}）`);
       try {
         const deleted = await jolokiaDeleteMessage(cfg, destination, body);
-        console.error(
+        console.log(
           `[mq:amq] deleteMessage 结束（${destination}）：${deleted ? '已删除' : '未找到匹配消息'}`
         );
         return deleted;

@@ -19,6 +19,9 @@ interface Props {
   connection: MqConnectionConfig;
 }
 
+/** 消息展示列表上限（§5.5：实时消息列表裁剪，防无限 append 的 state 数组） */
+const MQ_MESSAGES_MAX = 1000;
+
 /** 消息队列面板：目的地列表 + 消息收发（单页，无多标签） */
 export function MqPanel({ connection }: Props) {
   const meta = mqKindMeta(connection.kind);
@@ -34,6 +37,8 @@ export function MqPanel({ connection }: Props) {
   const [tailCount, setTailCount] = useState('20');
   // 消息拉取代际号：快速切换目的地时丢弃过期响应，防旧结果覆盖新结果
   const tailSeqRef = useRef(0);
+  // 目的地列表加载代际号：快速刷新/重连时丢弃过期响应（§5.4 代际守卫）
+  const listSeqRef = useRef(0);
   // 发送表单
   const [sendTarget, setSendTarget] = useState('');
   const [sendBody, setSendBody] = useState('');
@@ -84,16 +89,19 @@ export function MqPanel({ connection }: Props) {
   }, [connection.id]);
 
   const loadDestinations = useCallback(async () => {
+    const seq = ++listSeqRef.current;
     setLoadingList(true);
     setListError(null);
     try {
       const res = await window.yolen.listMqDestinations(connection.id);
+      if (seq !== listSeqRef.current) return; // 已有更新的加载，丢弃过期响应
       setDestinations(res.destinations);
       if (res.error) setListError(res.error);
     } catch (e) {
+      if (seq !== listSeqRef.current) return;
       setListError(String(e));
     } finally {
-      setLoadingList(false);
+      if (seq === listSeqRef.current) setLoadingList(false);
     }
   }, [connection.id]);
 
@@ -201,16 +209,19 @@ export function MqPanel({ connection }: Props) {
           selectedDest && selectedDest.type !== 'exchange' && selectedDest.name === dest;
         if (echoTarget) {
           const fmt = detectJsonFormat(sendBody);
-          setMessages((prev) => [
-            ...prev,
-            {
-              body: sendBody,
-              format: fmt,
-              key: sendKey.trim() || undefined,
-              headers: Object.keys(headers).length > 0 ? headers : undefined,
-              timestamp: Date.now()
-            }
-          ]);
+          // 回显追加裁剪到上限（§5.5 列表设上限，防止持续发送不拉取时无限增长）
+          setMessages((prev) =>
+            [
+              ...prev,
+              {
+                body: sendBody,
+                format: fmt,
+                key: sendKey.trim() || undefined,
+                headers: Object.keys(headers).length > 0 ? headers : undefined,
+                timestamp: Date.now()
+              }
+            ].slice(-MQ_MESSAGES_MAX)
+          );
         }
       } else {
         setSendError(res.error ?? '发送失败');

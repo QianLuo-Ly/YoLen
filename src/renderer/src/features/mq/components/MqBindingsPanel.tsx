@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MqBinding, MqDestination } from '@shared/types';
 import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
@@ -23,16 +23,21 @@ export function MqBindingsPanel({ connectionId, exchange, queues }: Props) {
   const [bindQueueName, setBindQueueName] = useState('');
   const [bindRoutingKey, setBindRoutingKey] = useState('');
   const [binding, setBinding] = useState(false);
+  // 绑定加载代际号：快速切换交换机时丢弃过期响应，防旧绑定覆盖新交换机（§5.4 代际守卫）
+  const bindSeqRef = useRef(0);
 
   /** 加载选中交换机的绑定列表 */
   const loadBindings = useCallback(
     async (exchangeName: string) => {
+      const seq = ++bindSeqRef.current;
       setBindError(null);
       try {
         const res = await window.yolen.listMqBindings(connectionId, exchangeName);
+        if (seq !== bindSeqRef.current) return; // 已有更新的加载，丢弃过期响应
         if (res.ok && res.bindings) setBindings(res.bindings);
         else setBindError(res.error ?? '读取绑定失败');
       } catch (e) {
+        if (seq !== bindSeqRef.current) return;
         setBindError(String(e));
       }
     },

@@ -1,4 +1,5 @@
-import { app, ipcMain } from 'electron';
+import { app, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { isTrustedSender } from '../../trust';
 import { clearDriverCache } from '../../../drivers/loader';
 import {
   IpcChannels,
@@ -12,20 +13,76 @@ import {
 import { connections, ensureMqDriver, listMqDrivers, safeString, withMqTimeout } from './util';
 import { connectMq, disconnectMq, testMqConnection } from './service';
 import { validateBindingParams, validateDestName, validateExchangeType } from './rabbitAdmin';
+import {
+  checkBody,
+  checkBindingParams,
+  checkConnectConfig,
+  checkDestName,
+  checkId,
+  checkOptionalNumber,
+  checkOptionalString,
+  checkTailCount
+} from './validate';
+
+/** 全局守卫（trust.ts）已统一校验「调用方可信」，handler 内保留 isTrustedSender 双保险（§5.2） */
+function requireTrusted(event: IpcMainInvokeEvent): void {
+  if (!isTrustedSender(event)) throw new Error('IPC 调用来源不可信');
+}
+
+/** headers 结构校验：须为字符串→字符串映射（值非字符串直接拒绝） */
+function checkHeaders(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return '自定义头不合法';
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v !== 'string') return `自定义头 ${k} 的值类型不合法`;
+  }
+  return null;
+}
+
+/** destType 白名单（队列/主题/交换机；未指定合法） */
+const DEST_TYPE_SET = new Set(['queue', 'topic', 'exchange']);
 
 export function registerMqHandlers(): void {
-  ipcMain.handle(IpcChannels.MQ_ENSURE_DRIVER, async (_e, kind: MqKind) => {
+  ipcMain.handle(IpcChannels.MQ_ENSURE_DRIVER, async (event, kind: MqKind) => {
+    requireTrusted(event);
+    if (typeof kind !== 'string' || !kind) throw new Error('驱动类型不合法');
     const res = await ensureMqDriver(kind);
     // 重新下载后使已缓存的旧驱动模块失效（升级后加载新版本）
     if (res.ok) clearDriverCache();
     return res;
   });
-  ipcMain.handle(IpcChannels.MQ_LIST_DRIVERS, () => listMqDrivers());
-  ipcMain.handle(IpcChannels.MQ_TEST, (_e, cfg: MqConnectionConfig) => testMqConnection(cfg));
-  ipcMain.handle(IpcChannels.MQ_CONNECT, (_e, cfg: MqConnectionConfig) => connectMq(cfg));
-  ipcMain.handle(IpcChannels.MQ_IS_CONNECTED, (_e, id: string) => connections.has(id));
-  ipcMain.handle(IpcChannels.MQ_DISCONNECT, (_e, id: string) => disconnectMq(id));
-  ipcMain.handle(IpcChannels.MQ_LIST_DESTINATIONS, async (_e, id: string) => {
+  ipcMain.handle(IpcChannels.MQ_LIST_DRIVERS, (event) => {
+    requireTrusted(event);
+    return listMqDrivers();
+  });
+  ipcMain.handle(IpcChannels.MQ_TEST, (event, cfg: MqConnectionConfig) => {
+    requireTrusted(event);
+    const err = checkConnectConfig(cfg);
+    if (err) return { ok: false, error: err };
+    return testMqConnection(cfg);
+  });
+  ipcMain.handle(IpcChannels.MQ_CONNECT, (event, cfg: MqConnectionConfig) => {
+    requireTrusted(event);
+    const err = checkConnectConfig(cfg);
+    if (err) return { ok: false, error: err };
+    return connectMq(cfg);
+  });
+  ipcMain.handle(IpcChannels.MQ_IS_CONNECTED, (event, id: string) => {
+    requireTrusted(event);
+    const err = checkId(id);
+    if (err) return false;
+    return connections.has(id);
+  });
+  ipcMain.handle(IpcChannels.MQ_DISCONNECT, async (event, id: string) => {
+    requireTrusted(event);
+    const err = checkId(id);
+    if (err) throw new Error(err);
+    await disconnectMq(id);
+  });
+  ipcMain.handle(IpcChannels.MQ_LIST_DESTINATIONS, async (event, id: string) => {
+    requireTrusted(event);
+    const err = checkId(id);
+    if (err) return { destinations: [], error: err };
     const driver = connections.get(id);
     if (!driver) return { destinations: [], error: '连接未建立' };
     try {
@@ -40,12 +97,19 @@ export function registerMqHandlers(): void {
   ipcMain.handle(
     IpcChannels.MQ_TAIL,
     async (
-      _e,
+      event,
       id: string,
       destination: string,
       count: number,
       destType?: 'queue' | 'topic' | 'exchange'
     ): Promise<MqTailResult> => {
+      requireTrusted(event);
+      const err =
+        checkId(id) ??
+        checkDestName(destination) ??
+        checkTailCount(count) ??
+        (destType !== undefined && !DEST_TYPE_SET.has(destType) ? '目的地类型不合法' : null);
+      if (err) return { ok: false, messages: [], error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, messages: [], error: '连接未建立' };
       // count 边界钳制：负数/NaN/超大值会导致死循环或长时间等待（1~500）
@@ -64,7 +128,7 @@ export function registerMqHandlers(): void {
   ipcMain.handle(
     IpcChannels.MQ_PUBLISH,
     async (
-      _e,
+      event,
       id: string,
       destination: string,
       body: string,
@@ -73,6 +137,20 @@ export function registerMqHandlers(): void {
       destType?: 'queue' | 'exchange',
       persist?: boolean
     ): Promise<MqPublishResult> => {
+      requireTrusted(event);
+      const err =
+        checkId(id) ??
+        checkDestName(destination) ??
+        checkBody(body) ??
+        checkHeaders(headers) ??
+        checkOptionalString(key, '消息键') ??
+        (destType !== undefined &&
+        destType !== 'queue' &&
+        destType !== 'exchange'
+          ? '目的地类型不合法'
+          : null) ??
+        (persist !== undefined && typeof persist !== 'boolean' ? '持久化标记类型不合法' : null);
+      if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       try {
@@ -90,7 +168,10 @@ export function registerMqHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.MQ_PURGE,
-    async (_e, id: string, destination: string): Promise<MqPublishResult> => {
+    async (event, id: string, destination: string): Promise<MqPublishResult> => {
+      requireTrusted(event);
+      const err = checkId(id) ?? checkDestName(destination);
+      if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.purge) {
@@ -110,7 +191,10 @@ export function registerMqHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.MQ_DELETE_MESSAGE,
-    async (_e, id: string, destination: string, body: string): Promise<MqDeleteResult> => {
+    async (event, id: string, destination: string, body: string): Promise<MqDeleteResult> => {
+      requireTrusted(event);
+      const err = checkId(id) ?? checkDestName(destination) ?? checkBody(body);
+      if (err) return { ok: false, deleted: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, deleted: false, error: '连接未建立' };
       if (!driver.deleteMessage) {
@@ -135,10 +219,13 @@ export function registerMqHandlers(): void {
   ipcMain.handle(
     IpcChannels.MQ_LIST_BINDINGS,
     async (
-      _e,
+      event,
       id: string,
       exchange: string
     ): Promise<{ ok: boolean; bindings?: MqBinding[]; error?: string }> => {
+      requireTrusted(event);
+      const err = checkId(id) ?? checkDestName(exchange);
+      if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.listBindings)
@@ -157,12 +244,15 @@ export function registerMqHandlers(): void {
   ipcMain.handle(
     IpcChannels.MQ_BIND_QUEUE,
     async (
-      _e,
+      event,
       id: string,
       exchange: string,
       queue: string,
       routingKey: string
     ): Promise<{ ok: boolean; error?: string }> => {
+      requireTrusted(event);
+      const err = checkId(id) ?? checkBindingParams(exchange, queue, routingKey);
+      if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.bindQueue)
@@ -183,12 +273,15 @@ export function registerMqHandlers(): void {
   ipcMain.handle(
     IpcChannels.MQ_UNBIND_QUEUE,
     async (
-      _e,
+      event,
       id: string,
       exchange: string,
       queue: string,
       routingKey: string
     ): Promise<{ ok: boolean; error?: string }> => {
+      requireTrusted(event);
+      const err = checkId(id) ?? checkBindingParams(exchange, queue, routingKey);
+      if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.unbindQueue)
@@ -210,7 +303,7 @@ export function registerMqHandlers(): void {
   ipcMain.handle(
     IpcChannels.MQ_CREATE_QUEUE,
     async (
-      _e,
+      event,
       id: string,
       name: string,
       opts?: {
@@ -221,6 +314,24 @@ export function registerMqHandlers(): void {
         replicationFactor?: number;
       }
     ): Promise<{ ok: boolean; error?: string }> => {
+      requireTrusted(event);
+      const err =
+        checkId(id) ??
+        checkDestName(name) ??
+        (opts !== undefined && (typeof opts !== 'object' || Array.isArray(opts))
+          ? '创建选项不合法'
+          : null) ??
+        (opts?.durable !== undefined && typeof opts.durable !== 'boolean'
+          ? '持久化标记类型不合法'
+          : null) ??
+        (opts?.destType !== undefined &&
+        opts.destType !== 'queue' &&
+        opts.destType !== 'topic'
+          ? '目的地类型不合法'
+          : null) ??
+        checkOptionalNumber(opts?.numPartitions, '分区数', 1, 500) ??
+        checkOptionalNumber(opts?.replicationFactor, '副本数', 1, 500);
+      if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.createQueue)
@@ -245,7 +356,10 @@ export function registerMqHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.MQ_DELETE_QUEUE,
-    async (_e, id: string, name: string): Promise<{ ok: boolean; error?: string }> => {
+    async (event, id: string, name: string): Promise<{ ok: boolean; error?: string }> => {
+      requireTrusted(event);
+      const err = checkId(id) ?? checkDestName(name);
+      if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.deleteQueue)
@@ -270,12 +384,24 @@ export function registerMqHandlers(): void {
   ipcMain.handle(
     IpcChannels.MQ_CREATE_EXCHANGE,
     async (
-      _e,
+      event,
       id: string,
       name: string,
       type: string,
       opts?: { durable?: boolean }
     ): Promise<{ ok: boolean; error?: string }> => {
+      requireTrusted(event);
+      const err =
+        checkId(id) ??
+        checkDestName(name) ??
+        (typeof type !== 'string' ? '交换机类型不合法' : null) ??
+        (opts !== undefined && (typeof opts !== 'object' || Array.isArray(opts))
+          ? '创建选项不合法'
+          : null) ??
+        (opts?.durable !== undefined && typeof opts.durable !== 'boolean'
+          ? '持久化标记类型不合法'
+          : null);
+      if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.createExchange)
@@ -299,7 +425,10 @@ export function registerMqHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.MQ_DELETE_EXCHANGE,
-    async (_e, id: string, name: string): Promise<{ ok: boolean; error?: string }> => {
+    async (event, id: string, name: string): Promise<{ ok: boolean; error?: string }> => {
+      requireTrusted(event);
+      const err = checkId(id) ?? checkDestName(name);
+      if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       if (!driver.deleteExchange)

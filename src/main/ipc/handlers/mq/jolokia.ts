@@ -1,6 +1,7 @@
 import * as http from 'node:http';
 import * as https from 'node:https';
 import type { MqDestination } from '@shared/types';
+import { mapWithLimit } from '@shared/utils';
 
 /** Artemis 临时 topic 订阅队列名（UUID）：订阅断开即删，列表无意义，须过滤 */
 const AMQ_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -287,24 +288,9 @@ function probeCacheSet(key: string, result: ProbeResult): void {
   probeCache.set(key, { result, expiresAt: Date.now() + PROBE_TTL_MS, refreshing: false });
 }
 
-/** 并发池：限制同时进行的异步任务数（参考 drivers/install.ts 的 mapWithConcurrency 模式）。
+/** 并发池：限制同时进行的异步任务数（复用 shared/mapWithLimit，与 drivers/install.ts 同源）。
  *  上千队列时若一次性 Promise.all 会同时发起上千个 HTTP 连接，打爆 broker/本机连接数 */
-async function mapWithLimit<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>
-): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let index = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (index < items.length) {
-      const i = index++;
-      results[i] = await fn(items[i]!);
-    }
-  });
-  await Promise.all(workers);
-  return results;
-}
+const PROBE_CONCURRENCY = 6;
 
 /** 探测 ActiveMQ 管理 API：返回队列/主题列表与失败原因（探测全部失败时列表为空）。
  *  customPath 提供时只探测该 Jolokia 路径（用户自定义部署兜底），否则按部署形态自动探测常见端点 */
@@ -362,7 +348,7 @@ async function doProbe(
       if (searchDests.length > 0) {
         // 并行补队列消息数（search 只拿名字/类型；read MessageCount 为队列级准确值），
         // 单队列失败不影响整体列表；并发池限 6，上千队列时避免同时发起上千个 HTTP
-        const withCounts = await mapWithLimit(searchDests, 6, async (d) => {
+        const withCounts = await mapWithLimit(searchDests, PROBE_CONCURRENCY, async (d) => {
           try {
             const payload = await jolokiaRead(endpoint, d.mbean, user, pass, 800);
             const mc = toNum((payload?.value as Record<string, unknown> | undefined)?.MessageCount);
