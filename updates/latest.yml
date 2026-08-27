@@ -1,8 +1,9 @@
-version: 1.5.0
+version: 1.7.1
 files:
-  - url: https://gitee.com/YoLen_Ly/yolen/releases/download/v1.5.0/YoLen-1.5.0-setup.exe
-    sha512: 0TSM4wQa0w1zxHLhT4IFzaH9XoF4EZilExGRtFv/Rl0d+jbFpKeZ1VCBd2BlnXU619Sq5YkvLL18KRxUZGpcCg==
-    size: 97069079
-path: YoLen-1.5.0-setup.exe
-sha512: 0TSM4wQa0w1zxHLhT4IFzaH9XoF4EZilExGRtFv/Rl0d+jbFpKeZ1VCBd2BlnXU619Sq5YkvLL18KRxUZGpcCg==
-releaseDate: '2026-08-19T10:50:21.778Z'
+  - url: https://gitee.com/YoLen_Ly/yolen/releases/download/v1.7.1/YoLen-1.7.1-setup.exe
+    sha512: Xl/GSctfD9HHI3522hzHAKyycaVu/j8yDKD++Pyk3AVhuwlg3zjVCwNUDRJR3uI29bS8N97wj73/nOL4S0a5pg==
+    size: 97103274
+path: YoLen-1.7.1-setup.exe
+sha512: Xl/GSctfD9HHI3522hzHAKyycaVu/j8yDKD++Pyk3AVhuwlg3zjVCwNUDRJR3uI29bS8N97wj73/nOL4S0a5pg==
+releaseDate: '2026-08-27T05:53:43.302Z'
+releaseNotes: "1.0 正式完工版本：终端多会话、数据库 10 类型统一管理、MQ 交付收尾；启动性能优化；全模块安全与健壮性加固"
