@@ -33,13 +33,37 @@ function normalize(item: unknown): ApiRequestItem | null {
   return it.kind ? (it as ApiRequestItem) : { ...(it as ApiRequestItem), kind: 'http' };
 }
 
+/**
+ * 形状补全：请求条目可能来自导入文件 / 旧版本数据，缺字段（headers/params/body/auth 等）
+ * 会在渲染时崩溃（如 headers.filter）。保存前统一补默认值，保证任何入口的数据都结构完整。
+ * 仅补缺失字段，不覆盖已有值；收藏/集合等可选字段缺省即 undefined。
+ */
+export function withRequestDefaults(request: ApiRequestItem): ApiRequestItem {
+  return {
+    ...request,
+    method: request.method ?? 'GET',
+    params: Array.isArray(request.params) ? request.params : [],
+    headers: Array.isArray(request.headers) ? request.headers : [],
+    body:
+      request.body && typeof request.body === 'object' && request.body.type
+        ? request.body
+        : { type: 'none', content: '' },
+    auth: request.auth && request.auth.type ? request.auth : { type: 'none' },
+    tests: Array.isArray(request.tests) ? request.tests : []
+  };
+}
+
 function readAll(): ApiRequestItem[] {
   if (requestCache) return requestCache;
   try {
     const raw = secureGet(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as unknown[];
-      requestCache = parsed.map(normalize).filter((x): x is ApiRequestItem => x !== null);
+      requestCache = parsed
+        .map(normalize)
+        .filter((x): x is ApiRequestItem => x !== null)
+        // 读取即补全形状：兼容导入文件 / 旧版本缺字段数据，防渲染崩溃
+        .map(withRequestDefaults);
       return requestCache;
     }
   } catch {
@@ -66,9 +90,9 @@ export function loadRequest(id: string): ApiRequestItem | undefined {
   return readAll().find((r) => r.id === id);
 }
 
-/** 新增或更新请求（upsert），完成后通知订阅者 */
+/** 新增或更新请求（upsert），完成后通知订阅者；保存前补全形状（防缺字段数据入库） */
 export function saveRequest(request: ApiRequestItem): void {
-  persist(upsertItem(readAll(), request));
+  persist(upsertItem(readAll(), withRequestDefaults(request)));
 }
 
 /** 删除请求，完成后通知订阅者 */

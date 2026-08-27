@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadSshConnection, subscribeSshConnections } from '@/features/terminal/store';
+import { computeTabsAfterClose as computeNextTabsState } from '@/utils/tabClose';
 
 /** 终端多会话标签页状态（tabs = 已打开的连接 id 列表，activeId = 当前激活标签） */
 export interface SshTabsState {
@@ -8,22 +9,16 @@ export interface SshTabsState {
 }
 
 /**
- * 纯函数：关闭某个标签后的标签状态。
- * 关闭非激活标签 → 激活标签不变；关闭激活标签 → 激活其左邻（无则右邻，再无可选则空）。
+ * 纯函数：关闭某个标签后的标签状态（复用 utils/tabClose 的单一策略：
+ * 关闭非激活标签 → 激活不变；关闭激活标签 → 左邻 → 右邻 → 最后一个）。
  */
 export function computeTabsAfterClose(prev: SshTabsState, closingId: string): SshTabsState {
-  const next = prev.tabs.filter((t) => t !== closingId);
-  let activeId = prev.activeId;
-  if (closingId === prev.activeId) {
-    if (next.length === 0) {
-      activeId = null;
-    } else {
-      const idx = prev.tabs.indexOf(closingId);
-      // 先左邻后右邻（与 useTableTabs 的相邻策略一致），兜底最后一个
-      activeId = prev.tabs[idx - 1] ?? prev.tabs[idx + 1] ?? next[next.length - 1];
-    }
-  }
-  return { tabs: next, activeId };
+  const next = computeNextTabsState(
+    prev.tabs.map((id) => ({ id })),
+    prev.activeId,
+    closingId
+  );
+  return { tabs: next.tabs.map((t) => t.id), activeId: next.activeId };
 }
 
 /**

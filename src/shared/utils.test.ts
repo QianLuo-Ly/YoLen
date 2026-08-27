@@ -5,6 +5,7 @@ import {
   detectJsonFormat,
   joinRemotePath,
   messageOf,
+  messageOfCause,
   quoteIdent,
   stripAnsi
 } from './utils';
@@ -55,6 +56,14 @@ describe('messageOf / joinRemotePath', () => {
     expect(messageOf(new Error('boom'))).toBe('boom');
     expect(messageOf(42)).toBe('42');
     expect(messageOf(null)).toBe('null');
+  });
+  it('messageOfCause 解包 error.cause（fetch failed 场景），无 cause 时回落 message', () => {
+    const cause = new Error('ECONNREFUSED 127.0.0.1:8080');
+    const fetchFailed = new Error('fetch failed');
+    (fetchFailed as { cause?: unknown }).cause = cause;
+    expect(messageOfCause(fetchFailed)).toBe('ECONNREFUSED 127.0.0.1:8080');
+    expect(messageOfCause(new Error('plain'))).toBe('plain');
+    expect(messageOfCause(42)).toBe('42');
   });
   it('joinRemotePath 处理根目录与普通目录', () => {
     expect(joinRemotePath('/', 'a.txt')).toBe('/a.txt');

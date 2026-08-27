@@ -11,6 +11,8 @@ interface Props {
 
 /** JSON 高亮渲染的最大 token 数（超出截断并提示，避免大 JSON 每 token 一个 span 拖垮渲染） */
 const MAX_RENDER_TOKENS = 5000;
+/** pretty-print 的文本长度阈值：超出直接显示原文，避免对超大 JSON 全量 parse+stringify 卡顿 UI */
+const MAX_PRETTY_LEN = 1024 * 1024;
 
 /** 轻量 JSON 语法高亮：把格式化文本拆成带颜色的 token；token 数超上限时截断并提示 */
 function highlightJson(text: string): ReactNode[] {
@@ -70,8 +72,11 @@ function highlightJson(text: string): ReactNode[] {
   return out;
 }
 
-/** 格式化响应体；是 JSON 则美化 + 高亮，否则原样返回 */
+/** 格式化响应体；是 JSON 则美化 + 高亮，否则原样返回。超大文本跳过美化（防 parse+stringify 卡顿） */
 function renderBody(text: string): ReactNode {
+  if (text.length > MAX_PRETTY_LEN) {
+    return text;
+  }
   let pretty: string;
   try {
     pretty = JSON.stringify(JSON.parse(text), null, 2);

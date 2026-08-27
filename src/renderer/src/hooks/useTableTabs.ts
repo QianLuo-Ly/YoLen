@@ -7,6 +7,7 @@ import {
   type TableTab
 } from '@/features/types';
 import { loadConnection } from '@/features/database/store';
+import { computeTabsAfterClose } from '@/utils/tabClose';
 
 /**
  * 多表标签页（顶部标签栏）状态与操作：双击表 → 加入标签并激活；
@@ -99,14 +100,11 @@ export function useTableTabs() {
   const handleCloseTab = useCallback(
     (id: string) => {
       setTabs((prev) => {
-        // updater 内计算下一个激活标签（闭包内读取最新 prev，避免同帧连关两个标签索引错位）
-        const next = prev.filter((t) => t.id !== id);
-        if (id === activeTabId) {
-          const idx = prev.findIndex((t) => t.id === id);
-          const neighbor = prev[idx - 1] ?? prev[idx + 1];
-          setActiveTabId(next.length ? (neighbor?.id ?? next[next.length - 1].id) : null);
-        }
-        return next;
+        // 复用 utils/tabClose 的统一关闭策略（左邻→右邻→最后一个），
+        // 在 updater 内计算下一个激活标签（闭包内读取最新 prev，避免同帧连关两个标签索引错位）
+        const next = computeTabsAfterClose(prev, activeTabId, id);
+        setActiveTabId(next.activeId);
+        return next.tabs;
       });
     },
     [activeTabId]

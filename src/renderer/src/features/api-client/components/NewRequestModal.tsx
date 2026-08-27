@@ -297,6 +297,7 @@ export function NewRequestModal({ onClose }: Props) {
               <textarea
                 className="curl-textarea"
                 value={curlText}
+                maxLength={200000}
                 placeholder={
                   'curl -X POST https://api.example.com/users \\\n  -H "Content-Type: application/json" \\\n  -d \'{"name": "test"}\''
                 }

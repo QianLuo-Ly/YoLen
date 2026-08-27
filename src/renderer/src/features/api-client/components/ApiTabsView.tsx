@@ -9,6 +9,7 @@ import { GraphqlPanel } from './GraphqlPanel';
 import { SocketIoPanel } from './SocketIoPanel';
 import { loadRequest, saveRequest } from '../store';
 import { kindBadge } from '../methodColor';
+import { computeTabsAfterClose } from '@/utils/tabClose';
 
 /** 按请求类型渲染对应协议面板（多标签内容区用） */
 function renderRequestEditor(req: ApiRequestItem | null | undefined) {
@@ -70,10 +71,15 @@ export function ApiTabsView({ item }: { item: ModuleItem }) {
   }
 
   const closeTab = (id: string) => {
+    // 复用 utils/tabClose 的统一关闭策略（左邻→右邻→最后一个），
     // 先由外部计算 next 再更新（不在 updater 内做副作用，StrictMode 下会执行两次）
-    const next = tabIds.filter((t) => t !== id);
-    setTabIds(next);
-    if (activeId === id) setActiveId(next.length ? next[next.length - 1] : null);
+    const next = computeTabsAfterClose(
+      tabIds.map((t) => ({ id: t })),
+      activeId,
+      id
+    );
+    setTabIds(next.tabs.map((t) => t.id));
+    setActiveId(next.activeId);
   };
 
   const closeOthers = (id: string) => {

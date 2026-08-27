@@ -45,6 +45,20 @@ export function messageOf(error: unknown): string {
 }
 
 /**
+ * 错误信息解包（fetch 场景专用）：Node 原生 fetch 失败时 error.message 常为 'fetch failed'，
+ * 真实原因在 error.cause（如 ERR_CONNECTION_REFUSED / ECONNREFUSED）。API / SSE / WS 各
+ * handler 共用，避免每处各写一份解包逻辑。
+ */
+export function messageOfCause(error: unknown): string {
+  if (error instanceof Error) {
+    const cause = (error as { cause?: unknown }).cause;
+    if (cause instanceof Error && cause.message) return cause.message;
+    return error.message;
+  }
+  return String(error);
+}
+
+/**
  * 穷尽性检查兜底（编译期防漏分支）：
  * 在 if/else 链或 switch 的 default 末尾调用，若该处类型未被穷尽收窄为 never，
  * TypeScript 会直接编译报错——新增联合成员（如 DbKind 新类型）漏处理任何一处分发时立即暴露。

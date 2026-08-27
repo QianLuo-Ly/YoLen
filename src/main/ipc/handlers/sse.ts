@@ -1,10 +1,40 @@
 import { app, ipcMain, webContents, type WebContents } from 'electron';
 import { IpcChannels, type KeyValuePair, type SseEvent } from '@shared/types';
-import { assertSafeRequestUrl } from '../trust';
-import { messageOfCause } from './api';
+import { messageOfCause } from '@shared/utils';
+import { assertSafeRequestUrl, isTrustedSender } from '../trust';
 
 /** 活跃的 SSE 连接（connectionId → 控制句柄） */
 const connections = new Map<string, { controller: AbortController; target: WebContents }>();
+
+/** 单连接累计输出上限（AGENTS.md §5.1：SSE 单连接输出 1MB），超出即中止并通知（防内存无界增长） */
+const MAX_SSE_OUTPUT_BYTES = 1024 * 1024;
+/** connectionId 长度上限（形如 sse_<uuid>，≤64；留足余量） */
+const MAX_CONN_ID_LEN = 128;
+/** 连接 URL 长度上限（普通字符串 1MB 内的合理 SSE URL 上限） */
+const MAX_SSE_URL_LEN = 8192;
+/** 请求头数量上限（防被攻陷渲染层灌入超长 headers 数组） */
+const MAX_HEADER_COUNT = 200;
+
+/** connectionId 参数校验：非空字符串且长度受限 */
+function isValidConnId(connectionId: unknown): connectionId is string {
+  return (
+    typeof connectionId === 'string' &&
+    connectionId.length > 0 &&
+    connectionId.length <= MAX_CONN_ID_LEN
+  );
+}
+
+/** headers 参数校验：数组且每项 key/value 为字符串、总数受限 */
+function isValidHeaders(headers: unknown): headers is KeyValuePair[] {
+  if (!Array.isArray(headers) || headers.length > MAX_HEADER_COUNT) return false;
+  return headers.every(
+    (h) =>
+      h &&
+      typeof h === 'object' &&
+      typeof (h as KeyValuePair).key === 'string' &&
+      typeof (h as KeyValuePair).value === 'string'
+  );
+}
 
 /** 按 connectionId 推送事件到对应渲染窗口 */
 function emit(connectionId: string, payload: Omit<SseEvent, 'connectionId'>): void {
@@ -82,9 +112,20 @@ async function runStream(
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let totalBytes = 0;
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      // 累计输出上限：超出即中止读取并通知（防服务端无限流/大事件块拖垮内存）
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_SSE_OUTPUT_BYTES) {
+        emitCurrent({
+          status: 'error',
+          error: `SSE 输出超过 ${MAX_SSE_OUTPUT_BYTES / 1024 / 1024}MB 上限，已停止接收`
+        });
+        await reader.cancel();
+        return;
+      }
       // 归一化 CRLF → LF，保证 \n\n 空行分隔对 CRLF 事件流同样可靠
       buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
       const idx = buffer.lastIndexOf('\n\n');
@@ -133,9 +174,31 @@ export function registerSseHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.SSE_CONNECT,
-    (event, url: string, headers: KeyValuePair[], connectionId: string) => {
+    (event, url: unknown, headers: unknown, connectionId: unknown) => {
       // 闭包捕获目标窗口：校验失败等早期分支不依赖 connections map（尚未写入时 emit 会静默丢弃）
       const target = event.sender;
+      const fail = (message: string): { ok: false; error: string } => {
+        if (!target.isDestroyed()) {
+          target.send(IpcChannels.SSE_EVENT, {
+            connectionId: typeof connectionId === 'string' ? connectionId : '',
+            status: 'error',
+            error: message,
+            time: Date.now()
+          });
+        }
+        return { ok: false, error: message };
+      };
+      // 参数校验：可信来源 + url/headers/connectionId 类型与长度（AGENTS.md §5.2）
+      if (!isTrustedSender(event)) return fail('拒绝访问：来源不可信');
+      if (
+        typeof url !== 'string' ||
+        url.length === 0 ||
+        url.length > MAX_SSE_URL_LEN ||
+        !isValidConnId(connectionId) ||
+        !isValidHeaders(headers)
+      ) {
+        return fail('无效的连接参数');
+      }
       // 关闭同 id 的旧连接（重连场景）
       closeConnection(connectionId);
 
@@ -144,18 +207,7 @@ export function registerSseHandlers(): void {
         // SSRF 纵深防御：仅允许 http/https 目标
         safeUrl = assertSafeRequestUrl(url, 'http');
       } catch (error) {
-        // 校验失败：用闭包 target 直接推送错误事件（参照 websocket.ts 的写法），
-        // 渲染层 connectSse 返回 !ok 时也能兜底同步状态
-        const message = messageOfCause(error);
-        if (!target.isDestroyed()) {
-          target.send(IpcChannels.SSE_EVENT, {
-            connectionId,
-            status: 'error',
-            error: message,
-            time: Date.now()
-          });
-        }
-        return { ok: false, error: message };
+        return fail(messageOfCause(error));
       }
 
       const controller = new AbortController();
@@ -167,7 +219,8 @@ export function registerSseHandlers(): void {
     }
   );
 
-  ipcMain.handle(IpcChannels.SSE_CLOSE, (_event, connectionId: string) => {
+  ipcMain.handle(IpcChannels.SSE_CLOSE, (_event, connectionId: unknown) => {
+    if (!isValidConnId(connectionId)) return;
     closeConnection(connectionId);
   });
 }

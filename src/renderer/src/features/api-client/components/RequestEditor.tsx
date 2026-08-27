@@ -19,12 +19,13 @@ import { TestsEditor } from './TestsEditor';
 import { LoadTestModal } from './LoadTestModal';
 import { ResponseView } from './ResponseView';
 import { CodeGenModal } from './CodeGenModal';
-import { CodeIcon, CopyIcon, DownloadIcon, GaugeIcon, TrashIcon } from '@/components/icons';
+import { CodeIcon, CopyIcon, DownloadIcon, GaugeIcon, TrashIcon, UploadIcon } from '@/components/icons';
 import { METHOD_COLOR, METHOD_OPTIONS } from '../methodColor';
-import { deleteRequest, loadEnvVars, resolveEnvText, saveRequest, addHistory } from '../store';
+import { createRequestId, deleteRequest, loadEnvVars, resolveEnvText, saveRequest, addHistory } from '../store';
 import { runAssertions } from '../tests';
 import { showToast } from '@/utils/toast';
 import { genCurl } from '../genCode';
+import { OPEN_API_REQUEST_EVENT } from '@/features/types';
 
 interface Props {
   request: ApiRequestItem;
@@ -119,10 +120,37 @@ export function RequestEditor({ request }: Props) {
   const handleExport = async () => {
     try {
       const res = await window.yolen.exportApiRequest(currentRequest);
-      if (res.ok) showToast(`已导出到 ${res.path}`);
-      else showToast(res.error ?? '导出失败', 'error');
+      if (res.ok) {
+        showToast(
+          res.strippedCredentials
+            ? `已导出到 ${res.path}（认证凭据已脱敏为 ***）`
+            : `已导出到 ${res.path}`
+        );
+      } else showToast(res.error ?? '导出失败', 'error');
     } catch (err) {
       showToast(`导出失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  };
+
+  /** 从 JSON 文件导入请求：重新生成 id（避免与已存请求冲突），保存后自动打开 */
+  const handleImport = async () => {
+    try {
+      const res = await window.yolen.importApiRequest();
+      if (!res.ok) {
+        if (res.error) showToast(res.error, 'error');
+        return;
+      }
+      // 重新生成 id 防止覆盖同名请求；name 加「（导入）」标记来源，方便辨识
+      const req: ApiRequestItem = {
+        ...res.data,
+        id: createRequestId(),
+        name: `${res.data.name || '未命名请求'}（导入）`
+      };
+      saveRequest(req);
+      window.dispatchEvent(new CustomEvent(OPEN_API_REQUEST_EVENT, { detail: req.id }));
+      showToast(`已导入「${res.data.name || '未命名请求'}」`);
+    } catch (err) {
+      showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`, 'error');
     }
   };
 
@@ -274,6 +302,9 @@ export function RequestEditor({ request }: Props) {
         </ToolButton>
         <ToolButton icon={CodeIcon} title="生成代码片段" onClick={() => setCodeOpen(true)}>
           生成代码
+        </ToolButton>
+        <ToolButton icon={UploadIcon} title="从 JSON 文件导入请求" onClick={() => void handleImport()}>
+          导入
         </ToolButton>
         <ToolButton icon={DownloadIcon} title="导出请求到 JSON 文件" onClick={handleExport}>
           导出

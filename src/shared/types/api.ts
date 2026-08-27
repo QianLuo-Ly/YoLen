@@ -86,8 +86,10 @@ export interface ApiResponseResult {
   error?: string;
 }
 
-/** 请求导出结果（保存对话框） */
-export type ApiFileResult = { ok: true; path: string } | { ok: false; error?: string };
+/** 请求导出结果（保存对话框）；strippedCredentials 标记导出时是否已将认证凭据脱敏 */
+export type ApiFileResult =
+  | { ok: true; path: string; strippedCredentials?: boolean }
+  | { ok: false; error?: string };
 
 /** 请求导入结果（打开对话框 + 解析） */
 export type ApiImportResult = { ok: true; data: ApiRequestItem } | { ok: false; error?: string };
@@ -138,6 +140,8 @@ export interface WebSocketMessage {
   direction: 'send' | 'receive';
   data: string;
   time: number;
+  /** 渲染层自增序号（仅作稳定列表 key 用） */
+  seq?: number;
 }
 
 /** 主进程推送的 WebSocket 事件 */

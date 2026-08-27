@@ -10,7 +10,7 @@ import type {
   ApiResponseResult,
   KeyValuePair
 } from '@shared/types';
-import { buildQueryString } from '@shared/utils';
+import { buildQueryString, messageOfCause } from '@shared/utils';
 
 /** 响应体大小上限：10 MB（超出截断显示） */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -74,19 +74,6 @@ function buildBody(body: ApiRequestData['body']): string | undefined {
   if (body.type === 'none' || !body.content) return undefined;
   // 原样发送（JSON 也按原文，非法 JSON 同样透传）
   return body.content;
-}
-
-/**
- * 错误信息解包：fetch 失败时 error.message 常为 'fetch failed'，真实原因在 error.cause
- * （如 ERR_CONNECTION_REFUSED / ECONNREFUSED 等）。供本模块各 handler 复用。
- */
-export function messageOfCause(error: unknown): string {
-  if (error instanceof Error) {
-    const cause = (error as { cause?: unknown }).cause;
-    if (cause instanceof Error && cause.message) return cause.message;
-    return error.message;
-  }
-  return String(error);
 }
 
 /** 两个 URL 是否同源（协议 + 主机 + 端口） */
@@ -252,7 +239,49 @@ function hostWindow(): BrowserWindow | null {
   return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
 }
 
-/** 导出请求到 JSON 文件（保存对话框） */
+/** 导出时需脱敏的凭据头 key（大小写不敏感；与跨域跳转剥离的凭据头集合一致） */
+const CREDENTIAL_HEADER_KEYS = new Set(['authorization', 'cookie', 'proxy-authorization']);
+
+/**
+ * 导出前脱敏：把认证配置中的秘密值（basic 密码 / bearer token / apikey 值）
+ * 与凭据头（Authorization / Cookie 等）的值替换为占位符，保留字段结构
+ * （导入后仍可识别认证方式，重新填写即可）。
+ * 凭据加密链路只覆盖应用内持久化；导出文件会离开应用，明文写盘违反 AGENTS.md §5.3，
+ * 因此一律脱敏，返回值标记是否确实发生了脱敏（供 UI 提示用户）。
+ */
+function sanitizeForExport(data: ApiRequestItem): { sanitized: ApiRequestItem; stripped: boolean } {
+  let stripped = false;
+  const sanitized: ApiRequestItem = {
+    ...data,
+    auth: data.auth ? { ...data.auth } : undefined,
+    headers: data.headers.map((h) => ({ ...h }))
+  };
+  if (sanitized.auth) {
+    if (sanitized.auth.basic) {
+      if (sanitized.auth.basic.password) {
+        sanitized.auth.basic = { ...sanitized.auth.basic, password: '***' };
+        stripped = true;
+      }
+    }
+    if (sanitized.auth.bearer?.token) {
+      sanitized.auth.bearer = { token: '***' };
+      stripped = true;
+    }
+    if (sanitized.auth.apikey?.value) {
+      sanitized.auth.apikey = { ...sanitized.auth.apikey, value: '***' };
+      stripped = true;
+    }
+  }
+  for (const h of sanitized.headers) {
+    if (h.enabled && h.value && CREDENTIAL_HEADER_KEYS.has(h.key.trim().toLowerCase())) {
+      h.value = '***';
+      stripped = true;
+    }
+  }
+  return { sanitized, stripped };
+}
+
+/** 导出请求到 JSON 文件（保存对话框）；认证凭据一律脱敏后写入 */
 export async function exportApiRequest(data: ApiRequestItem): Promise<ApiFileResult> {
   const win = hostWindow();
   if (!win) return { ok: false, error: '无窗口' };
@@ -263,14 +292,15 @@ export async function exportApiRequest(data: ApiRequestItem): Promise<ApiFileRes
   });
   if (canceled || !filePath) return { ok: false };
   try {
-    await fs.writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
-    return { ok: true, path: filePath };
+    const { sanitized, stripped } = sanitizeForExport(data);
+    await fs.writeFile(filePath, JSON.stringify(sanitized, null, 2), 'utf-8');
+    return { ok: true, path: filePath, strippedCredentials: stripped };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
-/** 从 JSON 文件导入请求（打开对话框），返回完整请求条目 */
+/** 从 JSON 文件导入请求（打开对话框），返回完整请求条目；形状校验后交给渲染层补全缺省字段 */
 export async function importApiRequest(): Promise<ApiImportResult> {
   const win = hostWindow();
   if (!win) return { ok: false, error: '无窗口' };
@@ -283,7 +313,20 @@ export async function importApiRequest(): Promise<ApiImportResult> {
   try {
     const text = await fs.readFile(filePaths[0], 'utf-8');
     const data = JSON.parse(text) as ApiRequestItem;
-    if (!data || typeof data.id !== 'string' || typeof data.name !== 'string') {
+    // 结构校验：id/name/url 必须为字符串，kind 必须是已知类型；其余字段（headers/params/body 等）
+    // 由渲染层 withRequestDefaults 补全，此处只防「根本不是请求文件」与超长输入
+    const KIND_SET = new Set(['http', 'websocket', 'sse', 'graphql', 'socketio']);
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      typeof data.id !== 'string' ||
+      !data.id.trim() ||
+      data.id.length > 512 ||
+      typeof data.name !== 'string' ||
+      typeof data.url !== 'string' ||
+      data.url.length > 8192 ||
+      (data.kind !== undefined && !KIND_SET.has(data.kind))
+    ) {
       return { ok: false, error: '不是有效的 YoLen 请求文件' };
     }
     return { ok: true, data };

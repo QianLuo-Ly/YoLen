@@ -35,6 +35,9 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
   const listRef = useRef<HTMLDivElement>(null);
   // 挂载时生成一次，整个面板生命周期不变
   const connectionIdRef = useRef<string>(createConnId());
+  // 自增消息序号：供稳定 key 使用（消息列表为追加型 + 裁剪最旧，index key 在替换时可能错位；
+  // 与 SocketIoPanel 的 seq 策略一致，列表 key 不随裁剪漂移）
+  const msgSeqRef = useRef(0);
 
   useEffect(() => {
     const connectionId = connectionIdRef.current;
@@ -44,7 +47,12 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
       if (event.status === 'error') {
         setStatus('error');
       } else if (event.message !== undefined) {
-        appendMessage({ direction: 'receive', data: event.message as string, time: event.time });
+        appendMessage({
+          direction: 'receive',
+          data: event.message as string,
+          time: event.time,
+          seq: ++msgSeqRef.current
+        });
         setStatus('open');
       } else {
         setStatus(event.status);
@@ -88,7 +96,12 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
     void window.yolen.sendWebSocket(connectionIdRef.current, input).catch(() => {
       // 发送失败由连接状态事件体现
     });
-    appendMessage({ direction: 'send', data: input, time: Date.now() });
+    appendMessage({
+      direction: 'send',
+      data: input,
+      time: Date.now(),
+      seq: ++msgSeqRef.current
+    });
     setInput('');
   };
 
@@ -112,8 +125,8 @@ export function WebSocketPanel({ request }: { request: ApiRequestItem }) {
 
       <div className="ws-messages" ref={listRef}>
         {messages.length === 0 && <EmptyState variant="hint" title="连接后收发消息将显示在这里" />}
-        {messages.map((m, i) => (
-          <div key={i} className={`ws-msg ${m.direction}`}>
+        {messages.map((m) => (
+          <div key={m.seq ?? `${m.time}-${m.direction}`} className={`ws-msg ${m.direction}`}>
             <div className="ws-msg-meta">
               {m.direction === 'send' ? '发送' : '接收'} · {new Date(m.time).toLocaleTimeString()}
             </div>
