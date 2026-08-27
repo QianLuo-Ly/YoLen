@@ -2,9 +2,12 @@ import { app, BrowserWindow, net, protocol } from 'electron';
 import { createMainWindow } from './window';
 import { registerIpcHandlers } from './ipc';
 import { findBackgroundFile } from './ipc/handlers/bg';
+import { perfLog } from './perf';
 import { pathToFileURL } from 'url';
 import { appendFile, mkdir } from 'fs/promises';
 import { join } from 'path';
+
+perfLog('main-module-eval');
 
 // 自定义协议：渲染层加载内容区背景图（yolen-bg://，绕过 CSP img-src 对 file:// 的拦截）。
 // registerSchemesAsPrivileged 必须在 app ready 之前调用。
@@ -77,7 +80,9 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    perfLog('app-ready');
     registerIpcHandlers();
+    perfLog('ipc-registered');
     // 背景图协议：读取 userData/background.<ext>，缺失时返回 404
     protocol.handle('yolen-bg', async () => {
       const file = await findBackgroundFile();
@@ -85,6 +90,7 @@ if (!app.requestSingleInstanceLock()) {
       return net.fetch(pathToFileURL(file).toString());
     });
     createMainWindow();
+    perfLog('window-created');
 
     // macOS 上点击 Dock 图标时若无窗口则重建
     app.on('activate', () => {

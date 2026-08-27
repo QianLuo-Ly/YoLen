@@ -1,6 +1,6 @@
 import type { ApiItemKind, ApiRequestItem, EnvVar } from '@shared/types';
-import { persistLocal } from '@/utils/persist';
-import { secureGet, secureRemove, secureSet } from '@/utils/secureStore';
+import { onStoreSynced, persistLocal } from '@/utils/persist';
+import { isSecureReady, secureGet, secureRemove, secureSet } from '@/utils/secureStore';
 import { upsertItem } from '@/utils/list';
 
 /** 请求列表持久化键 */
@@ -22,6 +22,16 @@ const COLLECTION_STORAGE_KEY = 'yolen.api.collections';
 let requestCache: ApiRequestItem[] | null = null;
 let envCache: ApiEnvironment[] | null = null;
 let collectionCache: ApiCollection[] | null = null;
+
+// 后台同步完成（首帧后磁盘数据恢复 + 敏感数据解密）：失效内存缓存并广播刷新，
+// 保证恢复的请求/环境/集合立即出现在侧栏（防空列表被首次读取缓存永久挡住）
+onStoreSynced(() => {
+  requestCache = null;
+  envCache = null;
+  collectionCache = null;
+  window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
+  window.dispatchEvent(new CustomEvent(ENV_CHANGE_EVENT));
+});
 
 /** 兼容旧数据并校验形状：无 kind 字段的条目视为 http；结构损坏的条目丢弃（防渲染异常） */
 function normalize(item: unknown): ApiRequestItem | null {
@@ -55,6 +65,8 @@ export function withRequestDefaults(request: ApiRequestItem): ApiRequestItem {
 
 function readAll(): ApiRequestItem[] {
   if (requestCache) return requestCache;
+  // 敏感数据解密未完成：返回空但不缓存（后台解密完成后经 STORE_SYNCED_EVENT 刷新，防空列表被永久缓存）
+  if (!isSecureReady()) return [];
   try {
     const raw = secureGet(STORAGE_KEY);
     if (raw) {
@@ -127,6 +139,8 @@ const ACTIVE_ENV_KEY = 'yolen.api.active-env';
 
 function readEnvironments(): ApiEnvironment[] {
   if (envCache) return envCache;
+  // 同 readAll：解密未完成时不缓存空列表，等待 STORE_SYNCED_EVENT 刷新
+  if (!isSecureReady()) return [];
   try {
     const raw = secureGet(ENVS_STORAGE_KEY);
     if (raw) {

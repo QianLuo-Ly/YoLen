@@ -2,8 +2,8 @@ import { app, net, shell, type BrowserWindow } from 'electron';
 import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'path';
-import semver from 'semver';
-import { autoUpdater, type ProgressInfo } from 'electron-updater';
+import { lazyRequire } from '../../lazyRequire';
+import type { ProgressInfo } from 'electron-updater';
 import { messageOf } from '@shared/utils';
 import { assertSafeRequestUrl } from '../trust';
 import {
@@ -33,6 +33,16 @@ import {
  * - 请求带 cache-busting 参数与 no-cache 头，规避 Gitee CDN 对 raw 直链的缓存
  * - 仓库须保持公开（private 仓库 raw 下载需认证）
  */
+
+/** 延迟加载 semver（版本比对首次用到时才 require，不随主进程启动加载） */
+function loadSemver(): typeof import('semver') {
+  return lazyRequire<typeof import('semver')>('semver');
+}
+
+/** 延迟加载 electron-updater（增量更新仅打包环境使用，不随主进程启动加载） */
+function loadUpdater(): typeof import('electron-updater') {
+  return lazyRequire<typeof import('electron-updater')>('electron-updater');
+}
 const UPDATE_MANIFEST_URL = 'https://gitee.com/YoLen_Ly/yolen/raw/master/version.json';
 /** 默认发布页：从清单地址推导 Gitee releases 页（version.json 未提供 url 时兜底） */
 const DEFAULT_RELEASE_PAGE = UPDATE_MANIFEST_URL.replace(
@@ -71,7 +81,7 @@ async function fetchVersionManifest(): Promise<ManifestResult> {
       return { ok: false, error: `版本服务器响应异常（HTTP ${response.status}）` };
     }
     const manifest = (await response.json()) as VersionManifest;
-    if (typeof manifest.version !== 'string' || !semver.valid(manifest.version.trim())) {
+    if (typeof manifest.version !== 'string' || !loadSemver().valid(manifest.version.trim())) {
       return { ok: false, error: '版本清单格式不正确（缺少合法的 version 字段）' };
     }
     return { ok: true, manifest };
@@ -86,6 +96,7 @@ async function fetchVersionManifest(): Promise<ManifestResult> {
  * - dev 环境无 app-update.yml，该路径直接跳过。
  */
 function initAutoUpdater(): void {
+  const { autoUpdater } = loadUpdater();
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
   // electron-updater 内部失败会 emit('error')：Node EventEmitter 的 'error' 事件若无监听器会抛异常，
@@ -109,7 +120,7 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
   if (fetched.ok) {
     const { version, notes, url } = fetched.manifest;
     const latestVersion = (version as string).trim();
-    const hasUpdate = semver.gt(latestVersion, currentVersion);
+    const hasUpdate = loadSemver().gt(latestVersion, currentVersion);
     return {
       ok: true,
       hasUpdate,
@@ -124,6 +135,7 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
   // 兜底：打包环境 electron-updater（latest.yml）；dev 环境直接返回主路径错误
   if (app.isPackaged) {
     try {
+      const { autoUpdater } = loadUpdater();
       initAutoUpdater();
       const result = await autoUpdater.checkForUpdates();
       // 无可用更新时 resolve null（当前已是最新）
@@ -138,7 +150,7 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
       }
       const info = result.updateInfo;
       const latestVersion = info.version;
-      const hasUpdate = semver.gt(latestVersion, currentVersion);
+      const hasUpdate = loadSemver().gt(latestVersion, currentVersion);
       let notes: string | undefined;
       if (typeof info.releaseNotes === 'string') notes = info.releaseNotes;
       else if (Array.isArray(info.releaseNotes)) {
@@ -208,7 +220,7 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
     const latestVersion = (version as string).trim();
     // 下载前校验：清单版本必须高于当前版本（防对「已是最新」状态误点下载/清单回退时下载旧包）
     const currentVersion = app.getVersion();
-    if (!semver.gt(latestVersion, currentVersion)) {
+    if (!loadSemver().gt(latestVersion, currentVersion)) {
       throw new Error(`当前已是最新版本（v${currentVersion}），无需下载`);
     }
 
@@ -216,12 +228,13 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
     // 版本一致性校验：electron-updater 下载的是 latest.yml 指向的版本，
     // 若 latest.yml 未随 version.json 同步，会下载到旧版/错误版本 → 直接跳过走直链
     if (app.isPackaged) {
+      const { autoUpdater } = loadUpdater();
       let onProgress: ((info: ProgressInfo) => void) | null = null;
       try {
         initAutoUpdater();
         const result = await autoUpdater.checkForUpdates();
         const updaterVersion = result?.updateInfo?.version;
-        if (updaterVersion && semver.eq(updaterVersion, latestVersion)) {
+        if (updaterVersion && loadSemver().eq(updaterVersion, latestVersion)) {
           onProgress = (info: ProgressInfo) => {
             emitProgress(win, {
               status: 'downloading',

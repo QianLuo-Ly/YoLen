@@ -1,4 +1,4 @@
-import { persistLocal } from './persist';
+import { onStoreSynced, persistLocal } from './persist';
 
 /**
  * 连接型 store 工厂：收敛 db/mq/ssh 三份高度雷同的「连接配置持久化」实现
@@ -86,6 +86,13 @@ export function createConnectionStore<T extends { id: string }>(
     window.addEventListener(changeEvent, listener);
     return () => window.removeEventListener(changeEvent, listener);
   };
+
+  // 后台同步完成（首帧后磁盘数据恢复到 localStorage）：失效内存缓存并广播刷新，
+  // 保证恢复的连接配置立即出现在侧栏（防空列表被首次读取缓存永久挡住）
+  onStoreSynced(() => {
+    cache = null;
+    window.dispatchEvent(new CustomEvent(changeEvent));
+  });
 
   const getCurrentId = (): string | null => currentId;
 

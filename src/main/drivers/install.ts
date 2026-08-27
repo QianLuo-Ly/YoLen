@@ -6,10 +6,14 @@ import { Module, createRequire } from 'module';
 import { createHash, randomBytes } from 'crypto';
 import { tmpdir } from 'os';
 import { pathToFileURL } from 'url';
-import semver from 'semver';
-import * as tar from 'tar';
+import { lazyRequire } from '../lazyRequire';
 import { messageOf, mapWithLimit } from '@shared/utils';
 import type { DriverSpec } from './registry';
+
+/** 延迟加载 semver（驱动版本比对首次用到时才 require，不随主进程启动加载） */
+function loadSemver(): typeof import('semver') {
+  return lazyRequire<typeof import('semver')>('semver');
+}
 
 /**
  * 驱动官方下载/安装器。
@@ -90,9 +94,9 @@ function installedVersionOf(name: string): string | null {
 /** 官方包是否已安装且版本满足范围 */
 function isSatisfied(name: string, range: string): boolean {
   const cached = installedVersions.get(name);
-  if (cached && semver.satisfies(cached, range)) return true;
+  if (cached && loadSemver().satisfies(cached, range)) return true;
   const installed = installedVersionOf(name);
-  if (installed && semver.satisfies(installed, range)) {
+  if (installed && loadSemver().satisfies(installed, range)) {
     installedVersions.set(name, installed);
     return true;
   }
@@ -124,8 +128,8 @@ function getPackument(name: string): Promise<NpmPackument> {
 
 /** 在官方元数据中挑选满足范围的最新版本 */
 function pickVersion(packument: NpmPackument, range: string): NpmVersionMeta {
-  const versions = Object.keys(packument.versions).filter((v) => semver.valid(v));
-  const picked = semver.maxSatisfying(versions, range);
+  const versions = Object.keys(packument.versions).filter((v) => loadSemver().valid(v));
+  const picked = loadSemver().maxSatisfying(versions, range);
   if (!picked) {
     throw new Error(`官方 npm 源中未找到满足版本范围 ${range} 的 ${packument.name}`);
   }
@@ -176,6 +180,8 @@ async function installOne(packument: NpmPackument, meta: NpmVersionMeta): Promis
   await rm(target, { recursive: true, force: true });
   await mkdir(target, { recursive: true });
   // tarball 顶层为 package/，strip 1 去掉；临时文件承载 tar 流（tar.x 类型仅支持 file 路径）
+  // tar 延迟加载：仅实际解压驱动包时才 require（不随主进程启动加载）
+  const tar = lazyRequire<typeof import('tar')>('tar');
   const tmpFile = join(tmpdir(), `yolen-driver-${randomBytes(8).toString('hex')}.tgz`);
   await writeFile(tmpFile, buffer);
   try {
@@ -207,13 +213,11 @@ async function installTree(name: string, range: string): Promise<void> {
     // 磁盘版本不在范围内即重装：覆盖「磁盘版本高于范围内最高」（registry 范围回退后旧驱动
     // 判定为未安装但 ensureDriver 每次都 ok 不装、UI 显示「下载驱动」永远无效）的缺陷；
     // pickVersion 已保证取下范围内最高版本，满足范围内时不会降级
-    if (current === null || !semver.satisfies(current, range)) {
+    if (current === null || !loadSemver().satisfies(current, range)) {
       await installOne(packument, meta);
     }
     const deps = Object.entries(meta.dependencies ?? {});
-    await mapWithLimit(deps, MAX_CONCURRENCY, ([dep, depRange]) =>
-      installTree(dep, depRange)
-    );
+    await mapWithLimit(deps, MAX_CONCURRENCY, ([dep, depRange]) => installTree(dep, depRange));
   })();
   installing.set(name, task);
   try {

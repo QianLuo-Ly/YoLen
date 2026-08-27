@@ -2,6 +2,7 @@ import { app, shell, BrowserWindow, Menu } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { join } from 'path';
 import { isTrustedUrl } from './ipc/trust';
+import { PERF_ENABLED, perfLog } from './perf';
 
 /** 解析应用图标路径：dev 读项目根 build/，打包后读 resources 目录（extraResources 注入） */
 function resolveIconPath(): string {
@@ -44,7 +45,19 @@ export function createMainWindow(): BrowserWindow {
   mainWindow.maximize();
 
   mainWindow.on('ready-to-show', () => {
+    perfLog('window-ready-to-show');
     mainWindow.show();
+    // 性能诊断模式：展示后 4 秒自动退出，便于脚本化采集启动耗时
+    if (PERF_ENABLED) {
+      setTimeout(() => {
+        perfLog('perf-run-quit');
+        app.quit();
+      }, 4000);
+    }
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    perfLog('renderer-did-finish-load');
   });
 
   // 外部链接一律交给系统浏览器，不在应用内新开窗口（仅允许 http/https，防 file: 等协议）
@@ -115,7 +128,11 @@ export function createMainWindow(): BrowserWindow {
   if (process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']);
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+    mainWindow.loadFile(
+      join(__dirname, '../renderer/index.html'),
+      // 性能诊断模式：向渲染层注入 ?perf=1，驱动 main.tsx 输出阶段耗时
+      PERF_ENABLED ? { query: { perf: '1' } } : undefined
+    );
   }
 
   return mainWindow;

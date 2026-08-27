@@ -1,8 +1,14 @@
 /**
  * 通用持久化双写工具：
  * localStorage 负责当前 origin 的快速读写；主进程 userData 文件（经 IPC store:save）
- * 负责跨 origin 备份。启动时 syncAllFromDisk() 恢复，解决 dev 端口切换 / 打包后
- * origin 变化导致的配置"丢失"（localStorage 按 origin 隔离，端口一变就读不到）。
+ * 负责跨 origin 备份。启动时同步恢复，解决 dev 端口切换 / 打包后 origin 变化导致的
+ * 配置"丢失"（localStorage 按 origin 隔离，端口一变就读不到）。
+ *
+ * 启动策略（首帧不等数据）：
+ * - syncCriticalFromDisk()：首帧前同步「防闪烁」关键键（主题/强调色/设置/侧栏宽度）——
+ *   首帧渲染直接读取这些值，同步后再挂载避免主题闪烁/布局跳动；
+ * - syncRestFromDisk()：首帧后后台同步其余键（连接/历史/缓存等），完成后由调用方
+ *   广播 STORE_SYNCED_EVENT，各 store 失效内存缓存并刷新（防空列表被永久缓存）。
  */
 
 import { STORE_ALLOWED_KEY_PREFIXES } from '@shared/types/settings';
@@ -99,26 +105,65 @@ export function removePersistedByPrefix(prefix: string): number {
 }
 
 /**
- * 启动时（App 挂载前）执行：对每个登记键做双向同步——
+ * 启动时执行：对单个键做双向同步——
  * - 本地有数据：备份到文件（以本地为准，防覆盖）
  * - 本地为空而文件有数据（端口切换/打包后）：恢复到 localStorage
  */
-export async function syncAllFromDisk(): Promise<void> {
-  for (const [localKey, fileKey] of Object.entries(FILE_KEYS)) {
-    try {
-      const disk = (await window.yolen?.loadStore?.(fileKey)) ?? null;
-      const raw = localStorage.getItem(localKey);
-      if (raw !== null && raw !== '') {
-        if (JSON.stringify(parseValue(raw)) !== JSON.stringify(disk)) {
-          // 双写失败不阻断（主进程可能因大小限制等拒绝）
-          void window.yolen?.saveStore?.(fileKey, parseValue(raw)).catch(() => undefined);
-        }
-      } else if (disk !== null && disk !== undefined) {
-        // 字符串（含 safeStorage 密文）必须原样写入，JSON.stringify 会加引号破坏密文前缀
-        localStorage.setItem(localKey, typeof disk === 'string' ? disk : JSON.stringify(disk));
+async function syncKey(localKey: string, fileKey: string): Promise<void> {
+  try {
+    const disk = (await window.yolen?.loadStore?.(fileKey)) ?? null;
+    const raw = localStorage.getItem(localKey);
+    if (raw !== null && raw !== '') {
+      if (JSON.stringify(parseValue(raw)) !== JSON.stringify(disk)) {
+        // 双写失败不阻断（主进程可能因大小限制等拒绝）
+        void window.yolen?.saveStore?.(fileKey, parseValue(raw)).catch(() => undefined);
       }
-    } catch {
-      // 单个键同步失败不阻断其余键
+    } else if (disk !== null && disk !== undefined) {
+      // 字符串（含 safeStorage 密文）必须原样写入，JSON.stringify 会加引号破坏密文前缀
+      localStorage.setItem(localKey, typeof disk === 'string' ? disk : JSON.stringify(disk));
     }
+  } catch {
+    // 单个键同步失败不阻断其余键
   }
+}
+
+/** 首帧前必须同步的关键键（首帧渲染直接读取，防主题闪烁 / 侧栏宽度跳动） */
+const CRITICAL_KEYS = new Set([
+  'yolen.theme',
+  'yolen.accent',
+  'yolen.settings',
+  'yolen.sidebarWidth'
+]);
+
+/** 后台同步完成事件：syncRestFromDisk + initSecureStore 完成后由 main.tsx 派发，store 失效缓存并刷新 */
+export const STORE_SYNCED_EVENT = 'yolen:store-synced';
+
+/** 订阅后台同步完成事件（store 模块顶层调用；node 测试环境无 window 时静默跳过） */
+export function onStoreSynced(listener: () => void): void {
+  if (typeof window === 'undefined') return;
+  window.addEventListener(STORE_SYNCED_EVENT, listener);
+}
+
+/** 首帧前同步关键键（并发；仅主题/设置等 4 个防闪烁键，毫秒级，不阻塞首帧） */
+export async function syncCriticalFromDisk(): Promise<void> {
+  await Promise.all(
+    Object.entries(FILE_KEYS)
+      .filter(([localKey]) => CRITICAL_KEYS.has(localKey))
+      .map(([localKey, fileKey]) => syncKey(localKey, fileKey))
+  );
+}
+
+/** 首帧后后台同步其余键（连接/历史/树缓存等；完成后调用方广播 STORE_SYNCED_EVENT） */
+export async function syncRestFromDisk(): Promise<void> {
+  await Promise.all(
+    Object.entries(FILE_KEYS)
+      .filter(([localKey]) => !CRITICAL_KEYS.has(localKey))
+      .map(([localKey, fileKey]) => syncKey(localKey, fileKey))
+  );
+}
+
+/** 全量同步（兼容旧调用方：关键 + 非关键依次同步） */
+export async function syncAllFromDisk(): Promise<void> {
+  await syncCriticalFromDisk();
+  await syncRestFromDisk();
 }

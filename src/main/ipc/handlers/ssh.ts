@@ -9,7 +9,10 @@ import {
 } from 'electron';
 import { basename } from 'path';
 import { StringDecoder } from 'string_decoder';
-import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2';
+// ssh2 仅在建立连接/测试连接时按需加载（lazyRequire），避免主进程启动时急切 require 重依赖；
+// 类型仍静态导入（编译期擦除，无运行时代价）
+import type { Client, ClientChannel, ConnectConfig, SFTPWrapper } from 'ssh2';
+import { lazyRequire } from '../../lazyRequire';
 import { ENC_PREFIX, joinRemotePath } from '@shared/utils';
 import { isTrustedSender } from '../trust';
 import { isValidConnId, isValidRemotePath } from './sshValidate';
@@ -171,6 +174,8 @@ function reportProgress(
 
 /** 建立 SSH 连接（promise 化：ready 成功 / error|timeout|close 失败） */
 function connectClient(config: SshConnectionConfig): Promise<Client> {
+  // 延迟加载 ssh2：首次连接/测试时才 require（Node 模块缓存保证只加载一次）
+  const { Client } = lazyRequire<typeof import('ssh2')>('ssh2');
   return new Promise((resolve, reject) => {
     const client = new Client();
     const connConfig: ConnectConfig = {

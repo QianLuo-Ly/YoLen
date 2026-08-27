@@ -22,6 +22,14 @@ const SECURE_KEYS: [string, string][] = [
 /** 解密后缓存（key → 明文 JSON 字符串） */
 const cache = new Map<string, string>();
 
+/** 预解密是否已完成（initSecureStore 完成后置 true；api store 读取前校验，防空列表被永久缓存） */
+let ready = false;
+
+/** 敏感数据解密是否已完成（未完成时 secureGet 对密文返回 null） */
+export function isSecureReady(): boolean {
+  return ready;
+}
+
 /** 明文回退告警去重：同一会话只提示一次，避免每次写入刷 toast */
 let plaintextWarned = false;
 
@@ -73,6 +81,7 @@ export function initSecureStore(): Promise<void> {
       }
     }
     await Promise.all(tasks);
+    ready = true;
   })();
   return initPromise;
 }
