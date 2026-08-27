@@ -106,10 +106,13 @@ describe('checkConnectConfig（连接配置结构校验，§5.2）', () => {
     const cfg = validConfig();
     cfg['kind'] = 'rocketmq-unknown';
     expect(checkConnectConfig(cfg)).toContain('不支持');
-    // rocketmq 是合法类型（驱动层给「开发中」提示，此处应通过）
+    // rocketmq / pulsar 是合法类型（驱动层给「开发中」提示，此处应通过）
     const rocket = validConfig();
     rocket['kind'] = 'rocketmq';
     expect(checkConnectConfig(rocket)).toBeNull();
+    const pulsar = validConfig();
+    pulsar['kind'] = 'pulsar';
+    expect(checkConnectConfig(pulsar)).toBeNull();
   });
 
   it('host / port / user / password 校验', () => {

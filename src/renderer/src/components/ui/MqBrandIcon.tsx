@@ -5,20 +5,23 @@ import kafkaLogo from '@/assets/mq-logos/kafka.svg';
 import kafkaDarkLogo from '@/assets/mq-logos/kafka_dark.svg';
 import activemqLogo from '@/assets/mq-logos/activeMQ.svg';
 import rocketmqLogo from '@/assets/mq-logos/rocketmq.svg';
+import pulsarLogo from '@/assets/mq-logos/pulsar.svg';
 
 /**
  * 消息队列品牌图标（与数据库图标同源：DataGrip providers 图标集）
  *
  * - rabbitMQ / kafka / activeMQ：来自 lib/intellij.platform.ide.jar → providers/（IntelliJ Platform，Apache 2.0），
  *   与数据库图标同源，但按模块归类放在 mq-logos/ 下
- * - rocketmq：官方图标集无此品牌，继续使用 mq-logos/rocketmq.svg（RocketMQ 官网，商标归其所有者）
+ * - rocketmq / pulsar：官方图标集无此品牌，使用 mq-logos/ 下各自官方图形
+ *   （rocketmq.svg 来自 RocketMQ 官网；pulsar.svg 来自 simple-icons，图形源 apache.org/logos，CC0-1.0）
  * - 仅 kafka 有官方 _dark 深色变体，深色主题自动切换；其余固定品牌色两种主题通用
  */
 const LOGOS: Record<MqKind, string> = {
   rabbitmq: rabbitmqLogo,
   kafka: kafkaLogo,
   activemq: activemqLogo,
-  rocketmq: rocketmqLogo
+  rocketmq: rocketmqLogo,
+  pulsar: pulsarLogo
 };
 
 /** 深色主题变体（仅 kafka 有官方 _dark 图标） */

@@ -98,7 +98,7 @@ export function checkConnectConfig(config: unknown): string | null {
   // 结构：id 必填
   const idError = checkId(c['id']);
   if (idError) return idError;
-  // 白名单：kind 必须是已登记类型（MQ_KINDS 含 rocketmq：类型合法，驱动层给「开发中」提示）
+  // 白名单：kind 必须是已登记类型（MQ_KINDS 含 rocketmq / pulsar：类型合法，驱动层给「开发中」提示）
   if (typeof c['kind'] !== 'string' || !MQ_KINDS.some((k) => k.kind === c['kind'])) {
     return `不支持的消息队列类型：${String(c['kind'])}`;
   }

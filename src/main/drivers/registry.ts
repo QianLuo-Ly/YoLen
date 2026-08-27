@@ -43,9 +43,10 @@ export const DB_DRIVERS: Record<DbKind, DriverSpec> = {
 
 /**
  * 消息队列驱动 → 官方 npm 包。
- * RocketMQ 官方无纯 JS 驱动（官方为 C++ 原生绑定），不在此列，mq.ts 中有专门提示。
+ * RocketMQ / Pulsar 官方无纯 JS 驱动（均为 C++ 原生绑定），不在此列，
+ * mq.ts / util.ts 中有专门提示（下拉占位，开发中）。
  */
-export const MQ_DRIVERS: Record<Exclude<MqKind, 'rocketmq'>, DriverSpec> = {
+export const MQ_DRIVERS: Record<Exclude<MqKind, 'rocketmq' | 'pulsar'>, DriverSpec> = {
   rabbitmq: { package: 'amqplib', version: '^2.0.1' },
   kafka: { package: 'kafkajs', version: '^2.2.4' },
   activemq: { package: 'stompit', version: '^1.0.0' }

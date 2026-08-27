@@ -1,5 +1,5 @@
 /** 消息队列类型 */
-export type MqKind = 'rabbitmq' | 'kafka' | 'activemq' | 'rocketmq';
+export type MqKind = 'rabbitmq' | 'kafka' | 'activemq' | 'rocketmq' | 'pulsar';
 
 /** 消息队列类型元数据（连接表单 / 驱动 / 默认端口，主进程与渲染层共用） */
 export interface MqKindMeta {
@@ -26,7 +26,7 @@ export interface MqKindMeta {
   unavailableReason?: string;
 }
 
-/** 全部支持类型（RabbitMQ → Kafka → ActiveMQ → RocketMQ） */
+/** 全部支持类型（RabbitMQ → Kafka → ActiveMQ → RocketMQ → Pulsar；后两者无纯 JS 驱动，占位） */
 export const MQ_KINDS: MqKindMeta[] = [
   {
     kind: 'rabbitmq',
@@ -78,6 +78,20 @@ export const MQ_KINDS: MqKindMeta[] = [
     available: false,
     unavailableReason:
       'RocketMQ 官方 Node 客户端为 C++ 原生绑定且长期未更新，暂无可用纯 JS 驱动，开发中。'
+  },
+  {
+    kind: 'pulsar',
+    label: 'Pulsar',
+    defaultPort: 6650,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: '（可选）',
+    namePlaceholder: 'Pulsar 连接',
+    description: '端口 6650（broker）',
+    available: false,
+    unavailableReason:
+      'Apache Pulsar 官方 Node 客户端为 C++ 原生绑定，暂无可用纯 JS 驱动，开发中。'
   }
 ];
 

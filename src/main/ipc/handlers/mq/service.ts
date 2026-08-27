@@ -19,6 +19,8 @@ export async function buildDriver(
       return connectActiveMq(cfg, onClose);
     case 'rocketmq':
       throw new Error('RocketMQ 暂无可用纯 JS 驱动，开发中。');
+    case 'pulsar':
+      throw new Error('Apache Pulsar 暂无可用纯 JS 驱动，开发中。');
     default:
       // 防御：非法 kind（含 undefined）直接拒绝，防止 undefined 驱动混入连接池
       throw new Error(`不支持的连接类型: ${String(cfg?.kind)}`);

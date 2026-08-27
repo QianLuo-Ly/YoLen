@@ -116,29 +116,38 @@ export function handleMqClosed(id: string, name?: string): void {
  * 加载 → createRequire 直接加载官方包（依赖随包安装到 userData/drivers/node_modules）。
  */
 
-/** 用户点击下载驱动：从官方 npm 源安装驱动包（RocketMQ 官方无纯 JS 驱动，专门提示） */
+/** 用户点击下载驱动：从官方 npm 源安装驱动包（RocketMQ / Pulsar 官方无纯 JS 驱动，专门提示） */
 export async function ensureMqDriver(kind: MqKind): Promise<{ ok: boolean; error?: string }> {
   // 白名单校验：未知 kind 直接拒绝（MQ_DRIVERS 无该 key 时 ensureDriver(undefined) 会抛 TypeError）
   if (!(kind in MQ_DRIVERS)) return { ok: false, error: `不支持的驱动类型: ${String(kind)}` };
   if (kind === 'rocketmq') {
     return { ok: false, error: 'RocketMQ 暂无可用纯 JS 驱动（官方为 C++ 原生绑定），开发中。' };
   }
+  if (kind === 'pulsar') {
+    return {
+      ok: false,
+      error: 'Apache Pulsar 暂无可用纯 JS 驱动（官方为 C++ 原生绑定），开发中。'
+    };
+  }
   return ensureDriver(MQ_DRIVERS[kind]);
 }
 
 /** 已安装驱动状态（供表单展示） */
 export function listMqDrivers(): Array<{ kind: MqKind; installed: boolean }> {
-  return (['rabbitmq', 'kafka', 'activemq', 'rocketmq'] as MqKind[]).map((kind) => ({
+  return (['rabbitmq', 'kafka', 'activemq', 'rocketmq', 'pulsar'] as MqKind[]).map((kind) => ({
     kind,
-    installed: kind === 'rocketmq' ? false : isDriverInstalled(MQ_DRIVERS[kind])
+    installed:
+      kind === 'rocketmq' || kind === 'pulsar' ? false : isDriverInstalled(MQ_DRIVERS[kind])
   }));
 }
 
-/** 加载驱动模块（未安装时抛出提示）；缓存 key 含 entry，避免入口变更后取到旧模块 */
 /** 加载驱动模块（未安装时抛出提示）；缓存由 drivers/loader 统一管理 */
 export function loadMqDriver(kind: MqKind): unknown {
   if (kind === 'rocketmq') {
     throw new Error('RocketMQ 暂无可用纯 JS 驱动（官方为 C++ 原生绑定）');
+  }
+  if (kind === 'pulsar') {
+    throw new Error('Apache Pulsar 暂无可用纯 JS 驱动（官方为 C++ 原生绑定）');
   }
   return loadDriverModule(MQ_DRIVERS[kind]);
 }
