@@ -80,7 +80,7 @@ export function persistLocal(key: string, value: string): void {
 
 /**
  * 删除本地数据（localStorage + 主进程文件置 null）。
- * 文件端必须显式置 null：否则 syncAllFromDisk 会在下次启动时把磁盘旧数据恢复回来。
+ * 文件端必须显式置 null：否则启动时的后台同步（syncRestFromDisk）会把磁盘旧数据恢复回来。
  */
 export function removePersisted(key: string): void {
   try {
@@ -160,10 +160,4 @@ export async function syncRestFromDisk(): Promise<void> {
       .filter(([localKey]) => !CRITICAL_KEYS.has(localKey))
       .map(([localKey, fileKey]) => syncKey(localKey, fileKey))
   );
-}
-
-/** 全量同步（兼容旧调用方：关键 + 非关键依次同步） */
-export async function syncAllFromDisk(): Promise<void> {
-  await syncCriticalFromDisk();
-  await syncRestFromDisk();
 }

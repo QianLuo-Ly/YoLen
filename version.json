@@ -1,6 +1,6 @@
 {
-  "version": "1.7.0",
-  "notes": "数据库新增第 10 种类型 Doris（MySQL 协议，连接 / 树形浏览 / SQL 控制台 / 表数据视图全链路）；全模块代码质量与安全加固（CSP 收紧 / 凭据存储 / 更新链路校验）；主窗口启动默认最大化",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.7.0/YoLen-1.7.0-setup.exe",
+  "version": "1.7.1",
+  "notes": "1.0 正式完工版本：终端多会话、数据库 10 类型统一管理、MQ 交付收尾；启动性能优化（重依赖按需加载、界面首帧不再等待数据同步）；全模块安全与健壮性加固",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.7.1/YoLen-1.7.1-setup.exe",
   "sha512": ""
 }

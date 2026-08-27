@@ -42,8 +42,8 @@ function warnPlaintextFallback(): void {
 let initPromise: Promise<void> | null = null;
 
 /**
- * 启动时（syncAllFromDisk 之后）调用：预解密全部密文到缓存；
- * 旧明文数据自动加密写回（迁移）。
+ * 首帧后后台调用（syncRestFromDisk 之后）：预解密全部密文到缓存；
+ * 旧明文数据自动加密写回（迁移）。完成后由 main.tsx 广播 STORE_SYNCED_EVENT。
  */
 export function initSecureStore(): Promise<void> {
   if (initPromise) return initPromise;
