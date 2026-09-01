@@ -103,6 +103,8 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IpcChannels.APP_DOWNLOAD_UPDATE, (event) =>
     downloadUpdate(BrowserWindow.fromWebContents(event.sender)!)
   );
-  // 安装更新：打开安装包并退出应用（装完自动运行新版）
-  ipcMain.handle(IpcChannels.APP_INSTALL_UPDATE, () => installUpdate());
+  // 安装更新：增量自更新（应用变更后自动重启）/ 完整安装包（打开安装器并退出应用）
+  ipcMain.handle(IpcChannels.APP_INSTALL_UPDATE, (event) =>
+    installUpdate(BrowserWindow.fromWebContents(event.sender)!)
+  );
 }

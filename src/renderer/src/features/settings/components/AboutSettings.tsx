@@ -57,17 +57,32 @@ export function AboutSettings() {
     setUpdateState(result.ok ? (result.hasUpdate ? 'update' : 'latest') : 'error');
   };
 
-  /** 内置下载新版本安装包（electron-updater 差量下载，进度事件实时更新，完成后可一键安装并重启） */
+  /** 内置下载新版本（增量包优先：增量/全量由主进程按 delta 可用性决定，进度事件实时更新） */
   const handleDownload = async () => {
     setDownloadState('downloading');
-    setProgress({ status: 'downloading', received: 0, total: 0, percent: 0 });
+    setProgress({
+      status: 'downloading',
+      mode: isDeltaUpdate() ? 'delta' : 'full',
+      received: 0,
+      total: 0,
+      percent: 0
+    });
     const result = await window.yolen.downloadUpdate();
     // 主进程失败时会推送 error 事件，这里兜底（防止事件与 invoke 竞态遗漏）
     if (!result.ok) setDownloadState('error');
   };
 
-  /** 安装更新：打开安装包并退出应用，安装器装完自动运行新版 */
+  /** 安装更新：增量自更新（应用变更 + 自动重启）/ 完整安装包（运行安装器 + 重启） */
   const handleInstall = async () => {
+    setDownloadState('downloading');
+    setProgress({
+      status: 'applying',
+      mode: 'delta',
+      received: 0,
+      total: 0,
+      percent: 0,
+      stage: '正在准备更新…'
+    });
     const result = await window.yolen.installUpdate();
     if (!result.ok) setDownloadState('error');
   };
@@ -78,8 +93,15 @@ export function AboutSettings() {
         return '正在检查更新…';
       case 'latest':
         return `已是最新版本 v${update?.latestVersion ?? ''}`;
-      case 'update':
-        return `发现新版本 v${update?.latestVersion ?? ''}（当前 v${info?.version ?? '—'}）`;
+      case 'update': {
+        const deltaUsable =
+          update?.delta != null && update.delta.from === info?.version;
+        return deltaUsable
+          ? `发现新版本 v${update?.latestVersion ?? ''}（当前 v${info?.version ?? '—'}），本次为增量更新（约 ${formatMB(
+              update.delta!.size
+            )}），下载后自动重启生效`
+          : `发现新版本 v${update?.latestVersion ?? ''}（当前 v${info?.version ?? '—'}），需要下载完整安装包（约 90 MB）`;
+      }
       case 'error':
         return `检查失败：${update?.error ?? '网络异常'}`;
       default:
@@ -88,6 +110,10 @@ export function AboutSettings() {
   };
 
   const formatMB = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+  /** 本次更新是否走内容级增量（delta.from === 当前安装版本） */
+  const isDeltaUpdate = (): boolean =>
+    update?.delta != null && update.delta.from === info?.version;
 
   return (
     <div className="settings-section">
@@ -142,7 +168,7 @@ export function AboutSettings() {
           <p className="update-notes">{update.notes}</p>
         )}
 
-        {/* 下载进度 / 完成 / 失败 */}
+        {/* 下载进度 / 应用进度 / 完成 / 失败 */}
         {downloadState === 'downloading' && (
           <div className="update-progress">
             <div className="update-progress-bar">
@@ -152,8 +178,12 @@ export function AboutSettings() {
               />
             </div>
             <span className="update-progress-text">
-              正在下载 v{update?.latestVersion}… {progress?.percent ?? 0}%
-              {progress?.total
+              {progress?.status === 'applying'
+                ? `正在应用更新… ${progress?.stage ?? ''} ${progress?.percent ?? 0}%`
+                : `正在${progress?.mode === 'delta' ? '增量下载' : '全量下载'} v${
+                    update?.latestVersion
+                  }… ${progress?.percent ?? 0}%`}
+              {progress?.status !== 'applying' && progress?.total
                 ? `（${formatMB(progress.received)} / ${formatMB(progress.total)}）`
                 : ''}
             </span>
@@ -163,9 +193,13 @@ export function AboutSettings() {
           <div className="update-actions">
             <button className="update-download-btn" onClick={handleInstall}>
               <DownloadIcon size={14} strokeWidth={2} />
-              安装并重启（v{update?.latestVersion}）
+              {isDeltaUpdate() ? `更新并重启（v${update?.latestVersion}）` : `安装并重启（v${update?.latestVersion}）`}
             </button>
-            <span className="update-hint">下载完成，点击安装后将自动重启 YoLen</span>
+            <span className="update-hint">
+              {isDeltaUpdate()
+                ? '应用更新后会自动重启 YoLen（无需安装向导）'
+                : '下载完成，点击安装后将自动重启 YoLen'}
+            </span>
           </div>
         )}
         {downloadState === 'error' && (
@@ -177,12 +211,12 @@ export function AboutSettings() {
           </div>
         )}
 
-        {/* 发现新版本：内置下载（替代跳转浏览器） */}
+        {/* 发现新版本：内置下载（增量/全量，替代跳转浏览器） */}
         {updateState === 'update' && downloadState === 'idle' && (
           <div className="update-actions">
             <button className="update-download-btn" onClick={handleDownload}>
               <DownloadIcon size={14} strokeWidth={2} />
-              下载更新 v{update?.latestVersion}
+              {isDeltaUpdate() ? `增量下载更新 v${update?.latestVersion}` : `下载更新 v${update?.latestVersion}`}
             </button>
           </div>
         )}

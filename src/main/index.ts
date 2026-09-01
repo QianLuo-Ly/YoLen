@@ -1,6 +1,7 @@
 import { app, BrowserWindow, net, protocol } from 'electron';
 import { createMainWindow } from './window';
 import { registerIpcHandlers } from './ipc';
+import { cleanupAbortedUpdate } from './ipc/handlers/updater';
 import { findBackgroundFile } from './ipc/handlers/bg';
 import { perfLog } from './perf';
 import { pathToFileURL } from 'url';
@@ -83,6 +84,8 @@ if (!app.requestSingleInstanceLock()) {
     perfLog('app-ready');
     registerIpcHandlers();
     perfLog('ipc-registered');
+    // 清理上一次未完成的自更新残留（apply.json / .yolen.bak），静默失败
+    void cleanupAbortedUpdate();
     // 背景图协议：读取 userData/background.<ext>，缺失时返回 404
     protocol.handle('yolen-bg', async () => {
       const file = await findBackgroundFile();

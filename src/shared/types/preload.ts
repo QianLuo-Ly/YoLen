@@ -78,7 +78,9 @@ export interface YolenApi {
   getChangelog: () => Promise<AppChangelogResult>;
   checkUpdate: () => Promise<UpdateCheckResult>;
   openUpdatePage: (url: string) => Promise<void>;
+  /** 内置下载新版本（增量包优先，进度经 onUpdateDownloadProgress 推送） */
   downloadUpdate: () => Promise<UpdateDownloadResult>;
+  /** 安装更新：增量自更新（应用变更后自动重启）/ 完整安装包（打开安装器并退出应用） */
   installUpdate: () => Promise<UpdateDownloadResult>;
   onUpdateDownloadProgress: (listener: (progress: UpdateDownloadProgress) => void) => () => void;
   saveBackground: (dataUrl: string) => Promise<string>;

@@ -10,11 +10,11 @@ export const IpcChannels = {
   APP_CHECK_UPDATE: 'app:check-update',
   /** 打开更新下载页（系统浏览器，主进程校验 http/https） */
   APP_OPEN_UPDATE_PAGE: 'app:open-update-page',
-  /** 内置下载新版本安装包（流式下载到系统下载目录，进度走 UPDATE_DOWNLOAD_PROGRESS 事件） */
+  /** 内置下载新版本（增量包优先，全量兜底；进度走 UPDATE_DOWNLOAD_PROGRESS 事件） */
   APP_DOWNLOAD_UPDATE: 'app:download-update',
-  /** 安装更新：打开已下载的安装包并退出应用（安装器装完自动运行新版，实现更新后自动重启） */
+  /** 安装更新：增量自更新（应用变更后自动重启）/ 完整安装包（打开安装器并退出应用） */
   APP_INSTALL_UPDATE: 'app:install-update',
-  /** 主进程 → 渲染进程：更新安装包下载进度推送 */
+  /** 主进程 → 渲染进程：更新下载/应用进度推送 */
   UPDATE_DOWNLOAD_PROGRESS: 'update:download-progress',
   /** 更新 Windows 系统窗口按钮 overlay 配色（跟随主题切换） */
   WINDOW_SET_TITLEBAR_THEME: 'window:set-titlebar-theme',
@@ -220,17 +220,44 @@ export interface UpdateCheckResult {
   /** 下载页地址（version.json 的 url 字段，可为空） */
   url?: string;
   error?: string;
+  /**
+   * 增量更新包信息（version.json 的 delta 字段）。
+   * 仅当 delta.from === currentVersion 且字段完整时，本次下载可走内容级增量（无需下载完整安装包）。
+   */
+  delta?: UpdateDeltaInfo | null;
 }
 
-/** 更新安装包下载进度（主进程 → 渲染进程事件负载） */
+/**
+ * 增量更新包信息（version.json 的 delta 字段）。
+ * 内容级增量：发布侧对比新旧版本 app.asar 条目生成只含变化文件的增量包，
+ * 客户端下载后从本地已安装的 app.asar 重建新版本（Gitee 免费 CDN 不支持 HTTP Range，
+ * electron-updater 的 blockmap 差量在 Gitee 上无法工作，详见 src/main/updater/delta.ts）。
+ */
+export interface UpdateDeltaInfo {
+  /** 增量包基准版本（须等于当前安装版本才可用） */
+  from: string;
+  /** 增量包下载直链（http/https） */
+  url: string;
+  /** 增量包 sha512（base64） */
+  sha512: string;
+  /** 增量包字节数 */
+  size: number;
+}
+
+/** 更新下载/应用进度（主进程 → 渲染进程事件负载） */
 export type UpdateDownloadProgress = {
-  status: 'downloading' | 'done' | 'error';
+  /** downloading=下载中；applying=应用增量（组装/校验/替换）；done=完成；error=失败 */
+  status: 'downloading' | 'applying' | 'done' | 'error';
+  /** 更新方式：delta=内容级增量（自更新）；full=完整安装包 */
+  mode: 'delta' | 'full';
   /** 已下载字节数 */
   received: number;
   /** 总字节数（服务器未给 Content-Length 时为 0） */
   total: number;
   /** 百分比 0-100 */
   percent: number;
+  /** applying 阶段的阶段文案（如「正在组装新版本文件…」） */
+  stage?: string;
   /** 下载完成后的安装包路径 */
   path?: string;
   error?: string;

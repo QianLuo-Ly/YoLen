@@ -1,11 +1,19 @@
 import { app, net, shell, type BrowserWindow } from 'electron';
 import { createHash } from 'node:crypto';
-import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
-import { join } from 'path';
+import { mkdir, open, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { dirname, join } from 'path';
 import { lazyRequire } from '../../lazyRequire';
-import type { ProgressInfo } from 'electron-updater';
 import { messageOf } from '@shared/utils';
 import { assertSafeRequestUrl } from '../trust';
+import {
+  buildApplyPlan,
+  extractDeltaPack,
+  parseDeltaFromManifest,
+  probeWritable,
+  rebuildAppAsar,
+  writeApplyPayload,
+  type DeltaManifest
+} from '../../updater/delta';
 import {
   IpcChannels,
   type UpdateCheckResult,
@@ -18,20 +26,31 @@ import {
  * 仓库：https://gitee.com/YoLen_Ly/yolen（公开，默认分支 master）
  *
  * version.json 是【检查更新 + 下载更新】的单一事实源：
- *   { "version": "1.4.4", "notes": "更新说明", "url": "安装包直链", "sha512": "base64 校验值（可选）" }
+ *   {
+ *     "version": "1.7.1",
+ *     "notes": "更新说明",
+ *     "url": "完整安装包直链",
+ *     "sha512": "安装包 base64 校验值",
+ *     "delta": { "from": "1.7.0", "url": "增量包直链", "sha512": "...", "size": 12345 }
+ *   }
+ *
+ * 更新策略（增量优先 + 全量兜底）：
+ * - 增量（内容级增量，自更新）：version.json 的 delta.from === 当前版本时，
+ *   下载只含变化文件的增量包（tar.gz，几 MB~十几 MB），以本地已安装的 app.asar
+ *   为基线重建新版本并替换，重启生效——不依赖服务器 Range，Gitee 可用。
+ *   为什么不用 electron-updater 差量：Gitee 免费版附件 CDN 不支持 HTTP Range
+ *   （实测 Range 请求返回 200 全量），electron-updater 的 blockmap 差量必然失败，
+ *   每次都会回退全量 90MB（详见 src/main/updater/delta.ts）。
+ * - 全量兜底：无可用增量包（跨版本升级 / delta 未配置 / 首次发布无上一版本 manifest）
+ *   或增量应用失败时，流式下载完整安装包并走 NSIS 安装流程。
  *
  * 发版流程（已装旧版软件即可检查到新版本）：
  *   1. 改 package.json 版本号 + 更新 CHANGELOG.md
- *   2. npm run build:win（生成 dist/YoLen-{version}-setup.exe 与 .blockmap）
- *   3. node scripts/release.mjs --notes "..."（自动更新 version.json / latest.yml，含 sha512）
- *   4. 上传安装包与 .blockmap 到 Gitee Release（tag=v{version}）
+ *   2. npm run build:win（生成 dist/YoLen-{version}-setup.exe、.blockmap 与 win-unpacked）
+ *   3. node scripts/release.mjs --notes "..."（生成 version.json / latest.yml /
+ *      updates/manifest-{version}.json / 增量包 delta-{prev}-to-{version}.tar.gz）
+ *   4. 上传安装包、.blockmap、增量包到 Gitee Release（tag=v{version}）
  *   5. git push 仓库（version.json 生效 → 已装软件点击检查更新即可发现新版本）
- *
- * 注意：
- * - 检查更新只依赖 version.json（仓库文件，改版本号 + push 即生效）；
- *   不再依赖 electron-updater 的 latest.yml（那是构建产物，不重建永远是旧版本号）
- * - 请求带 cache-busting 参数与 no-cache 头，规避 Gitee CDN 对 raw 直链的缓存
- * - 仓库须保持公开（private 仓库 raw 下载需认证）
  */
 
 /** 延迟加载 semver（版本比对首次用到时才 require，不随主进程启动加载） */
@@ -39,10 +58,6 @@ function loadSemver(): typeof import('semver') {
   return lazyRequire<typeof import('semver')>('semver');
 }
 
-/** 延迟加载 electron-updater（增量更新仅打包环境使用，不随主进程启动加载） */
-function loadUpdater(): typeof import('electron-updater') {
-  return lazyRequire<typeof import('electron-updater')>('electron-updater');
-}
 const UPDATE_MANIFEST_URL = 'https://gitee.com/YoLen_Ly/yolen/raw/master/version.json';
 /** 默认发布页：从清单地址推导 Gitee releases 页（version.json 未提供 url 时兜底） */
 const DEFAULT_RELEASE_PAGE = UPDATE_MANIFEST_URL.replace(
@@ -55,6 +70,8 @@ const CHECK_TIMEOUT_MS = 10_000;
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 /** 整包下载空闲超时：5 分钟无数据到达视为网络挂起（优于总超时：慢速下载不误杀） */
 const IDLE_DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
+/** 增量包下载总超时：15 分钟（增量包远小于安装包，余量足够） */
+const DELTA_DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 
 /** version.json 结构（字段容错：version 必填合法 semver，其余可选） */
 interface VersionManifest {
@@ -62,6 +79,7 @@ interface VersionManifest {
   notes?: unknown;
   url?: unknown;
   sha512?: unknown;
+  delta?: unknown;
 }
 
 type ManifestResult = { ok: true; manifest: VersionManifest } | { ok: false; error: string };
@@ -91,34 +109,25 @@ async function fetchVersionManifest(): Promise<ManifestResult> {
 }
 
 /**
- * 增量更新（electron-updater）：仅作为 version.json 拉取失败时的兜底检查路径。
- * - 打包环境读 app-update.yml（electron-builder 由 publish 配置生成）→ Gitee updates/latest.yml；
- * - dev 环境无 app-update.yml，该路径直接跳过。
+ * 打开更新下载页（系统默认浏览器）。
+ * 仅允许 http/https 目标，防渲染层被攻陷后借 openExternal 打开任意协议
+ * （file://、smb:// 等）造成危害。
  */
-function initAutoUpdater(): void {
-  const { autoUpdater } = loadUpdater();
-  autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = false;
-  // electron-updater 内部失败会 emit('error')：Node EventEmitter 的 'error' 事件若无监听器会抛异常，
-  // 必须主动监听（失败已由 promise 拒绝路径处理，这里只记日志防进程异常）。
-  // listenerCount 防重复注册（checkUpdate / downloadUpdate 都会调用本函数）。
-  if (!autoUpdater.listenerCount('error')) {
-    autoUpdater.on('error', (err: Error) => {
-      console.error(`[updater] electron-updater 错误: ${err?.message ?? err}`);
-    });
-  }
+export function openUpdatePage(url: string): Promise<void> {
+  const safeUrl = assertSafeRequestUrl(url, 'http');
+  return shell.openExternal(safeUrl);
 }
 
 /**
  * 检查更新。
- * 主路径：拉取 version.json 比对（仓库文件，改版本号 + push 即生效，已装软件立即可检查到）；
- * 兜底：version.json 拉取失败时，打包环境回退 electron-updater（latest.yml）检查。
+ * 主路径：拉取 version.json 比对（仓库文件，改版本号 + push 即生效，已装软件立即可检查到）。
+ * hasUpdate=true 且 delta.from === currentVersion 时，下载可走内容级增量（result.delta）。
  */
 export async function checkUpdate(): Promise<UpdateCheckResult> {
   const currentVersion = app.getVersion();
   const fetched = await fetchVersionManifest();
   if (fetched.ok) {
-    const { version, notes, url } = fetched.manifest;
+    const { version, notes, url, delta } = fetched.manifest;
     const latestVersion = (version as string).trim();
     const hasUpdate = loadSemver().gt(latestVersion, currentVersion);
     return {
@@ -129,45 +138,10 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
       // 避免把比当前更低的版本号展示为「已是最新版本 vX.X.X」造成误导
       latestVersion: hasUpdate ? latestVersion : currentVersion,
       notes: typeof notes === 'string' ? notes : undefined,
-      url: typeof url === 'string' && url ? url : DEFAULT_RELEASE_PAGE
+      url: typeof url === 'string' && url ? url : DEFAULT_RELEASE_PAGE,
+      // 仅当有更新时携带 delta（无更新时置空，避免误导「可增量」）
+      delta: hasUpdate ? parseDeltaFromManifest(delta) : null
     };
-  }
-  // 兜底：打包环境 electron-updater（latest.yml）；dev 环境直接返回主路径错误
-  if (app.isPackaged) {
-    try {
-      const { autoUpdater } = loadUpdater();
-      initAutoUpdater();
-      const result = await autoUpdater.checkForUpdates();
-      // 无可用更新时 resolve null（当前已是最新）
-      if (!result) {
-        return {
-          ok: true,
-          hasUpdate: false,
-          currentVersion,
-          latestVersion: currentVersion,
-          url: DEFAULT_RELEASE_PAGE
-        };
-      }
-      const info = result.updateInfo;
-      const latestVersion = info.version;
-      const hasUpdate = loadSemver().gt(latestVersion, currentVersion);
-      let notes: string | undefined;
-      if (typeof info.releaseNotes === 'string') notes = info.releaseNotes;
-      else if (Array.isArray(info.releaseNotes)) {
-        notes = info.releaseNotes.map((n) => n.note).join('\n') || undefined;
-      }
-      return {
-        ok: true,
-        hasUpdate,
-        currentVersion,
-        // 同主路径：无更新时以当前版本展示
-        latestVersion: hasUpdate ? latestVersion : currentVersion,
-        notes,
-        url: DEFAULT_RELEASE_PAGE
-      };
-    } catch {
-      // 兜底也失败：透出主路径的错误信息
-    }
   }
   return {
     ok: false,
@@ -178,33 +152,146 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
   };
 }
 
-/**
- * 打开更新下载页（系统默认浏览器）。
- * 仅允许 http/https 目标，防渲染层被攻陷后借 openExternal 打开任意协议
- * （file://、smb:// 等）造成危害。
- */
-export function openUpdatePage(url: string): Promise<void> {
-  const safeUrl = assertSafeRequestUrl(url, 'http');
-  return shell.openExternal(safeUrl);
-}
-
-/** 本次会话已下载的安装包路径（installUpdate 白名单：只认主进程自己下载的产物） */
+/** 本次会话已下载的完整安装包路径（installUpdate 白名单：只认主进程自己下载的产物） */
 let downloadedInstaller: string | null = null;
+/** 本次会话已下载并解包校验的增量更新（installUpdate 走自更新替换流程） */
+let stagedDelta: { manifest: DeltaManifest; stagingDir: string; latestVersion: string } | null =
+  null;
 /** 正在下载标记：防重复点击并发下载 */
 let downloading = false;
 
 /** 向发起下载的窗口推送进度事件 */
-function emitProgress(win: BrowserWindow, payload: UpdateDownloadProgress): void {
-  if (!win.isDestroyed()) win.webContents.send(IpcChannels.UPDATE_DOWNLOAD_PROGRESS, payload);
+function emitProgress(win: BrowserWindow | null, payload: UpdateDownloadProgress): void {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(IpcChannels.UPDATE_DOWNLOAD_PROGRESS, payload);
+  }
 }
 
 /**
- * 下载新版本安装包。策略：差量优先 + 直链整包兜底。
- * 1. 差量（electron-updater，仅打包环境）：解析 latest.yml 后**校验其版本与 version.json 一致**
- *    才使用（blockmap 差分下载，仅拉取变化字节）；latest.yml 未同步/异常时不会下载到旧版本。
- * 2. 直链整包（兜底）：流式下载 version.json 的 url（Gitee Release 附件直链），进度推送。
- * 检查与下载共用 version.json 作为单一事实源；
- * 完成时记录安装包路径（差量走 electron-updater 缓存目录 / 整包走 userData/updates/）。
+ * 流式下载到文件 + sha512 校验（delta 与全量共用）。
+ * - 双超时：总超时兜底 + 空闲超时（每收到数据重置，慢速下载不误杀）
+ * - 完成后校验 sha512（必填）与实际字节数（期望 size 已知时）
+ * 失败时清理半成品文件并抛错。
+ */
+async function streamDownloadToFile(
+  url: string,
+  targetPath: string,
+  expectedSha512: string,
+  expectedSize: number | null,
+  win: BrowserWindow | null,
+  mode: UpdateDownloadProgress['mode'],
+  timeoutMs: number
+): Promise<void> {
+  await mkdir(dirname(targetPath), { recursive: true });
+  await rm(targetPath, { force: true });
+
+  const controller = new AbortController();
+  const abort = (): void => controller.abort();
+  const totalTimer = setTimeout(abort, timeoutMs);
+  let idleTimer: NodeJS.Timeout | null = null;
+  const armIdle = (): void => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(abort, IDLE_DOWNLOAD_TIMEOUT_MS);
+  };
+  armIdle();
+  try {
+    const response = await net.fetch(url, { signal: controller.signal });
+    if (!response.ok || !response.body) {
+      throw new Error(`下载失败：HTTP ${response.status}`);
+    }
+    const contentLength = Number(response.headers.get('content-length') ?? 0);
+    const total = expectedSize ?? contentLength;
+    const reader = response.body.getReader();
+    const file = await open(targetPath, 'w');
+    let received = 0;
+    // 进度推送节流：每 chunk 一条 IPC 属于高频小事件，≥100ms 才发一次（§5.5 IPC 聚合）
+    let lastEmitAt = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        await file.write(value);
+        received += value.length;
+        armIdle(); // 收到数据：重置空闲超时
+        const now = Date.now();
+        if (now - lastEmitAt >= 100) {
+          lastEmitAt = now;
+          emitProgress(win, {
+            status: 'downloading',
+            mode,
+            received,
+            total,
+            percent: total > 0 ? Math.min(100, Math.floor((received / total) * 100)) : 0
+          });
+        }
+      }
+      await file.close();
+    } catch (error) {
+      await file.close().catch(() => {});
+      // 中断/异常：清理半成品文件，避免下次下载被残留文件干扰
+      await rm(targetPath, { force: true }).catch(() => {});
+      throw error;
+    }
+
+    // 字节数校验：期望值已知时实际字节必须一致（防静默截断）
+    if (expectedSize !== null && received !== expectedSize) {
+      await rm(targetPath, { force: true }).catch(() => {});
+      throw new Error(`下载不完整（已接收 ${received} / ${expectedSize} 字节），已删除，请重试`);
+    }
+    // 完整性校验：sha512 必须匹配（下载物唯一信任锚）
+    const digest = createHash('sha512').update(await readFile(targetPath)).digest('base64');
+    if (digest !== expectedSha512) {
+      await rm(targetPath, { force: true }).catch(() => {});
+      throw new Error('下载内容完整性校验失败（sha512 不匹配），已删除，请重试');
+    }
+  } finally {
+    clearTimeout(totalTimer);
+    if (idleTimer) clearTimeout(idleTimer);
+  }
+}
+
+/** 清理陈旧的更新暂存物（仅保留当前目标版本的 staged 目录与增量包） */
+async function cleanupStaleUpdateArtifacts(keepVersion: string): Promise<void> {
+  try {
+    const updatesDir = join(app.getPath('userData'), 'updates');
+    const entries = await readdir(updatesDir);
+    await Promise.all(
+      entries.map(async (name) => {
+        const isStaleStaging = name.startsWith('staged-') && !name.endsWith(`-${keepVersion}`);
+        const isStalePack =
+          name.startsWith('delta-') && name.endsWith('.tar.gz') && !name.includes(`to-${keepVersion}`);
+        if (!isStaleStaging && !isStalePack) return;
+        await rm(join(updatesDir, name), { recursive: true, force: true }).catch(() => {});
+      })
+    );
+  } catch {
+    // 目录不存在/无权限：忽略
+  }
+}
+
+/** 启动时清理上一次未完成的自更新残留（apply.json / apply.ps1 / .yolen.bak） */
+export async function cleanupAbortedUpdate(): Promise<void> {
+  try {
+    const updatesDir = join(app.getPath('userData'), 'updates');
+    const entries = await readdir(updatesDir).catch(() => [] as string[]);
+    await Promise.all(
+      entries.map(async (name) => {
+        if (name === 'apply.json' || name === 'apply.ps1' || name.endsWith('.yolen.bak')) {
+          console.warn(`[updater] 清理未完成更新的残留：${name}`);
+          await rm(join(updatesDir, name), { recursive: true, force: true }).catch(() => {});
+        }
+      })
+    );
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 下载新版本。
+ * 增量优先：delta.from === 当前版本 → 下载增量包（tar.gz）并解包校验；
+ * 全量兜底：无可用增量包 → 流式下载完整安装包（进度推送）。
+ * 检查与下载共用 version.json 作为单一事实源。
  * 任何失败都会推送 error 事件，不抛异常。
  */
 export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownloadResult> {
@@ -212,139 +299,96 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
     return { ok: false, error: '已有下载任务进行中，请稍候' };
   }
   downloading = true;
+  // 当前尝试的下载方式（错误事件按此标注）
+  let attemptedMode: UpdateDownloadProgress['mode'] = 'delta';
   try {
     const fetched = await fetchVersionManifest();
     if (!fetched.ok) throw new Error(fetched.error);
-    const { version, url, sha512 } = fetched.manifest;
-    if (typeof url !== 'string' || !url) throw new Error('版本清单缺少下载地址');
+    const { version, url, delta } = fetched.manifest;
     const latestVersion = (version as string).trim();
-    // 下载前校验：清单版本必须高于当前版本（防对「已是最新」状态误点下载/清单回退时下载旧包）
     const currentVersion = app.getVersion();
+    // 下载前校验：清单版本必须高于当前版本（防对「已是最新」状态误点下载/清单回退时下载旧包）
     if (!loadSemver().gt(latestVersion, currentVersion)) {
       throw new Error(`当前已是最新版本（v${currentVersion}），无需下载`);
     }
 
-    // ── 差量优先（electron-updater）──
-    // 版本一致性校验：electron-updater 下载的是 latest.yml 指向的版本，
-    // 若 latest.yml 未随 version.json 同步，会下载到旧版/错误版本 → 直接跳过走直链
-    if (app.isPackaged) {
-      const { autoUpdater } = loadUpdater();
-      let onProgress: ((info: ProgressInfo) => void) | null = null;
-      try {
-        initAutoUpdater();
-        const result = await autoUpdater.checkForUpdates();
-        const updaterVersion = result?.updateInfo?.version;
-        if (updaterVersion && loadSemver().eq(updaterVersion, latestVersion)) {
-          onProgress = (info: ProgressInfo) => {
-            emitProgress(win, {
-              status: 'downloading',
-              received: info.transferred,
-              total: info.total,
-              percent: Math.min(100, Math.floor(info.percent))
-            });
-          };
-          autoUpdater.on('download-progress', onProgress);
-          const files = await autoUpdater.downloadUpdate();
-          if (!files || files.length === 0) throw new Error('未获取到下载产物');
-          // electron-updater 已自行完成 sha512 校验（与 latest.yml 比对）
-          downloadedInstaller = files[0];
-          const fileStat = await stat(downloadedInstaller);
-          emitProgress(win, {
-            status: 'done',
-            received: fileStat.size,
-            total: fileStat.size,
-            percent: 100,
-            path: downloadedInstaller
-          });
-          return { ok: true };
-        }
-        // latest.yml 版本与 version.json 不一致（未同步）：落直链整包
-      } catch {
-        // electron-updater 异常（latest.yml 缺失 / 网络失败 / 差量不可用）：落直链整包
-      } finally {
-        if (onProgress) autoUpdater.removeListener('download-progress', onProgress);
-      }
+    // ── 增量优先（内容级增量，自更新）──
+    const deltaInfo = parseDeltaFromManifest(delta);
+    // 增量可用性：清单提供 delta 且基准版本=当前版本 + 打包环境 + 安装目录可写
+    // （Program Files 全机器安装无写权限，回退完整安装包——安装器自带提权流程）
+    const resourcesDir = dirname(app.getAppPath());
+    const deltaUsable =
+      deltaInfo != null &&
+      deltaInfo.from === currentVersion &&
+      app.isPackaged &&
+      (await probeWritable(resourcesDir));
+    if (deltaInfo && !deltaUsable) {
+      const reason = !app.isPackaged
+        ? 'dev 环境'
+        : deltaInfo.from !== currentVersion
+          ? `增量基准 ${deltaInfo.from} ≠ 当前版本 ${currentVersion}（跨版本升级）`
+          : '安装目录不可写（可能为全机器安装）';
+      console.warn(`[updater] 增量不可用：${reason}，回退完整安装包下载`);
+    }
+    if (deltaUsable) {
+      attemptedMode = 'delta';
+      const updatesDir = join(app.getPath('userData'), 'updates');
+      await cleanupStaleUpdateArtifacts(latestVersion);
+      const packPath = join(updatesDir, `delta-${deltaInfo.from}-to-${latestVersion}.tar.gz`);
+      const stagingDir = join(updatesDir, `staged-${latestVersion}`);
+      await rm(stagingDir, { recursive: true, force: true });
+
+      const safeUrl = assertSafeRequestUrl(deltaInfo.url, 'http');
+      await streamDownloadToFile(
+        safeUrl,
+        packPath,
+        deltaInfo.sha512,
+        deltaInfo.size,
+        win,
+        'delta',
+        DELTA_DOWNLOAD_TIMEOUT_MS
+      );
+      // 解包 + manifest 校验（from/to 必须与清单一致，路径防穿越）
+      const manifest = await extractDeltaPack(packPath, stagingDir, currentVersion, latestVersion);
+      stagedDelta = { manifest, stagingDir, latestVersion };
+      downloadedInstaller = null; // 本次走增量，旧的整包状态清空
+      const fileStat = await stat(packPath);
+      emitProgress(win, {
+        status: 'done',
+        mode: 'delta',
+        received: fileStat.size,
+        total: fileStat.size,
+        percent: 100,
+        path: packPath
+      });
+      return { ok: true };
     }
 
-    // ── 直链整包（兜底）──
+    // ── 全量兜底（完整安装包，NSIS 安装流程）──
+    attemptedMode = 'full';
+    if (typeof url !== 'string' || !url) throw new Error('版本清单缺少下载地址');
     const safeUrl = assertSafeRequestUrl(url, 'http');
     // 下载到 userData/updates/（安装包统一管理，覆盖式下载先清残留）
     const targetPath = join(app.getPath('userData'), 'updates', `YoLen-${latestVersion}-setup.exe`);
-    await mkdir(join(app.getPath('userData'), 'updates'), { recursive: true });
-    await rm(targetPath, { force: true });
-
-    // 双超时：总超时兜底 + 空闲超时（每收到数据重置，慢速下载不误杀）
-    const controller = new AbortController();
-    const abort = (): void => controller.abort();
-    const totalTimer = setTimeout(abort, DOWNLOAD_TIMEOUT_MS);
-    let idleTimer: NodeJS.Timeout | null = null;
-    const armIdle = (): void => {
-      if (idleTimer) clearTimeout(idleTimer);
-      idleTimer = setTimeout(abort, IDLE_DOWNLOAD_TIMEOUT_MS);
-    };
-    armIdle();
-    try {
-      const response = await net.fetch(safeUrl, { signal: controller.signal });
-      if (!response.ok || !response.body) {
-        throw new Error(`下载失败：HTTP ${response.status}`);
-      }
-      const total = Number(response.headers.get('content-length') ?? 0);
-      const reader = response.body.getReader();
-      const file = await open(targetPath, 'w');
-      let received = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          await file.write(value);
-          received += value.length;
-          armIdle(); // 收到数据：重置空闲超时
-          emitProgress(win, {
-            status: 'downloading',
-            received,
-            total,
-            percent: total > 0 ? Math.min(100, Math.floor((received / total) * 100)) : 0
-          });
-        }
-        await file.close();
-      } catch (error) {
-        await file.close().catch(() => {});
-        // 中断/异常：清理半成品文件，避免下次下载被残留文件干扰
-        await rm(targetPath, { force: true }).catch(() => {});
-        throw error;
-      }
-
-      // 大小校验：Content-Length 已知时实际字节数必须一致（防静默截断）
-      if (total > 0 && received !== total) {
-        await rm(targetPath, { force: true }).catch(() => {});
-        throw new Error(`下载不完整（已接收 ${received} / ${total} 字节），已删除，请重试`);
-      }
-    } finally {
-      clearTimeout(totalTimer);
-      if (idleTimer) clearTimeout(idleTimer);
-    }
-
-    // 完整性校验：sha512 必须由清单提供（缺失直接拒绝，杜绝「清单自证缺口」——
-    // version.json 若被仓库/账号篡改，url 与 sha512 同源，但强制必填至少挡住
-    // 漏配/半残清单；真正的独立信任锚是下方安装前的 Authenticode 签名校验）
-    if (typeof sha512 !== 'string' || !sha512) {
-      await rm(targetPath, { force: true }).catch(() => {});
+    if (typeof fetched.manifest.sha512 !== 'string' || !fetched.manifest.sha512) {
       throw new Error('版本清单缺少 sha512 完整性信息，已拒绝下载（来源不可信）');
     }
-    {
-      const digest = createHash('sha512')
-        .update(await readFile(targetPath))
-        .digest('base64');
-      if (digest !== sha512) {
-        await rm(targetPath, { force: true }).catch(() => {});
-        throw new Error('安装包完整性校验失败（sha512 不匹配），已删除，请重试');
-      }
-    }
+    await streamDownloadToFile(
+      safeUrl,
+      targetPath,
+      fetched.manifest.sha512,
+      null,
+      win,
+      'full',
+      DOWNLOAD_TIMEOUT_MS
+    );
 
     downloadedInstaller = targetPath;
+    stagedDelta = null;
     const fileStat = await stat(targetPath);
     emitProgress(win, {
       status: 'done',
+      mode: 'full',
       received: fileStat.size,
       total: fileStat.size,
       percent: 100,
@@ -353,7 +397,14 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    emitProgress(win, { status: 'error', received: 0, total: 0, percent: 0, error: message });
+    emitProgress(win, {
+      status: 'error',
+      mode: attemptedMode,
+      received: 0,
+      total: 0,
+      percent: 0,
+      error: message
+    });
     return { ok: false, error: message };
   } finally {
     downloading = false;
@@ -361,12 +412,96 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
 }
 
 /**
- * Authenticode 数字签名校验（Windows，安装前调用）：
+ * 应用增量更新（自更新）：
+ * 1. 安装目录写权限探测（Program Files 全机器安装无权限 → 提示回退完整安装包）
+ * 2. 以本地 app.asar 为基线重建新版本（解包旧 asar → 覆盖变化 → 重新打包 → 逐条校验）
+ * 3. 生成替换计划 + 引导脚本（apply.ps1），写入 apply.json
+ * 4. 拉起引导脚本（detached、隐藏窗口），随后退出应用；
+ *    引导脚本等本进程退出后原子替换 resources/app.asar 与 app.asar.unpacked，
+ *    替换成功自动重启新版。
+ */
+async function applyStagedDelta(win: BrowserWindow | null): Promise<UpdateDownloadResult> {
+  if (!stagedDelta) return { ok: false, error: '尚未下载增量更新包' };
+  const { manifest, stagingDir } = stagedDelta;
+  try {
+    // 打包环境 app.getAppPath() 指向 resources/app.asar
+    const appAsarPath = app.getAppPath();
+    const resourcesDir = dirname(appAsarPath);
+
+    if (!(await probeWritable(resourcesDir))) {
+      throw new Error('安装目录无写入权限，请改用完整安装包更新（或以管理员身份运行）');
+    }
+
+    const emitApplying = (stage: string, percent: number): void => {
+      emitProgress(win, {
+        status: 'applying',
+        mode: 'delta',
+        received: 0,
+        total: 0,
+        percent,
+        stage
+      });
+    };
+    emitApplying('正在准备更新…', 0);
+
+    // 重建新版本文件（耗时步骤，进度经事件推送）
+    const rebuilt = await rebuildAppAsar(appAsarPath, stagingDir, manifest, emitApplying);
+    const ops = await buildApplyPlan(resourcesDir, stagingDir, manifest, rebuilt);
+
+    // 交接给引导脚本：等待本进程退出 → 校验暂存文件 → 替换 → 重启
+    const updatesDir = join(app.getPath('userData'), 'updates');
+    const { applyJsonPath, scriptPath } = await writeApplyPayload(updatesDir, {
+      relaunch: process.execPath,
+      logFile: join(updatesDir, 'apply.log'),
+      ops
+    });
+    const { spawn } = await import('node:child_process');
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-WindowStyle',
+        'Hidden',
+        '-File',
+        scriptPath
+      ],
+      {
+        // 任务描述经文件（apply.json）传递，避免命令行注入；脚本只读该文件
+        env: { ...process.env, YOLEN_APPLY_JSON: applyJsonPath },
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      }
+    );
+    child.unref();
+    // 短暂缓冲后退出：引导脚本会等待本进程退出才开始替换
+    setTimeout(() => app.quit(), 500);
+    stagedDelta = null; // 已交接给引导脚本，防重复应用
+    return { ok: true };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    emitProgress(win, {
+      status: 'error',
+      mode: 'delta',
+      received: 0,
+      total: 0,
+      percent: 0,
+      error: message
+    });
+    return { ok: false, error: message };
+  }
+}
+
+/**
+ * Authenticode 数字签名校验（Windows，完整安装包安装前调用）：
  * - 签名有效（Valid）：放行（持有有效证书的发布渠道）
  * - 未签名（NotSigned）：当前 B 档发布（无证书）的常态，放行但告警（信任锚退化为 sha512 完整性）
  * - 其余状态（HashMismatch / Invalid / UnknownError）：签名存在但不合法 → 拒绝安装
  * PowerShell 不可用 / 非 Windows：静默跳过（仅依赖 sha512，保持 B 档可用）。
- * 远期上代码签名证书后，此处可升级为「仅放行自有证书签发」并切 autoUpdater.quitAndInstall()。
+ * 增量自更新无独立可执行产物（信任锚为 version.json 的增量包 sha512 + 逐条目校验）。
  */
 async function verifyInstallerSignature(exePath: string): Promise<void> {
   if (process.platform !== 'win32') return;
@@ -404,15 +539,19 @@ async function verifyInstallerSignature(exePath: string): Promise<void> {
 }
 
 /**
- * 安装更新（B 档，无证书）：打开本次会话下载的安装包，并稍后退出应用。
- * - 先启动安装器，再退出本进程：避免 YoLen.exe 被占用导致 NSIS 覆盖文件失败；
- * - NSIS 安装器默认 runAfterFinish=true，安装完成会自动运行新版；
- * - 有代码签名证书后，此处替换为 autoUpdater.quitAndInstall() 即升级为全自动静默安装（A 档）。
- * 仅接受主进程 downloadUpdate 记录的路径，渲染层无法指定任意路径（防滥用）。
+ * 安装更新：
+ * - 增量自更新：应用已下载的增量包（重建 → 替换 → 自动重启新版）；
+ * - 完整安装包（B 档，无证书）：打开本次会话下载的安装包，并稍后退出应用。
+ *   先启动安装器，再退出本进程：避免 YoLen.exe 被占用导致 NSIS 覆盖文件失败；
+ *   NSIS 安装器默认 runAfterFinish=true，安装完成会自动运行新版。
+ * 仅接受主进程 downloadUpdate 记录的路径/增量状态，渲染层无法指定任意路径（防滥用）。
  */
-export async function installUpdate(): Promise<UpdateDownloadResult> {
+export async function installUpdate(win: BrowserWindow): Promise<UpdateDownloadResult> {
+  if (stagedDelta) {
+    return applyStagedDelta(win);
+  }
   if (!downloadedInstaller) {
-    return { ok: false, error: '尚未下载安装包' };
+    return { ok: false, error: '尚未下载更新' };
   }
   try {
     // 独立信任锚：安装前 Authenticode 签名校验（无效签名拒绝，未签名 B 档放行）
