@@ -311,3 +311,59 @@ export function rateAxis(peakBytes: number | null | undefined): ChartAxis {
   }
   return { max: top * scale, ticks };
 }
+
+// ── 折线图几何（viewBox 单位） ──
+// 刻度标签与折线必须分属两个区域：早前标签画在绘图区内、折线又横跨全宽，
+// 折线会压住/穿过刻度文字（后绘制者在上），故改为「左侧独立刻度栏 + 右侧绘图区」。
+const SPARK_WIDTH = 300;
+const SPARK_HEIGHT = 120;
+/**
+ * 左侧刻度栏宽度：标签在栏内水平居中，故宽度需 ≥ 最长标签 + 两侧留白。
+ * 最长标签为速率轴的 "1000 MB/s"（9 字符，mono 9px 约 0.6em/字符 ≈ 49），两侧各留约 5。
+ */
+const SPARK_AXIS_GUTTER = 60;
+/** 绘图区上下留白：最高/最低刻度线不贴边、标签文字不被视口裁切 */
+const SPARK_PAD_Y = 6;
+
+/** 折线图布局（刻度栏 + 绘图区 + 折线点位） */
+export interface SparkLayout {
+  /** SVG 视口尺寸（viewBox 用） */
+  width: number;
+  height: number;
+  /** 绘图区左右边界：折线与网格线只在此区间内绘制 */
+  plotLeft: number;
+  plotRight: number;
+  /** 折线点位（"x,y"，可直接用于 <polyline points>） */
+  points: string[];
+  /** 各刻度对应的水平网格线 y（与 axis.ticks 同序） */
+  gridYs: number[];
+  /** 刻度标签中心 x（刻度栏内水平居中；纵向由调用方与刻度线对齐） */
+  labelCenter: number;
+}
+
+/**
+ * 计算折线图布局：刻度标签独占左侧刻度栏（栏内水平居中），折线与网格线只画在其右侧——
+ * 从几何上保证「折线不压刻度标签」。有效采样点少于 2 个时返回 null（调用方渲染占位）。
+ */
+export function sparkLayout(data: Array<number | null>, axis: ChartAxis): SparkLayout | null {
+  const nums = data.filter((v): v is number => v != null && Number.isFinite(v));
+  if (nums.length < 2) return null;
+  const max = axis.max > 0 ? axis.max : 1;
+  /** 值 → y 坐标（0 贴底、轴顶贴顶；越界值按轴顶绘制，避免画出视口） */
+  const yOf = (v: number): number => {
+    const clamped = Math.min(Math.max(v, 0), max);
+    return SPARK_HEIGHT - SPARK_PAD_Y - (clamped / max) * (SPARK_HEIGHT - SPARK_PAD_Y * 2);
+  };
+  const plotLeft = SPARK_AXIS_GUTTER;
+  const plotRight = SPARK_WIDTH;
+  const stepX = (plotRight - plotLeft) / (nums.length - 1);
+  return {
+    width: SPARK_WIDTH,
+    height: SPARK_HEIGHT,
+    plotLeft,
+    plotRight,
+    points: nums.map((v, i) => `${(plotLeft + i * stepX).toFixed(1)},${yOf(v).toFixed(1)}`),
+    gridYs: axis.ticks.map((tick) => yOf(tick.value)),
+    labelCenter: plotLeft / 2
+  };
+}

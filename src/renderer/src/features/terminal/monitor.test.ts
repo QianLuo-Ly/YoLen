@@ -12,6 +12,7 @@ import {
   parseUptimeSec,
   percentAxis,
   rateAxis,
+  sparkLayout,
   type CpuSample,
   type NetworkSample
 } from './monitor';
@@ -231,5 +232,57 @@ describe('折线图纵轴（percentAxis / rateAxis / niceStep）', () => {
     for (const peak of [1, 999, 1024, 5000, 300 * 1024, 12 * 1024 * 1024, 3 * 1024 ** 3]) {
       expect(rateAxis(peak).max).toBeGreaterThanOrEqual(peak);
     }
+  });
+});
+
+describe('sparkLayout（折线图几何：刻度栏与绘图区分离）', () => {
+  const axis = percentAxis();
+
+  it('有效采样点少于 2 个返回 null（调用方渲染占位）', () => {
+    expect(sparkLayout([], axis)).toBeNull();
+    expect(sparkLayout([1], axis)).toBeNull();
+    expect(sparkLayout([null, Number.NaN], axis)).toBeNull();
+  });
+
+  it('刻度标签在刻度栏内水平居中', () => {
+    for (const data of [[1, 2, 3], [0, 100], Array.from({ length: 90 }, (_, i) => i % 100)]) {
+      const layout = sparkLayout(data, axis)!;
+      expect(layout.labelCenter).toBe(layout.plotLeft / 2);
+    }
+  });
+
+  it('最宽标签居中后仍不伸入绘图区（折线不可能压住标签）', () => {
+    const layout = sparkLayout([1, 2, 3], axis)!;
+    // 最长刻度文本 "1000 MB/s"（9 字符），mono 9px 字符宽约 0.6em
+    const halfWidth = (9 * 9 * 0.6) / 2;
+    expect(layout.labelCenter + halfWidth).toBeLessThanOrEqual(layout.plotLeft - 5);
+    expect(layout.labelCenter - halfWidth).toBeGreaterThanOrEqual(0);
+  });
+
+  it('折线与网格线只在绘图区内（x 自绘图区左缘起、不越右边界）', () => {
+    const layout = sparkLayout([10, 20, 30], axis)!;
+    const xs = layout.points.map((p) => Number(p.split(',')[0]));
+    expect(xs[0]).toBe(layout.plotLeft);
+    expect(Math.max(...xs)).toBeCloseTo(layout.plotRight);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(layout.plotLeft);
+    expect(layout.gridYs.length).toBe(axis.ticks.length);
+  });
+
+  it('刻度线与标签文字都在视口内（顶/底标签不被裁切）', () => {
+    const layout = sparkLayout([0, 100], axis)!;
+    for (const y of layout.gridYs) {
+      expect(y).toBeGreaterThan(0);
+      expect(y).toBeLessThan(layout.height);
+      // 字号 9 的标签：基线 y+3 的降部与升部均不出视口
+      expect(y + 3).toBeLessThanOrEqual(layout.height);
+      expect(y - 6).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('峰值等于轴顶时折线贴顶留白（不画出视口）', () => {
+    const layout = sparkLayout([0, 100], axis)!;
+    const ys = layout.points.map((p) => Number(p.split(',')[1]));
+    expect(Math.min(...ys)).toBeGreaterThan(0);
+    expect(Math.max(...ys)).toBeLessThan(layout.height);
   });
 });

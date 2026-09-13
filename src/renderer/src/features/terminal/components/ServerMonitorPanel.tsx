@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CpuSample, MonitorStats, NetworkSample } from '../monitor';
-import { MONITOR_CMD, parseMonitorOutput, percentAxis, rateAxis, type ChartAxis } from '../monitor';
+import {
+  MONITOR_CMD,
+  parseMonitorOutput,
+  percentAxis,
+  rateAxis,
+  sparkLayout,
+  type ChartAxis
+} from '../monitor';
 import { formatSize } from '@/utils/format';
 import { InfoIcon } from '@/components/icons';
 
@@ -25,8 +32,10 @@ interface MonitorPoint {
 }
 
 /**
- * 简易折线图：SVG polyline + 水平网格线 + 刻度标签。
+ * 简易折线图：SVG polyline + 水平网格线 + 左侧刻度标签。
  * 纵轴由 axis 显式给定（不按数据 min-max 缩放）：小数值指标不会出现刻度塌缩成同一标签的情况。
+ * 几何来自 monitor.ts 的 sparkLayout：刻度标签独占左侧刻度栏，折线与网格线只画在其右侧，
+ * 两者分属不同区域（标签不再被折线压住）。
  */
 function Sparkline({
   data,
@@ -38,40 +47,30 @@ function Sparkline({
   /** 纵轴（轴顶 + 刻度，见 monitor.ts 的 percentAxis / rateAxis） */
   axis: ChartAxis;
 }) {
-  const width = 300;
-  const height = 120;
-  const pad = 3;
-  const nums = data.filter((v): v is number => v != null && Number.isFinite(v));
-  if (nums.length < 2) {
+  const layout = sparkLayout(data, axis);
+  if (!layout) {
     return <div className="monitor-spark-empty">等待采样…</div>;
   }
-  const max = axis.max > 0 ? axis.max : 1;
-  /** 值 → y 坐标（0 贴底、轴顶贴顶；越界值按轴顶绘制，避免画出视口） */
-  const yOf = (v: number) => {
-    const clamped = Math.min(Math.max(v, 0), max);
-    return height - pad - (clamped / max) * (height - pad * 2);
-  };
-  const stepX = width / (nums.length - 1);
-  const points = nums.map((v, i) => `${(i * stepX).toFixed(1)},${yOf(v).toFixed(1)}`);
 
   const gridLines = axis.ticks.map((tick, idx) => {
-    const y = yOf(tick.value);
+    const y = layout.gridYs[idx];
     const isTopOrBottom = idx === 0 || idx === axis.ticks.length - 1;
     return (
       <g key={tick.value}>
         <line
-          x1="0"
-          x2={width}
+          x1={layout.plotLeft}
+          x2={layout.plotRight}
           y1={y}
           y2={y}
           stroke={isTopOrBottom ? 'var(--border)' : 'var(--border-soft)'}
           strokeWidth={isTopOrBottom ? 1.2 : 0.8}
           strokeDasharray={isTopOrBottom ? 'none' : '4,4'}
         />
-        {/* 刻度标签 */}
+        {/* 刻度标签：刻度栏内水平居中 + 与刻度线纵向居中（y+3 为 9px 字号的视觉居中基线） */}
         <text
-          x="2"
-          y={y + (idx === 0 ? 10 : -6)}
+          x={layout.labelCenter}
+          y={y + 3}
+          textAnchor="middle"
           fontSize={9}
           fill="var(--fg-dim)"
           fontFamily="var(--font-mono, monospace)"
@@ -85,7 +84,7 @@ function Sparkline({
   return (
     <svg
       className="monitor-spark"
-      viewBox={`0 0 ${width} ${height}`}
+      viewBox={`0 0 ${layout.width} ${layout.height}`}
       preserveAspectRatio="none"
       role="img"
       aria-hidden="true"
@@ -94,7 +93,7 @@ function Sparkline({
       {gridLines}
       {/* 折线 */}
       <polyline
-        points={points.join(' ')}
+        points={layout.points.join(' ')}
         fill="none"
         stroke={stroke}
         strokeWidth={1.5}

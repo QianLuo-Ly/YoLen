@@ -99,12 +99,10 @@ export function registerIpcHandlers(): void {
   // 检查更新（Gitee version.json 比对）与打开下载页（仅 http/https）
   ipcMain.handle(IpcChannels.APP_CHECK_UPDATE, () => checkUpdate());
   ipcMain.handle(IpcChannels.APP_OPEN_UPDATE_PAGE, (_event, url: string) => openUpdatePage(url));
-  // 内置下载更新安装包（electron-updater 差量下载，进度经 UPDATE_DOWNLOAD_PROGRESS 推送）
+  // 内置下载更新安装包（流式下载 + sha512 校验，进度经 UPDATE_DOWNLOAD_PROGRESS 推送）
   ipcMain.handle(IpcChannels.APP_DOWNLOAD_UPDATE, (event) =>
     downloadUpdate(BrowserWindow.fromWebContents(event.sender)!)
   );
-  // 安装更新：增量自更新（应用变更后自动重启）/ 完整安装包（打开安装器并退出应用）
-  ipcMain.handle(IpcChannels.APP_INSTALL_UPDATE, (event) =>
-    installUpdate(BrowserWindow.fromWebContents(event.sender)!)
-  );
+  // 安装更新：运行完整安装包并退出应用（安装器装完自动运行新版）
+  ipcMain.handle(IpcChannels.APP_INSTALL_UPDATE, () => installUpdate());
 }

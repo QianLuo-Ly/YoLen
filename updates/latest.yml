@@ -1,9 +1,0 @@
-version: 1.7.3
-files:
-  - url: https://gitee.com/YoLen_Ly/yolen/releases/download/v1.7.3/YoLen-1.7.3-setup.exe
-    sha512: D8KUpTpUO/QXF0xk/KoeKdjaWwulhCF+TLbYRmvStYD4PCZjBQZRWI0SadpWJM5B3eAFJKzGi3A2ZoFRK0w/UQ==
-    size: 97155867
-path: YoLen-1.7.3-setup.exe
-sha512: D8KUpTpUO/QXF0xk/KoeKdjaWwulhCF+TLbYRmvStYD4PCZjBQZRWI0SadpWJM5B3eAFJKzGi3A2ZoFRK0w/UQ==
-releaseDate: '2026-09-13T01:33:40.641Z'
-releaseNotes: "监控面板折线图纵轴刻度修复（不再出现重复刻度与长小数）；自本版起支持内容级增量更新，后续升级只需下载变化的几 MB"

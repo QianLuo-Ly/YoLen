@@ -1,6 +1,6 @@
 {
   "version": "1.7.3",
-  "notes": "监控面板折线图纵轴刻度修复（不再出现重复刻度与长小数）；自本版起支持内容级增量更新，后续升级只需下载变化的几 MB",
+  "notes": "监控面板折线图纵轴刻度修复（不再出现重复刻度与长小数）",
   "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.7.3/YoLen-1.7.3-setup.exe",
   "sha512": "D8KUpTpUO/QXF0xk/KoeKdjaWwulhCF+TLbYRmvStYD4PCZjBQZRWI0SadpWJM5B3eAFJKzGi3A2ZoFRK0w/UQ=="
 }
