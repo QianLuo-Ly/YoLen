@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cpuUsage,
   netRate,
+  niceStep,
   parseCpuSample,
   parseDfKb,
   parseLoadavg,
@@ -9,6 +10,8 @@ import {
   parseMonitorOutput,
   parseNetDev,
   parseUptimeSec,
+  percentAxis,
+  rateAxis,
   type CpuSample,
   type NetworkSample
 } from './monitor';
@@ -184,5 +187,49 @@ describe('parseMonitorOutput', () => {
 
   it('无可解析数据返回 null', () => {
     expect(parseMonitorOutput('--done--', null, null, 2)).toBeNull();
+  });
+});
+
+describe('折线图纵轴（percentAxis / rateAxis / niceStep）', () => {
+  it('percentAxis：固定 0-100%，刻度为 0/25/50/75/100（不会塌缩成同一标签）', () => {
+    const axis = percentAxis();
+    expect(axis.max).toBe(100);
+    expect(axis.ticks.map((t) => t.label)).toEqual(['0%', '25%', '50%', '75%', '100%']);
+  });
+
+  it('niceStep：取 1/2/5 × 10^n 中不小于 raw 的最小值', () => {
+    expect(niceStep(0.2)).toBe(0.2);
+    expect(niceStep(0.25)).toBe(0.5);
+    expect(niceStep(2.4)).toBe(5);
+    expect(niceStep(60)).toBe(100);
+    // 非正 / 非法输入兜底
+    expect(niceStep(0)).toBe(1);
+    expect(niceStep(Number.NaN)).toBe(1);
+  });
+
+  it('rateAxis：空闲（峰值 0）也不出现 B/s 级刻度，最低 1 KB/s', () => {
+    const axis = rateAxis(0);
+    expect(axis.max).toBe(1024);
+    expect(axis.ticks[0]).toEqual({ value: 0, label: '0 KB/s' });
+    // 全轴统一 KB/s 单位（无 "N B/s" 这类字节级刻度）
+    expect(axis.ticks.every((t) => t.label.endsWith('KB/s'))).toBe(true);
+  });
+
+  it('rateAxis：KB/s 量级刻度取整为好看值（全轴同一单位）', () => {
+    const axis = rateAxis(300 * 1024);
+    expect(axis.max).toBe(300 * 1024);
+    expect(axis.ticks.map((t) => t.label)).toEqual(['0 KB/s', '100 KB/s', '200 KB/s', '300 KB/s']);
+  });
+
+  it('rateAxis：MB/s 量级自动换单位，标签不带多余小数', () => {
+    const axis = rateAxis(12 * 1024 * 1024);
+    expect(axis.max).toBe(15 * 1024 * 1024);
+    expect(axis.ticks.map((t) => t.label)).toEqual(['0 MB/s', '5 MB/s', '10 MB/s', '15 MB/s']);
+  });
+
+  it('rateAxis：轴顶不低于峰值（曲线不越出视口）', () => {
+    for (const peak of [1, 999, 1024, 5000, 300 * 1024, 12 * 1024 * 1024, 3 * 1024 ** 3]) {
+      expect(rateAxis(peak).max).toBeGreaterThanOrEqual(peak);
+    }
   });
 });

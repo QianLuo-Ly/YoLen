@@ -1,8 +1,13 @@
-/** 文件大小格式化（字节 → B / KB / MB / GB，单位自适应） */
+/**
+ * 文件大小 / 速率格式化（字节 → B / KB / MB / GB，单位自适应；KB 以上保留 1 位小数）。
+ * 先取整再判单位：调用方可能传入浮点（如网络速率 = 字节差 / 间隔秒），
+ * 直接拼接会让 B 级数值显示成 `842.3529411764706 B`（监控面板折线图刻度/速率曾如此）。
+ */
 export function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
+  const rounded = Math.round(bytes);
+  if (rounded < 1024) return `${rounded} B`;
   const units = ['KB', 'MB', 'GB', 'TB'];
-  let value = bytes / 1024;
+  let value = rounded / 1024;
   let i = 0;
   while (value >= 1024 && i < units.length - 1) {
     value /= 1024;

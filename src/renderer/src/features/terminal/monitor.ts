@@ -245,3 +245,69 @@ export function parseMonitorOutput(
   };
   return { stats, cpu, net };
 }
+
+// ── 折线图纵轴 ──
+// 说明：此前按数据 min-max 自动缩放，空闲服务器上（CPU 1% / 内存 5% / 磁盘 1%）
+// 刻度取整后五行会塌缩成同一个标签（图上出现多个「1%」），且微小波动被放大成满屏起伏。
+
+/** 纵轴定义：轴顶 + 刻度（含值与显示文本），值域自 0 起 */
+export interface ChartAxis {
+  /** 轴顶（与数据同尺度；0 基线） */
+  max: number;
+  /** 刻度（升序，含 0） */
+  ticks: Array<{ value: number; label: string }>;
+}
+
+/** 百分比折线轴：固定 0-100%（CPU / 内存 / 磁盘按容量百分比阅读，刻度恒为 0/25/50/75/100） */
+export function percentAxis(): ChartAxis {
+  return {
+    max: 100,
+    ticks: [0, 25, 50, 75, 100].map((v) => ({ value: v, label: `${v}%` }))
+  };
+}
+
+/** 速率轴最小轴顶（1 KB/s）：空闲网卡若按 B/s 级出刻度，读数没有参考价值 */
+const RATE_AXIS_MIN_BYTES = 1024;
+/** 速率单位阶梯（全轴同一单位显示，避免 512 KB/s 与 1.0 MB/s 混排） */
+const RATE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+/** 轴顶目标档数：步长按 span / 该值 取好看值 */
+const AXIS_TARGET_STEPS = 5;
+
+/** 1 / 2 / 5 × 10^n 中不小于 raw 的最小「好看」步长（raw 非法或非正返回 1） */
+export function niceStep(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 1;
+  const base = 10 ** Math.floor(Math.log10(raw));
+  for (const m of [1, 2, 5]) {
+    if (m * base >= raw) return m * base;
+  }
+  return 10 * base;
+}
+
+/** 轴刻度数值文本：整数不带小数，小数最多两位（1 / 0.2 / 12） */
+function axisNumber(value: number): string {
+  return String(Number(value.toFixed(2)));
+}
+
+/**
+ * 速率折线轴（网络接收 / 发送，单位字节/秒）：0 起、单位自适应、步长取好看值，
+ * 轴顶不低于 1 KB/s（空闲网卡不会出现 B/s 级刻度）；标签全轴同单位。
+ */
+export function rateAxis(peakBytes: number | null | undefined): ChartAxis {
+  const peak = Number.isFinite(peakBytes) && (peakBytes ?? 0) > 0 ? (peakBytes as number) : 0;
+  // 单位：让轴顶量级落在 [1, 1024) 的最大单位
+  let unitIdx = 0;
+  let span = Math.max(peak, RATE_AXIS_MIN_BYTES);
+  while (span >= 1024 && unitIdx < RATE_UNITS.length - 1) {
+    span /= 1024;
+    unitIdx += 1;
+  }
+  const step = niceStep(span / AXIS_TARGET_STEPS);
+  const top = Math.max(step, Math.ceil(span / step) * step);
+  const scale = 1024 ** unitIdx;
+  const unit = RATE_UNITS[unitIdx];
+  const ticks: ChartAxis['ticks'] = [];
+  for (let i = 0; i * step <= top + step / 2; i += 1) {
+    ticks.push({ value: i * step * scale, label: `${axisNumber(i * step)} ${unit}/s` });
+  }
+  return { max: top * scale, ticks };
+}

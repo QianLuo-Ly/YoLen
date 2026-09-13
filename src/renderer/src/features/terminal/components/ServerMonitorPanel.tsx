@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CpuSample, MonitorStats, NetworkSample } from '../monitor';
-import { MONITOR_CMD, parseMonitorOutput } from '../monitor';
+import { MONITOR_CMD, parseMonitorOutput, percentAxis, rateAxis, type ChartAxis } from '../monitor';
 import { formatSize } from '@/utils/format';
 import { InfoIcon } from '@/components/icons';
 
@@ -24,43 +24,41 @@ interface MonitorPoint {
   netTx: number | null;
 }
 
-/** 简易折线图：SVG polyline + 水平网格线 + 百分比刻度 */
+/**
+ * 简易折线图：SVG polyline + 水平网格线 + 刻度标签。
+ * 纵轴由 axis 显式给定（不按数据 min-max 缩放）：小数值指标不会出现刻度塌缩成同一标签的情况。
+ */
 function Sparkline({
   data,
   stroke,
-  formatTick
+  axis
 }: {
   data: Array<number | null>;
   stroke: string;
-  /** 网格线刻度格式化（如 "50%" / "12.3 KB/s"）；默认显示整数 */
-  formatTick?: (v: number) => string;
+  /** 纵轴（轴顶 + 刻度，见 monitor.ts 的 percentAxis / rateAxis） */
+  axis: ChartAxis;
 }) {
   const width = 300;
   const height = 120;
+  const pad = 3;
   const nums = data.filter((v): v is number => v != null && Number.isFinite(v));
   if (nums.length < 2) {
     return <div className="monitor-spark-empty">等待采样…</div>;
   }
-  const max = Math.max(...nums, 1);
-  const min = Math.min(...nums, 0);
-  const range = max - min || 1;
-  const pad = 3;
+  const max = axis.max > 0 ? axis.max : 1;
+  /** 值 → y 坐标（0 贴底、轴顶贴顶；越界值按轴顶绘制，避免画出视口） */
+  const yOf = (v: number) => {
+    const clamped = Math.min(Math.max(v, 0), max);
+    return height - pad - (clamped / max) * (height - pad * 2);
+  };
   const stepX = width / (nums.length - 1);
-  const points = nums.map((v, i) => {
-    const x = i * stepX;
-    const y = height - pad - ((v - min) / range) * (height - pad * 2);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
+  const points = nums.map((v, i) => `${(i * stepX).toFixed(1)},${yOf(v).toFixed(1)}`);
 
-  // 生成 4 条水平参考线（0%, 25%, 50%, 75%, 100%），使用 border 系列 CSS 变量
-  // 深色模式用 #2a2a30/rgba(42,42,48)，浅色模式用 #e5e4e1/rgba(229,228,225)
-  const gridLevels = [0, 0.25, 0.5, 0.75, 1];
-  const gridLines = gridLevels.map((level, idx) => {
-    const y = height - pad - level * (height - pad * 2);
-    const isTopOrBottom = idx === 0 || idx === gridLevels.length - 1;
-    const tickValue = min + level * range;
+  const gridLines = axis.ticks.map((tick, idx) => {
+    const y = yOf(tick.value);
+    const isTopOrBottom = idx === 0 || idx === axis.ticks.length - 1;
     return (
-      <g key={idx}>
+      <g key={tick.value}>
         <line
           x1="0"
           x2={width}
@@ -78,7 +76,7 @@ function Sparkline({
           fill="var(--fg-dim)"
           fontFamily="var(--font-mono, monospace)"
         >
-          {formatTick ? formatTick(tickValue) : Math.round(tickValue).toFixed(0)}
+          {tick.label}
         </text>
       </g>
     );
@@ -114,7 +112,7 @@ function MonitorCard({
   sub,
   stroke,
   data,
-  formatTick,
+  axis,
   children
 }: {
   title: string;
@@ -122,7 +120,8 @@ function MonitorCard({
   sub?: string;
   stroke: string;
   data: Array<number | null>;
-  formatTick?: (v: number) => string;
+  /** 折线纵轴（百分比 / 速率） */
+  axis: ChartAxis;
   children?: React.ReactNode;
 }) {
   return (
@@ -132,7 +131,7 @@ function MonitorCard({
         <span className="monitor-card-value">{value}</span>
       </header>
       {sub && <div className="monitor-card-sub">{sub}</div>}
-      <Sparkline data={data} stroke={stroke} formatTick={formatTick} />
+      <Sparkline data={data} stroke={stroke} axis={axis} />
       {children}
     </section>
   );
@@ -304,6 +303,13 @@ export function ServerMonitorPanel({ connId }: Props) {
     return `${formatSize(bytesPerSec)}/s`;
   };
 
+  // 百分比折线固定 0-100% 轴；速率折线按峰值自适应（0 起、好看步长、不低于 1 KB/s）
+  const pctAxis = percentAxis();
+  const peakOf = (pick: (p: MonitorPoint) => number | null): number =>
+    history.reduce((m, p) => Math.max(m, pick(p) ?? 0), 0);
+  const rxAxis = rateAxis(peakOf((p) => p.netRx));
+  const txAxis = rateAxis(peakOf((p) => p.netTx));
+
   return (
     <div className="monitor-panel">
       {(error || unsupported) && (
@@ -318,7 +324,7 @@ export function ServerMonitorPanel({ connId }: Props) {
           value={s?.cpuPct != null ? `${s.cpuPct.toFixed(1)}%` : '--'}
           stroke="var(--accent)"
           data={history.map((p) => p.cpu)}
-          formatTick={(v) => `${Math.round(v)}%`}
+          axis={pctAxis}
         />
         <MonitorCard
           title="内存"
@@ -330,7 +336,7 @@ export function ServerMonitorPanel({ connId }: Props) {
           }
           stroke="var(--success)"
           data={history.map((p) => p.mem)}
-          formatTick={(v) => `${Math.round(v)}%`}
+          axis={pctAxis}
         />
         <MonitorCard
           title="磁盘（/）"
@@ -342,21 +348,21 @@ export function ServerMonitorPanel({ connId }: Props) {
           }
           stroke="var(--warning)"
           data={history.map((p) => p.disk)}
-          formatTick={(v) => `${Math.round(v)}%`}
+          axis={pctAxis}
         />
         <MonitorCard
           title="网络接收"
           value={formatRate(s?.netRxRate ?? null)}
           stroke="#a78bfa"
           data={history.map((p) => p.netRx)}
-          formatTick={(v) => formatRate(v)}
+          axis={rxAxis}
         />
         <MonitorCard
           title="网络发送"
           value={formatRate(s?.netTxRate ?? null)}
           stroke="#f472b6"
           data={history.map((p) => p.netTx)}
-          formatTick={(v) => formatRate(v)}
+          axis={txAxis}
         />
         <SystemInfoCard
           hostname={s?.hostname ?? null}
