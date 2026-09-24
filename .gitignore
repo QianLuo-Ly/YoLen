@@ -4,6 +4,10 @@ out/
 dist/
 *.log
 
+# electron-vite 加载 .mts 配置时生成的中间产物（ESM 配置须落地为真实文件才能 import，
+# 正常流程会自动 unlink；进程异常退出或文件被占用时会残留，勿提交）
+/electron.vite.config.*.mjs
+
 # 系统文件
 .DS_Store
 Thumbs.db
@@ -17,6 +21,10 @@ Thumbs.db
 # Reasonix 工具数据（会话记录、本机权限配置等，不进入仓库）
 /.reasonix/
 /reasonix.toml
+
+# WorkBuddy 工作记忆（AI 会话笔记 / 内部评审结论，属本机数据，不进入仓库）
+# 注：若日后需与团队共享「项目级 skills」，改为忽略 /.workbuddy/memory/ 并放行 /.workbuddy/skills/
+/.workbuddy/
 
 # 历史备份快照（UI v1 等，完整内容保留在 git 历史中）
 /backup/

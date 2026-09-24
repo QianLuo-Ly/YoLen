@@ -51,7 +51,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "amqplib": "^2.0.1",
-    "electron": "^43.2.0",
+    "electron": "^43.7.5",
     "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
     "esbuild": "^0.28.1",
@@ -83,7 +83,7 @@
     "esbuild@0.25.12": true,
     "esbuild@0.28.1": true,
     "electron-winstaller@5.4.0": true,
-    "electron@43.2.0": true,
+    "electron@43.7.5": true,
     "mssql@12.7.0": true,
     "ssh2@1.17.0": true,
     "cpu-features@0.0.10": true
