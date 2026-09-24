@@ -1,6 +1,6 @@
 {
-  "version": "1.7.3",
-  "notes": "监控面板折线图纵轴刻度修复（不再出现重复刻度与长小数）",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.7.3/YoLen-1.7.3-setup.exe",
-  "sha512": "D8KUpTpUO/QXF0xk/KoeKdjaWwulhCF+TLbYRmvStYD4PCZjBQZRWI0SadpWJM5B3eAFJKzGi3A2ZoFRK0w/UQ=="
+  "version": "1.7.4",
+  "notes": "交互卡顿修复 + 存储与连接底座加固 + 网络代理真正生效 + 连接安全加固（SSH 跳板机 / 主机公钥校验 / TLS 证书导入 / Kafka SASL）+ 更新回归完整安装包",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.7.4/YoLen-1.7.4-setup.exe",
+  "sha512": "e+TCYVFf3pgPyblKt++vQNiyXvaXwjOnuVzBxpERCyb9lllQh8Be9pJusslGis6VjCJa0Id9EzGqwL+NqL6kDg=="
 }
