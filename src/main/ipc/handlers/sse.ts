@@ -1,7 +1,9 @@
-import { app, ipcMain, webContents, type WebContents } from 'electron';
+import { ipcMain, type WebContents } from 'electron';
 import { IpcChannels, type KeyValuePair, type SseEvent } from '@shared/types';
 import { messageOfCause } from '@shared/utils';
 import { assertSafeRequestUrl, isTrustedSender } from '../trust';
+import { onRendererContextLost } from '../lifecycle';
+import { proxyFetch } from '../../proxy';
 
 /** 活跃的 SSE 连接（connectionId → 控制句柄） */
 const connections = new Map<string, { controller: AbortController; target: WebContents }>();
@@ -99,7 +101,8 @@ async function runStream(
   }
 
   try {
-    const res = await fetch(url, { headers: headerRecord, signal: controller.signal });
+    // 统一出网入口：SSE 服务端位于代理之后时，直连必然连不上
+    const res = await proxyFetch(url, { headers: headerRecord, signal: controller.signal });
     if (!res.ok || !res.body) {
       emitCurrent({
         status: 'error',
@@ -158,19 +161,17 @@ async function runStream(
  * 每个面板独立 connectionId，多标签互不干扰；事件经 sse:event 推送。
  */
 export function registerSseHandlers(): void {
-  // 窗口销毁时清理其所有 SSE 连接，避免连接泄漏（对已有及新建 webContents 挂钩）
-  const hookDestroyed = (contents: WebContents) => {
-    contents.once('destroyed', () => {
-      for (const [id, conn] of connections) {
-        if (conn.target === contents) {
-          conn.controller.abort();
-          connections.delete(id);
-        }
+  // 渲染上下文失效（关窗 / 整页刷新 / 渲染进程崩溃）时清理其所有 SSE 连接：
+  // SSE 是长连接 fetch，刷新后旧连接不可寻址（connectionId 每次挂载新生成），
+  // 只挂 'destroyed' 会让它一直持有连接直到窗口关闭。
+  onRendererContextLost((contents) => {
+    for (const [id, conn] of connections) {
+      if (conn.target === contents) {
+        conn.controller.abort();
+        connections.delete(id);
       }
-    });
-  };
-  for (const wc of webContents.getAllWebContents()) hookDestroyed(wc);
-  app.on('web-contents-created', (_event, wc) => hookDestroyed(wc));
+    }
+  });
 
   ipcMain.handle(
     IpcChannels.SSE_CONNECT,

@@ -2,11 +2,11 @@ import { Suspense, useEffect, useRef, useState, type CSSProperties } from 'react
 import TopNav from './app/TopNav';
 import Sidebar from './app/Sidebar';
 import { Toasts } from './components/ui/Toasts';
-import { DriverDownloadModal } from './components/ui/DriverDownloadModal';
+import { DriverDownloadModal } from './components/ui/driver/DriverDownloadModal';
 import ModuleContent from './app/ModuleContent';
 import { MODULES } from './features';
 import { showToast } from './utils/toast';
-import { registerApiModuleLinks } from './features/api-client/link';
+import { registerApiModuleLinks } from './features/api-client/utils/link';
 import { persistLocal } from './utils/persist';
 import {
   BG_CHANGED_EVENT,

@@ -1,0 +1,84 @@
+/**
+ * SSH/SFTP IPC 参数校验（纯函数，无 electron/ssh2 依赖，可单测）。
+ * 与 db 模块 validate.ts 同模式：handler 内按 AGENTS.md §5.2 五项校验
+ * （类型 / 长度上限 / 数值范围 / 白名单 / 结构），本文件收敛 connId、远程路径
+ * 以及连接配置（目标主机 / 跳板机 / 主机公钥策略）三类入参校验。
+ */
+
+import type { SshConnectionConfig } from '@shared/types';
+
+/** 连接 id 长度上限（连接配置 id 形如 "ssh_<uuid>"，≤64；留足余量） */
+export const MAX_CONN_ID_LEN = 128;
+/** 远程路径长度上限（POSIX PATH_MAX 通常 4096） */
+export const MAX_REMOTE_PATH_LEN = 4096;
+/** 连接配置字符串字段长度上限（id/name/host/user） */
+export const MAX_FIELD_LEN = 512;
+/** 密码/私钥口令长度上限（含 enc: 密文形态；AGENTS.md §5.2：凭据密文 1.4MB） */
+export const MAX_SECRET_LEN = Math.round(1.4 * 1024 * 1024);
+/** 私钥内容长度上限（OpenSSH 私钥通常 <8KB，留足多密钥/注释余量） */
+export const MAX_PRIVATE_KEY_LEN = 64 * 1024;
+
+/**
+ * 连接 id 校验：非空字符串且长度受限。
+ * connId 仅作主进程连接 Map 的 key，但按 IPC 校验规范统一校验类型与长度，
+ * 防被攻陷渲染层灌入超长/非预期类型参数。
+ */
+export function isValidConnId(connId: unknown): connId is string {
+  return typeof connId === 'string' && connId.length > 0 && connId.length <= MAX_CONN_ID_LEN;
+}
+
+/**
+ * 远程路径校验：字符串且长度受限。
+ * 空串在列目录等场景按根目录处理（调用方决定是否放行），本函数只约束类型与长度。
+ */
+export function isValidRemotePath(path: unknown): path is string {
+  return typeof path === 'string' && path.length <= MAX_REMOTE_PATH_LEN;
+}
+
+/** SSH 端点（目标主机与跳板机共用同一套字段与约束） */
+export type SshEndpoint = Pick<
+  SshConnectionConfig,
+  'host' | 'port' | 'user' | 'authType' | 'password' | 'privateKey'
+>;
+
+/** 主机公钥校验策略白名单（未设置合法 = accept-new） */
+const HOST_KEY_POLICIES = new Set(['accept-new', 'off']);
+
+function isStr(v: unknown, max: number): v is string {
+  return typeof v === 'string' && v.length <= max;
+}
+
+/**
+ * 单个端点的字段校验：端口 1-65535 整数、字符串字段有限长度、认证方式白名单。
+ * 跳板机是独立主机，字段约束与目标主机完全一致——各写一份必然漂移，故共用本函数。
+ */
+export function isValidEndpoint(endpoint: SshEndpoint | undefined | null): boolean {
+  if (!endpoint || typeof endpoint !== 'object' || Array.isArray(endpoint)) return false;
+  return (
+    isStr(endpoint.host, MAX_FIELD_LEN) &&
+    isStr(endpoint.user, MAX_FIELD_LEN) &&
+    isStr(endpoint.password, MAX_SECRET_LEN) &&
+    isStr(endpoint.privateKey, MAX_PRIVATE_KEY_LEN) &&
+    Number.isInteger(endpoint.port) &&
+    endpoint.port >= 1 &&
+    endpoint.port <= 65535 &&
+    (endpoint.authType === 'password' || endpoint.authType === 'privateKey')
+  );
+}
+
+/**
+ * 校验连接配置形状。
+ * 目标主机与跳板机走同一套端点校验；hostKeyPolicy 走白名单，未设置合法（等价 accept-new）。
+ */
+export function isValidSshConfig(config: SshConnectionConfig): boolean {
+  if (!config || typeof config !== 'object') return false;
+  if (!isStr(config.id, MAX_FIELD_LEN) || !isStr(config.name, MAX_FIELD_LEN)) return false;
+  if (!isValidEndpoint(config)) return false;
+  const policy = config.hostKeyPolicy;
+  if (policy !== undefined && policy !== null && !HOST_KEY_POLICIES.has(policy)) return false;
+  if (config.jump !== undefined && config.jump !== null) {
+    if (typeof config.jump !== 'object' || Array.isArray(config.jump)) return false;
+    if (!isValidEndpoint(config.jump)) return false;
+  }
+  return true;
+}

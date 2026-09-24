@@ -7,6 +7,7 @@ import { createHash, randomBytes } from 'crypto';
 import { tmpdir } from 'os';
 import { pathToFileURL } from 'url';
 import { lazyRequire } from '../lazyRequire';
+import { proxyFetch } from '../proxy';
 import { messageOf, mapWithLimit } from '@shared/utils';
 import type { DriverSpec } from './registry';
 
@@ -24,6 +25,9 @@ function loadSemver(): typeof import('semver') {
  *
  * 官方源可用环境变量 YOLEN_NPM_REGISTRY 覆盖（默认 https://registry.npmjs.org，
  * 仅建议内网/镜像场景使用，默认必须保持官方源）。
+ *
+ * 出网统一经 proxyFetch（main/proxy.ts）：设置页配置的 HTTP 代理对内网环境是下载驱动的
+ * 唯一通道，直连会导致「下载驱动」永远超时。
  */
 const REGISTRY = process.env.YOLEN_NPM_REGISTRY ?? 'https://registry.npmjs.org';
 
@@ -112,7 +116,8 @@ function getPackument(name: string): Promise<NpmPackument> {
     pending = (async () => {
       assertHttpsUrl(`${REGISTRY}/${name}`, 'npm 源');
       const url = `${REGISTRY}/${name}`;
-      const response = await fetch(url, {
+      // 统一出网入口：启用代理时经配置的 HTTP 代理拉取元数据（内网强制出网场景必需）
+      const response = await proxyFetch(url, {
         headers: { Accept: 'application/vnd.npm.install-v1+json' },
         signal: AbortSignal.timeout(30_000)
       });
@@ -152,7 +157,8 @@ function verifyIntegrity(buffer: Buffer, integrity?: string): void {
 async function fetchTarball(url: string): Promise<Buffer> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetch(url, {
+      // 统一出网入口（驱动包体积大，内网走代理是常态）
+      const response = await proxyFetch(url, {
         headers: { Accept: 'application/octet-stream' },
         signal: AbortSignal.timeout(300_000)
       });

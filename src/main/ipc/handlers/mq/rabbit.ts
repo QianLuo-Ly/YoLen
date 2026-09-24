@@ -1,6 +1,7 @@
 import type * as Amqp from 'amqplib';
 import type { MqConnectionConfig, MqMessage } from '@shared/types';
 import { detectJsonFormat } from '@shared/utils';
+import { resolveTlsOptions } from '../../tls';
 import { loadMqDriver, MQ_OP_TIMEOUT_MS, resolveSecret, safeString, type MqDriver } from './util';
 import { closeChannel, createRabbitMgmt } from './rabbitAdmin';
 
@@ -22,6 +23,9 @@ export async function connectRabbit(
   // 密码可能为 enc: 密文（渲染层加密存储），主进程内解密
   const password = resolveSecret(cfg.password || '');
   const tls = cfg.ssl === true;
+  // TLS 校验策略与证书链统一解析：未配置时沿用项目既有语义「启用 TLS 即放行自签名」，
+  // 配置自定义 CA 后自动转为严格校验（amqps 凭据与消息都经此通道，企业场景须可控）
+  const tlsOptions = resolveTlsOptions(cfg, tls);
   const connectOpts = {
     protocol: (tls ? 'amqps' : 'amqp') as 'amqp' | 'amqps',
     hostname: cfg.host,
@@ -29,6 +33,9 @@ export async function connectRabbit(
     username: cfg.user || 'guest',
     password: password || 'guest',
     vhost: cfg.vhost || '/',
+    // amqplib 默认走 tls.connect 的严格校验，自签名证书会直接拒连；
+    // 这里显式下发校验策略（未配置 = 放行，与其余驱动一致）
+    ...(tlsOptions ? { tls: tlsOptions } : {}),
     // 连接/握手超时：网络黑洞时 amqplib 自身兜底断开，避免 withMqTimeout 超时后
     // 后台连接仍挂起直至建立成功却未入池（泄漏）
     timeout: MQ_OP_TIMEOUT_MS

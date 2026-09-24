@@ -20,7 +20,12 @@ export const IpcChannels = {
   WINDOW_SET_TITLEBAR_THEME: 'window:set-titlebar-theme',
   // 通用键值存储（主进程 userData 文件，跨端口/打包后持久）
   STORE_LOAD: 'store:load',
+  /** 批量读取（启动同步多键时省去逐键 IPC 往返） */
+  STORE_LOAD_MANY: 'store:load-many',
   STORE_SAVE: 'store:save',
+  // 网络代理（主进程统一出网出口，见 main/proxy.ts）
+  /** 测试当前代理配置的连通性（走与真实请求相同的出网路径；仅测试，不改动配置） */
+  PROXY_TEST: 'proxy:test',
   /** 发送 HTTP 请求（主进程执行，规避 CORS） */
   API_SEND_REQUEST: 'api:send-request',
   /** 导出请求到 JSON 文件（保存对话框） */
@@ -107,6 +112,12 @@ export const IpcChannels = {
   SSH_LIST_CONNECTED: 'ssh:list-connected',
   /** 主进程 → 渲染进程：SSH 连接池变化（负载 = 当前在线连接 id 列表） */
   SSH_CONNECTED_CHANGED: 'ssh:connected-changed',
+  /** 信任某连接上一次被拒绝的主机公钥指纹（指纹变化经人工确认后调用） */
+  SSH_TRUST_HOST_KEY: 'ssh:trust-host-key',
+  /** 清除某主机的公钥指纹记录（服务器重装换密钥后使用） */
+  SSH_FORGET_HOST_KEY: 'ssh:forget-host-key',
+  /** 列出已记录的主机公钥指纹 */
+  SSH_LIST_KNOWN_HOSTS: 'ssh:list-known-hosts',
   /** SFTP：列出远程目录 */
   SFTP_LIST: 'sftp:list',
   /** SFTP：上传本地文件到远程（主进程弹选择框） */
@@ -219,6 +230,41 @@ export interface UpdateCheckResult {
   notes?: string;
   /** 下载页地址（version.json 的 url 字段，可为空） */
   url?: string;
+  error?: string;
+}
+
+/**
+ * 代理连通性测试结果（设置页「测试连接」）。
+ * 测试走与真实请求完全相同的出网路径（main/proxy.ts 的 proxyFetch），
+ * 因此 ok=true 等价于「代理配置真的能出网」，而不只是「配置格式正确」。
+ */
+/**
+ * 代理连通性测试入参：由设置页直接传入表单**当前**值。
+ * 不读主进程存储的原因有二：
+ * 1. 测试不该有副作用（若先落盘再测，一次点击就改了持久化配置，还要处理防抖时序）；
+ * 2. 文本字段走 500ms 防抖，改完立刻点测试时存储里还是旧值，会测出与界面不符的结果。
+ * password 传 `enc:` 密文（与其它凭据一致：明文只存在于渲染层与解密后的主进程内存）。
+ */
+export interface ProxyTestInput {
+  enabled: boolean;
+  host: string;
+  port: number;
+  username: string;
+  /** 代理密码密文（`enc:` 前缀）；无密码为空串 */
+  password: string;
+}
+
+export interface ProxyTestResult {
+  ok: boolean;
+  /** 测试时是否处于「已启用代理」状态（false 表示这次实际是直连测试） */
+  proxyEnabled: boolean;
+  /** 生效的代理地址（未启用时为空串） */
+  proxyUrl: string;
+  /** 实际请求的目标地址 */
+  target: string;
+  /** HTTP 状态码（请求成功到达服务端时才有） */
+  status?: number;
+  durationMs: number;
   error?: string;
 }
 

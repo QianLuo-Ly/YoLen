@@ -1,34 +1,52 @@
-import { useEffect, useState } from 'react';
-import { SettingKeys } from '@shared/types';
+import { useEffect, useRef, useState } from 'react';
+import { SettingKeys, type ProxyTestResult } from '@shared/types';
 import { useSettings } from '@/providers/SettingsProvider';
+import { useDebouncedPersist } from '@/hooks/useDebouncedPersist';
 import { Switch } from '@/components/ui/Switch';
 import { FormField } from '@/components/ui/FormField';
 import { Card } from '@/components/ui/Card';
 import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { SettingsHeader } from './SettingsHeader';
 
-/** 代理设置面板：HTTP 代理（统一配置，供终端 / API 请求出网） */
+/** 代理设置面板：HTTP 代理（统一配置，主进程全部出网请求经此代理） */
 export function ProxySettings() {
   const { get, set } = useSettings();
 
   const enabled = get<boolean>(SettingKeys.PROXY_ENABLED, false);
-  const host = get<string>(SettingKeys.PROXY_HOST, '');
-  const port = get<number>(SettingKeys.PROXY_PORT, 1080);
-  const username = get<string>(SettingKeys.PROXY_USERNAME, '');
   const storedPassword = get<string>(SettingKeys.PROXY_PASSWORD, '');
+
+  // 文本字段本地即时编辑 + 停止输入后统一落盘：
+  // set() 每次都会「整个 settings JSON 序列化 + localStorage + 主进程 store 全量重写」，
+  // 此前逐键调用等同于每敲一个字符写一次盘（AGENTS.md §5.5 要求编辑持久化防抖）。
+  const [host, setHost] = useState(() => get<string>(SettingKeys.PROXY_HOST, ''));
+  const [port, setPort] = useState(() => get<number>(SettingKeys.PROXY_PORT, 1080));
+  const [username, setUsername] = useState(() => get<string>(SettingKeys.PROXY_USERNAME, ''));
+  const persistFields = useDebouncedPersist<{ host: string; port: number; username: string }>(
+    ({ host: h, port: p, username: u }) => {
+      set(SettingKeys.PROXY_HOST, h);
+      set(SettingKeys.PROXY_PORT, p);
+      set(SettingKeys.PROXY_USERNAME, u);
+    }
+  );
+
   // 密码编辑态：存储为 enc: 密文，此处解密后显示明文供修改。
   // 惰性初始：旧版明文直接显示；密文先置空，解密完成后回填
   const [password, setPassword] = useState(storedPassword.startsWith('enc:') ? '' : storedPassword);
+  /** 用户是否已手动编辑密码：编辑后不再用解密结果回填，防异步回填覆盖正在输入的内容 */
+  const passwordTouchedRef = useRef(false);
 
   // 密文解密回填（异步；旧版明文无需解密）
   useEffect(() => {
     if (!storedPassword.startsWith('enc:')) return;
+    if (passwordTouchedRef.current) return;
     let cancelled = false;
     window.yolen
       .decryptSecret(SettingKeys.PROXY_PASSWORD, storedPassword)
       .then((plain) => {
-        // 解密失败时主进程原样返回密文：仅回填成功解密的明文，避免密文再次被加密
-        if (!cancelled && plain !== storedPassword) setPassword(plain);
+        // 解密失败时主进程原样返回密文：仅回填成功解密的明文，避免密文再次被加密；
+        // 同时校验用户未在解密返回前开始输入（否则会覆盖刚敲进去的内容）
+        if (!cancelled && !passwordTouchedRef.current && plain !== storedPassword)
+          setPassword(plain);
       })
       .catch(() => {
         // 解密失败保留空值
@@ -38,28 +56,80 @@ export function ProxySettings() {
     };
   }, [storedPassword]);
 
-  /** 密码变更：加密后存储（safeStorage，与 API/连接密码策略一致，磁盘不落明文） */
-  const handlePasswordChange = (value: string) => {
-    setPassword(value);
-    if (!value) {
+  /**
+   * 密码防抖落盘：停止输入 500ms 后加密一次并写入。
+   * 此前每个按键都触发一次 encryptSecret，且多个异步加密之间没有代际守卫——
+   * 一旦 resolve 顺序与输入顺序不一致，最终落盘的密文对应的就不是最后一次输入的值。
+   * 改为防抖后同一段输入只有一次加密在途，竞态随之消失。
+   */
+  const persistPassword = useDebouncedPersist<string>((plain) => {
+    if (!plain) {
       set(SettingKeys.PROXY_PASSWORD, '');
       return;
     }
+    // safeStorage 不可用时主进程原样返回明文（与 API/连接密码策略一致，由 EncryptionWarning 提示）
     void window.yolen
-      .encryptSecret(value)
+      .encryptSecret(plain)
       .then((cipher) => set(SettingKeys.PROXY_PASSWORD, cipher))
-      .catch(() => set(SettingKeys.PROXY_PASSWORD, value));
+      .catch(() => set(SettingKeys.PROXY_PASSWORD, plain));
+  });
+
+  /** 密码变更：本地即时显示，停止输入后再加密落盘 */
+  const handlePasswordChange = (value: string) => {
+    passwordTouchedRef.current = true;
+    setPassword(value);
+    persistPassword.schedule(value);
+  };
+
+  /** 连通性测试结果（null = 尚未测试） */
+  const [testResult, setTestResult] = useState<ProxyTestResult | null>(null);
+  const [testing, setTesting] = useState(false);
+
+  /**
+   * 连通性测试。
+   * 直接测表单**当前值**（密码加密后随请求传给主进程），而不是「先落盘、再让主进程读存储」：
+   * 后者会让一次测试产生持久化副作用，且文本字段走 500ms 防抖，
+   * 用户改完立刻点测试时存储里还是旧配置，会测出与界面显示不符的结果。
+   */
+  const handleTest = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      // 与其它凭据一致：过 IPC 只传 enc: 密文（safeStorage 不可用时主进程原样返回明文）
+      const cipher = password
+        ? await window.yolen.encryptSecret(password).catch(() => password)
+        : '';
+      setTestResult(
+        await window.yolen.testProxy({ enabled, host, port, username, password: cipher })
+      );
+    } catch (error) {
+      setTestResult({
+        ok: false,
+        proxyEnabled: enabled,
+        proxyUrl: '',
+        target: '',
+        durationMs: 0,
+        error: error instanceof Error ? error.message : String(error)
+      });
+    } finally {
+      setTesting(false);
+    }
   };
 
   return (
     <div className="settings-section">
-      <SettingsHeader title="代理" description="配置网络代理，供终端与 API 请求出网使用" />
+      <SettingsHeader
+        title="代理"
+        description="HTTP 代理：API 请求 / 驱动下载 / 更新检查统一经此出网"
+      />
 
       <Card title="HTTP 代理">
         <div className="setting-row">
           <div className="setting-row-text">
             <span className="setting-row-title">启用代理</span>
-            <span className="setting-row-desc">开启后，终端与 API 请求将通过代理出网</span>
+            <span className="setting-row-desc">
+              开启后，API 请求、驱动下载与更新检查将经由该代理出网
+            </span>
           </div>
           <Switch
             checked={enabled}
@@ -76,7 +146,11 @@ export function ProxySettings() {
               placeholder="127.0.0.1"
               value={host}
               disabled={!enabled}
-              onChange={(e) => set(SettingKeys.PROXY_HOST, e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value;
+                setHost(value);
+                persistFields.schedule({ host: value, port, username });
+              }}
             />
           </FormField>
           <FormField label="端口">
@@ -88,7 +162,11 @@ export function ProxySettings() {
               min={1}
               max={65535}
               disabled={!enabled}
-              onChange={(e) => set(SettingKeys.PROXY_PORT, Number(e.target.value) || 0)}
+              onChange={(e) => {
+                const value = Number(e.target.value) || 0;
+                setPort(value);
+                persistFields.schedule({ host, port: value, username });
+              }}
             />
           </FormField>
           <FormField label="用户名（可选）">
@@ -98,7 +176,11 @@ export function ProxySettings() {
               placeholder="username"
               value={username}
               disabled={!enabled}
-              onChange={(e) => set(SettingKeys.PROXY_USERNAME, e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value;
+                setUsername(value);
+                persistFields.schedule({ host, port, username: value });
+              }}
             />
           </FormField>
           <FormField label="密码（可选）">
@@ -114,9 +196,40 @@ export function ProxySettings() {
           {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
           <EncryptionWarning />
         </div>
+
+        {/* 连通性测试：放在配置字段容器之外，未启用代理时同样可点（测直连是否通） */}
+        <div className="setting-row">
+          <div className="setting-row-text">
+            <span className="setting-row-title">连通性测试</span>
+            <span className="setting-row-desc">
+              用当前填写的配置发起一次真实请求，确认代理确实可用
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn-cancel"
+            disabled={testing}
+            onClick={() => void handleTest()}
+          >
+            {testing ? '测试中…' : '测试连接'}
+          </button>
+        </div>
+        {testResult && (
+          <div className={`proxy-test-result ${testResult.ok ? 'is-ok' : 'is-fail'}`}>
+            {testResult.ok
+              ? `连通正常：HTTP ${testResult.status}，耗时 ${testResult.durationMs}ms` +
+                (testResult.proxyEnabled
+                  ? `（经由代理 ${testResult.proxyUrl}）`
+                  : '（未启用代理，本次为直连测试）')
+              : `测试失败：${testResult.error ?? '未知错误'}`}
+          </div>
+        )}
       </Card>
 
-      <p className="settings-hint">代理配置已保存到本机。终端 / API 模块接入后将自动读取此配置。</p>
+      <p className="settings-hint">
+        保存后立即生效，无需重启。当前作用于 API 请求、SSE / WebSocket 长连接、驱动下载与更新检查；
+        SSH / 数据库 / 消息队列使用各自的连接配置，不经过此 HTTP 代理。
+      </p>
     </div>
   );
 }

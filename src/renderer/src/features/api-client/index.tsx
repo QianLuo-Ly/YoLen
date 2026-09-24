@@ -4,7 +4,7 @@ import type { ModuleMeta } from '../types';
 import { ApiIcon, StarIcon } from '@/components/icons';
 import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { OPEN_API_REQUEST_EVENT } from '../types';
-import { kindBadge } from './methodColor';
+import { kindBadge } from './utils/methodColor';
 import {
   createBlankRequest,
   loadCollections,
@@ -14,23 +14,23 @@ import {
   subscribeRequests,
   toggleFavorite,
   UNGROUPED_ID
-} from './store';
+} from './utils/store';
 
 // 重组件懒加载：请求编辑器/新建弹窗/侧栏工具区/分组弹窗仅在用到时下载代码
 const NewRequestModal = lazy(() =>
-  import('./components/NewRequestModal').then((m) => ({ default: m.NewRequestModal }))
+  import('./components/modals/NewRequestModal').then((m) => ({ default: m.NewRequestModal }))
 );
 const ApiSidebarExtra = lazy(() =>
-  import('./components/ApiSidebarExtra').then((m) => ({ default: m.ApiSidebarExtra }))
+  import('./components/views/ApiSidebarExtra').then((m) => ({ default: m.ApiSidebarExtra }))
 );
 const ApiTabsView = lazy(() =>
-  import('./components/ApiTabsView').then((m) => ({ default: m.ApiTabsView }))
+  import('./components/views/ApiTabsView').then((m) => ({ default: m.ApiTabsView }))
 );
 const CollectionModal = lazy(() =>
-  import('./components/CollectionModal').then((m) => ({ default: m.CollectionModal }))
+  import('./components/modals/CollectionModal').then((m) => ({ default: m.CollectionModal }))
 );
 const MoveToCollectionModal = lazy(() =>
-  import('./components/MoveToCollectionModal').then((m) => ({ default: m.MoveToCollectionModal }))
+  import('./components/modals/MoveToCollectionModal').then((m) => ({ default: m.MoveToCollectionModal }))
 );
 
 /**

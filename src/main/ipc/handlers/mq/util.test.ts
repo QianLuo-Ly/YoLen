@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
-// util.ts 顶部 import electron（BrowserWindow / safeStorage），单测环境无 Electron 运行时，
-// 用 stub 隔离，仅测纯逻辑（safeString / friendlyMqError / withMqTimeout / resolveSecret 前缀分支）
+// util.ts 顶部 import electron（safeStorage）并经 lifecycle 间接依赖 app/webContents，
+// 单测环境无 Electron 运行时，用 stub 隔离，仅测纯逻辑（safeString / friendlyMqError / withMqTimeout / resolveSecret 前缀分支）
 vi.mock('electron', () => ({
   BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] },
+  app: { on: () => undefined },
+  webContents: { getAllWebContents: () => [] },
   safeStorage: {
     isEncryptionAvailable: () => false,
     decryptString: () => {

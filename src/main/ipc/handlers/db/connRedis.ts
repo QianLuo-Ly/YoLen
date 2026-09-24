@@ -16,46 +16,54 @@ export async function createRedisConnection(config: DbConnectionConfig): Promise
   };
   // 每个 db 一个独立连接（创建时固定 db 编号），彻底消除 SELECT n 并发交错读到错误库
   const clients = new Map<string, { client: RedisInstance; dead: boolean }>();
+  // per-key 建连去重：并发首次访问同一 db（如树展开并发加载 db0~db3）只建一个 client——
+  // 否则双方各自 connect 后后写的覆盖 Map，先建的 client socket 永远不关（对齐 index.ts connecting 模式）
+  const connecting = new Map<string, Promise<RedisInstance>>();
   const getClient = async (db: string): Promise<RedisInstance> => {
     const key = String(Number(db) || 0);
-    let entry = clients.get(key);
+    const entry = clients.get(key);
     // 断线后标记 dead 的 client 重建：retryStrategy 为 null 不自动重连，缓存断线 client 会让所有命令持续失败
-    if (entry?.dead) {
-      clients.delete(key);
-      entry = undefined;
-    }
-    if (!entry) {
-      const client = new driver.Redis({
-        host: config.host,
-        port: config.port,
-        // Redis 6+ ACL 用户名：填写时使用非 default 用户；留空走默认认证
-        username: config.user || undefined,
-        password: config.password ? resolvePassword(config.password) : undefined,
-        db: Number(key),
-        lazyConnect: true,
-        connectTimeout: 10_000,
-        maxRetriesPerRequest: 1,
-        retryStrategy: () => null
-      });
-      // 服务端断连等异步错误必须监听，否则 ioredis 抛 uncaughtException 崩溃主进程
-      (client as unknown as { on: (ev: string, fn: (e: Error) => void) => void }).on(
-        'error',
-        (err: Error) => {
-          console.error(
-            `[redis] 连接错误（${config.name ?? config.host} db${key}）:`,
-            err?.message ?? err
-          );
-          // 异步错误（服务端断开/网络中断）标记该 db client 失效，
-          // 下次 getClient 时自动重建而非持续失败（与查询 catch 中的 dead 标记对齐）
-          const entry = clients.get(key);
-          if (entry) entry.dead = true;
-        }
-      );
-      await client.connect();
-      entry = { client, dead: false };
-      clients.set(key, entry);
-    }
-    return entry.client;
+    if (entry && !entry.dead) return entry.client;
+    const inFlight = connecting.get(key);
+    if (inFlight) return inFlight;
+    const pending = createClient(key).finally(() => {
+      connecting.delete(key);
+    });
+    connecting.set(key, pending);
+    return pending;
+  };
+  const createClient = async (key: string): Promise<RedisInstance> => {
+    // dead 重建场景：先摘除旧 entry，connect 成功后再放回（失败则下次走全新重建）
+    clients.delete(key);
+    const client = new driver.Redis({
+      host: config.host,
+      port: config.port,
+      // Redis 6+ ACL 用户名：填写时使用非 default 用户；留空走默认认证
+      username: config.user || undefined,
+      password: config.password ? resolvePassword(config.password) : undefined,
+      db: Number(key),
+      lazyConnect: true,
+      connectTimeout: 10_000,
+      maxRetriesPerRequest: 1,
+      retryStrategy: () => null
+    });
+    // 服务端断连等异步错误必须监听，否则 ioredis 抛 uncaughtException 崩溃主进程
+    (client as unknown as { on: (ev: string, fn: (e: Error) => void) => void }).on(
+      'error',
+      (err: Error) => {
+        console.error(
+          `[redis] 连接错误（${config.name ?? config.host} db${key}）:`,
+          err?.message ?? err
+        );
+        // 异步错误（服务端断开/网络中断）标记该 db client 失效，
+        // 下次 getClient 时自动重建而非持续失败（与查询 catch 中的 dead 标记对齐）
+        const entry = clients.get(key);
+        if (entry) entry.dead = true;
+      }
+    );
+    await client.connect();
+    clients.set(key, { client, dead: false });
+    return client;
   };
   // 立即建立 db0 真实连接：Redis 为懒连接，若服务端已关闭 connect() 在此抛错，
   // 避免 DB_TEST / 新建连接在服务端不可达时“假成功”

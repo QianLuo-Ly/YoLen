@@ -1,4 +1,4 @@
-import type { SshConnectionConfig } from '@shared/types';
+import type { SshConnectionConfig, SshJumpConfig } from '@shared/types';
 import { createConnectionStore } from '@/utils/connectionStore';
 
 /** SSH 连接配置持久化键 */
@@ -46,12 +46,25 @@ export function createSshId(): string {
   return store.createId('ssh');
 }
 
-/** 创建空白 SSH 连接配置（默认 localhost:22 root） */
+/** 创建空白 SSH 连接配置（默认 localhost:22 root；主机公钥校验默认开启 TOFU） */
 export function createBlankSshConfig(): SshConnectionConfig {
   return {
     id: createSshId(),
     name: '',
     host: 'localhost',
+    port: 22,
+    user: 'root',
+    authType: 'password',
+    password: '',
+    privateKey: '',
+    hostKeyPolicy: 'accept-new'
+  };
+}
+
+/** 创建空白跳板机配置（主机留空待填；凭据字段与目标主机同构） */
+export function createBlankJumpConfig(): SshJumpConfig {
+  return {
+    host: '',
     port: 22,
     user: 'root',
     authType: 'password',

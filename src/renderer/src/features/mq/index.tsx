@@ -4,7 +4,7 @@ import type { MqConnectionConfig } from '@shared/types';
 import { MqIcon } from '@/components/icons';
 import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { formatConnAddress } from '@/utils/connectionString';
-import { MqBrandIcon } from '@/components/ui/MqBrandIcon';
+import { MqBrandIcon } from '@/components/ui/brand/MqBrandIcon';
 import {
   deleteConnection,
   getCurrentConnectionId,

@@ -1,6 +1,6 @@
 import { MQ_KINDS, type MqKind } from '@shared/types';
-import { BrandKindSelect, type BrandKindOption } from '@/components/ui/BrandKindSelect';
-import { MqBrandIcon } from '@/components/ui/MqBrandIcon';
+import { BrandKindSelect, type BrandKindOption } from '@/components/ui/brand/BrandKindSelect';
+import { MqBrandIcon } from '@/components/ui/brand/MqBrandIcon';
 
 interface Props {
   value: MqKind;

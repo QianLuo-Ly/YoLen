@@ -10,6 +10,9 @@ files:
   - '!**/*.map'
   # 驱动不随应用打包：运行时从官方 npm registry 按需下载（见 src/main/drivers/）
   - '!drivers/**'
+  # ssh2 的可选原生加速依赖（缺失时自动回退纯 JS 实现）：省 ~2.6MB 并免掉一次原生构建
+  - '!node_modules/cpu-features/**'
+  - '!node_modules/nan/**'
 asar: true
 # 安装包压缩级别：maximum（7z）——NSIS 包可压掉 20~30% 体积，
 # 使 setup.exe 低于 Gitee 免费版发行版附件 100MB 上限

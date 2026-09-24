@@ -119,46 +119,57 @@ export function useTableColumns({
     };
   }, []);
 
-  /** 列宽拖拽：按下手柄开始，mousemove 调整宽度 */
+  /** 列宽拖拽：按下手柄开始，mousemove 只更新本地宽度，松开时落盘一次 */
   const startResize = (e: React.MouseEvent, field: string) => {
     e.preventDefault();
     e.stopPropagation();
     const startW = colWidths[field] ?? 0;
     resizingRef.current = { field, startX: e.clientX, startW };
+    /** 本次拖拽的最终宽度（mousemove 只更新它，不落盘） */
+    let latestW: number | null = null;
+    /**
+     * 落盘推迟到鼠标松开 / 中途卸载：
+     * 此前实现每次 mousemove 都 persistLocal，拖动一秒会触发 60~100 次写盘
+     * （AGENTS.md §5.5 要求编辑持久化防抖）。
+     */
+    const persistWidth = () => {
+      if (!widthKey || latestW == null) return;
+      try {
+        // 闭包内的 colWidths 为 mousedown 时刻快照；单字段拖拽场景下拼接结果正确
+        persistLocal(
+          `yolen.db.colwidths.${widthKey}`,
+          JSON.stringify({ ...colWidths, [field]: latestW })
+        );
+      } catch {
+        // 持久化失败不阻断
+      }
+    };
     const onMove = (ev: MouseEvent) => {
       const r = resizingRef.current;
       if (!r) return;
       const base = r.startW || 140;
       const w = Math.max(60, base + (ev.clientX - r.startX));
+      latestW = w;
       setColWidths((prev) => {
-        // updater 保持纯函数（React StrictMode 下会双执行），持久化移到外面
+        // updater 保持纯函数（React StrictMode 下会双执行），持久化移到拖拽结束
         const next = { ...prev, [r.field]: w };
         return next;
       });
-      if (widthKey) {
-        try {
-          // 闭包内的 colWidths 为 mousedown 时刻快照；单字段拖拽场景下拼接结果正确
-          persistLocal(
-            `yolen.db.colwidths.${widthKey}`,
-            JSON.stringify({ ...colWidths, [r.field]: w })
-          );
-        } catch {
-          // 持久化失败不阻断
-        }
-      }
     };
     const onUp = () => {
       resizingRef.current = null;
+      persistWidth();
       activeCleanupRef.current = () => {};
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
-    // 登记卸载清理：中途卸载（组件销毁）时统一移除，防 mousemove/mouseup 泄漏
+    // 登记卸载清理：中途卸载（组件销毁）时统一移除，并把已拖出的宽度落盘
     activeCleanupRef.current = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      persistWidth();
     };
   };
 

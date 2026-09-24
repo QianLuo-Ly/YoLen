@@ -55,11 +55,18 @@ async function removeBackgroundFiles(keep?: string): Promise<void> {
 
 /** 保存背景图片（dataURL → userData/background.<ext>），返回协议 URL；先落临时文件再原子替换 */
 export async function saveBackground(dataUrl: string): Promise<string> {
+  // 类型校验（§5.2 #1）：非字符串入参此前靠正则隐式转字符串后才失败，这里显式拒绝
+  if (typeof dataUrl !== 'string') throw new Error('无效的图片数据');
   const match = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
   if (!match) throw new Error('无效的图片数据');
   const [, mime, base64] = match;
   const ext = MIME_EXT[mime];
   if (!ext) throw new Error('不支持的图片格式（支持 PNG / JPG / WebP / GIF）');
+  // 先按 base64 长度估算再解码：Buffer.from(base64) 会把整个字符串解码进内存，
+  // 此前是解码完成后才判 10MB，超限输入要先完整解码一遍才被拒（峰值内存与输入同量级）。
+  // 估算含 padding 属上界，留 4 字节余量避免边界值的图片被误拒
+  const estimatedBytes = Math.floor((base64.length * 3) / 4);
+  if (estimatedBytes > MAX_BG_BYTES + 4) throw new Error('图片不能超过 10MB');
   const buf = Buffer.from(base64, 'base64');
   if (buf.length === 0) throw new Error('图片内容为空');
   if (buf.length > MAX_BG_BYTES) throw new Error('图片不能超过 10MB');

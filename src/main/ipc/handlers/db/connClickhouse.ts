@@ -1,6 +1,7 @@
 import * as https from 'node:https';
 import { CLICKHOUSE_SYSTEM_DBS } from '@shared/types';
 import type { DbConnectionConfig } from '@shared/types';
+import { resolveTlsOptions, tlsOptionsFingerprint } from '../../tls';
 import { loadDriver, QUERY_TIMEOUT_MS, resolvePassword, type ActiveConnection } from './util';
 import { normalizeRows } from './serialize';
 import { isResultQuery } from './sqlClassify';
@@ -72,17 +73,22 @@ export async function createClickhouseConnection(
     createClient: (opts: Record<string, unknown>) => ClickHouseClient;
   };
   const password = config.password ? resolvePassword(config.password) : undefined;
+  // TLS 校验策略统一解析（未配置 = 放行自签名；配置 CA 后严格校验）
+  const tlsOptions = resolveTlsOptions(config, config.ssl);
   const client = driver.createClient({
     // 官方客户端仅支持 HTTP(S) 协议；凭据走 Basic Auth 请求头，不进 URL（防错误日志泄漏）
     url: `${config.ssl ? 'https' : 'http'}://${config.host}:${config.port}`,
     username: config.user || undefined,
     password,
-    // SSL 时放行自签名证书（对齐 PG ssl.rejectUnauthorized=false / MSSQL trustServerCertificate）：
+    // SSL 时按统一策略配置证书校验（对齐 PG/MSSQL 语义）：
     // 官方客户端内置 HTTPS 连接无法关闭证书校验，改用自定义 Agent（keepAlive/maxSockets 沿用客户端默认）
-    ...(config.ssl
+    ...(tlsOptions
       ? {
           http_agent: new https.Agent({
-            rejectUnauthorized: false,
+            rejectUnauthorized: tlsOptions.rejectUnauthorized,
+            ...(tlsOptions.ca ? { ca: tlsOptions.ca } : {}),
+            ...(tlsOptions.cert ? { cert: tlsOptions.cert } : {}),
+            ...(tlsOptions.key ? { key: tlsOptions.key } : {}),
             keepAlive: true,
             maxSockets: 10
           })
@@ -114,6 +120,7 @@ export async function createClickhouseConnection(
     user: config.user,
     // 记录 SSL 配置：编辑连接后幂等比较发现差异 → 断开重建（HTTPS URL / 证书策略在建连时生效）
     ssl: Boolean(config.ssl),
+    tlsFingerprint: tlsOptionsFingerprint(tlsOptions),
     close: () => client.close(),
     ping: async () => {
       await drainQuery(client, 'SELECT 1');

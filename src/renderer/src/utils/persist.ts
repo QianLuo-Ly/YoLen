@@ -105,25 +105,56 @@ export function removePersistedByPrefix(prefix: string): number {
 }
 
 /**
- * 启动时执行：对单个键做双向同步——
+ * 单个键的双向同步（disk 为该键在磁盘上的值，无数据时传 null）：
  * - 本地有数据：备份到文件（以本地为准，防覆盖）
  * - 本地为空而文件有数据（端口切换/打包后）：恢复到 localStorage
  */
-async function syncKey(localKey: string, fileKey: string): Promise<void> {
-  try {
-    const disk = (await window.yolen?.loadStore?.(fileKey)) ?? null;
-    const raw = localStorage.getItem(localKey);
-    if (raw !== null && raw !== '') {
-      if (JSON.stringify(parseValue(raw)) !== JSON.stringify(disk)) {
-        // 双写失败不阻断（主进程可能因大小限制等拒绝）
-        void window.yolen?.saveStore?.(fileKey, parseValue(raw)).catch(() => undefined);
-      }
-    } else if (disk !== null && disk !== undefined) {
-      // 字符串（含 safeStorage 密文）必须原样写入，JSON.stringify 会加引号破坏密文前缀
-      localStorage.setItem(localKey, typeof disk === 'string' ? disk : JSON.stringify(disk));
+function applySync(localKey: string, fileKey: string, disk: unknown): void {
+  const raw = localStorage.getItem(localKey);
+  const diskValue = disk ?? null;
+  if (raw !== null && raw !== '') {
+    if (JSON.stringify(parseValue(raw)) !== JSON.stringify(diskValue)) {
+      // 双写失败不阻断（主进程可能因大小限制等拒绝）
+      void window.yolen?.saveStore?.(fileKey, parseValue(raw)).catch(() => undefined);
     }
+  } else if (diskValue !== null) {
+    // 字符串（含 safeStorage 密文）必须原样写入，JSON.stringify 会加引号破坏密文前缀
+    localStorage.setItem(
+      localKey,
+      typeof diskValue === 'string' ? diskValue : JSON.stringify(diskValue)
+    );
+  }
+}
+
+/**
+ * 批量同步一组键。
+ * 磁盘值一次 IPC 批量取回（此前每个键一次 STORE_LOAD，首帧前的 4 个关键键白付 4 次往返）；
+ * 批量通道不可用（旧 preload / 读取失败）时退回逐键同步，保证行为不退化。
+ */
+async function syncKeys(entries: Array<[string, string]>): Promise<void> {
+  if (entries.length === 0) return;
+  let diskMap: Record<string, unknown> | null = null;
+  try {
+    diskMap = (await window.yolen?.loadStoreMany?.(entries.map(([, fileKey]) => fileKey))) ?? null;
   } catch {
-    // 单个键同步失败不阻断其余键
+    // 批量读取失败：diskMap 保持 null，走下方逐键降级路径
+  }
+  if (diskMap) {
+    for (const [localKey, fileKey] of entries) {
+      try {
+        applySync(localKey, fileKey, diskMap[fileKey]);
+      } catch {
+        // 单个键同步失败不阻断其余键
+      }
+    }
+    return;
+  }
+  for (const [localKey, fileKey] of entries) {
+    try {
+      applySync(localKey, fileKey, (await window.yolen?.loadStore?.(fileKey)) ?? null);
+    } catch {
+      // 单个键同步失败不阻断其余键
+    }
   }
 }
 
@@ -146,18 +177,10 @@ export function onStoreSynced(listener: () => void): void {
 
 /** 首帧前同步关键键（并发；仅主题/设置等 4 个防闪烁键，毫秒级，不阻塞首帧） */
 export async function syncCriticalFromDisk(): Promise<void> {
-  await Promise.all(
-    Object.entries(FILE_KEYS)
-      .filter(([localKey]) => CRITICAL_KEYS.has(localKey))
-      .map(([localKey, fileKey]) => syncKey(localKey, fileKey))
-  );
+  await syncKeys(Object.entries(FILE_KEYS).filter(([localKey]) => CRITICAL_KEYS.has(localKey)));
 }
 
 /** 首帧后后台同步其余键（连接/历史/树缓存等；完成后调用方广播 STORE_SYNCED_EVENT） */
 export async function syncRestFromDisk(): Promise<void> {
-  await Promise.all(
-    Object.entries(FILE_KEYS)
-      .filter(([localKey]) => !CRITICAL_KEYS.has(localKey))
-      .map(([localKey, fileKey]) => syncKey(localKey, fileKey))
-  );
+  await syncKeys(Object.entries(FILE_KEYS).filter(([localKey]) => !CRITICAL_KEYS.has(localKey)));
 }

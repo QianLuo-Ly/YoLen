@@ -9,6 +9,7 @@ import {
 } from './util';
 import { probeJolokia, type AmqBrokerType } from './jolokia';
 import {
+  jolokiaAuth,
   jolokiaCreateQueue,
   jolokiaDeleteMessage,
   jolokiaDeleteQueue,
@@ -102,14 +103,7 @@ async function ensureQueueExists(
       ? adminPath
       : `/${adminPath}`
     : undefined;
-  const probe = await probeJolokia(
-    cfg.host,
-    adminPort,
-    cfg.user,
-    resolveSecret(cfg.password || ''),
-    customPath,
-    cfg.adminSsl
-  );
+  const probe = await probeJolokia(cfg.host, adminPort, jolokiaAuth(cfg), customPath, cfg.adminSsl);
   if (!probe.brokerType) return false; // 管理 API 不可用，无法确认/创建（保持原行为发送）
   const exists = probe.destinations.some((d) => d.name === name && d.type === 'queue');
   if (exists) return true;
@@ -249,8 +243,7 @@ export async function connectActiveMq(
       const probe = await probeJolokia(
         cfg.host,
         adminPort,
-        cfg.user,
-        resolveSecret(cfg.password || ''),
+        jolokiaAuth(cfg),
         customPath,
         cfg.adminSsl,
         { force: true }

@@ -1,6 +1,12 @@
 import type * as Kafkajs from 'kafkajs';
-import type { MqConnectionConfig, MqMessage } from '@shared/types';
+import {
+  normalizeKafkaSaslMechanism,
+  type KafkaSaslMechanism,
+  type MqConnectionConfig,
+  type MqMessage
+} from '@shared/types';
 import { detectJsonFormat } from '@shared/utils';
+import { resolveTlsOptions } from '../../tls';
 import {
   loadMqDriver,
   resolveSecret,
@@ -15,6 +21,32 @@ import {
 /** Kafka 主题名约束（broker 侧规定）：仅字母/数字/点/下划线/连字符，且不能是 "." 或 ".."，长度 ≤ 249 */
 const KAFKA_TOPIC_RE = /^[a-zA-Z0-9._-]+$/;
 const KAFKA_TOPIC_MAX = 249;
+
+/**
+ * 构造 kafkajs 的 SASL 选项。
+ * 必须逐个分支构造并返回**联合类型**：kafkajs 的 SASLOptions 是区分联合，
+ * mechanism 得是具体字面量；把 mechanism 写成 `A | B | C` 的单一对象会被判定为
+ * 不匹配任何单个成员（`Type '"plain"' is not assignable to '"scram-sha-512"'`）。
+ */
+type KafkajsSaslOptions =
+  | { mechanism: 'plain'; username: string; password: string }
+  | { mechanism: 'scram-sha-256'; username: string; password: string }
+  | { mechanism: 'scram-sha-512'; username: string; password: string };
+
+function buildSaslOptions(
+  mechanism: KafkaSaslMechanism,
+  username: string,
+  password: string
+): KafkajsSaslOptions {
+  switch (mechanism) {
+    case 'scram-sha-256':
+      return { mechanism: 'scram-sha-256', username, password };
+    case 'scram-sha-512':
+      return { mechanism: 'scram-sha-512', username, password };
+    default:
+      return { mechanism: 'plain', username, password };
+  }
+}
 
 /**
  * 消费组加入预算：broker 的 group.initial.rebalance.delay.ms（默认 3000ms）使新组首次加入
@@ -91,20 +123,30 @@ function buildTailSeekOffsets(
 
 export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
   const { Kafka, logLevel } = loadMqDriver('kafka') as typeof Kafkajs;
+  // TLS 校验策略与证书链统一解析（含自定义 CA / 客户端证书，PEM 在主进程内解密）：
+  // 未做任何 TLS 配置时沿用历史行为「启用即放行自签名」，配置 CA 后自动转为严格校验
+  const tls = resolveTlsOptions(cfg, cfg.ssl);
   const kafka = new Kafka({
     clientId: 'yolen',
     brokers: [`${cfg.host}:${cfg.port}`],
-    // 启用 TLS：Kafka 监听 SSL/SASL_SSL 端口时勾选（如 9093/9094）；
-    // 放行自签名证书（对齐 PG/MSSQL/ClickHouse 的「自签名也放行」语义；本地开发未启用 TLS 时勿勾选）
-    ssl: cfg.ssl ? { rejectUnauthorized: false } : false,
-    // 用户名填写时启用 SASL/PLAIN 认证（密码支持 enc: 密文，主进程内解密）
+    // 启用 TLS：broker 监听 SSL/SASL_SSL 端口时勾选（如 9093/9094）；本地开发未启用 TLS 时勿勾选
+    ssl: tls
+      ? {
+          rejectUnauthorized: tls.rejectUnauthorized,
+          ...(tls.ca ? { ca: tls.ca } : {}),
+          ...(tls.cert ? { cert: tls.cert } : {}),
+          ...(tls.key ? { key: tls.key } : {})
+        }
+      : false,
+    // 用户名填写时启用 SASL 认证（密码支持 enc: 密文，主进程内解密）；
+    // 机制默认 plain，企业集群普遍禁用 PLAIN，可选 SCRAM-SHA-256/512
     ...(cfg.user
       ? {
-          sasl: {
-            mechanism: 'plain' as const,
-            username: cfg.user,
-            password: resolveSecret(cfg.password || '')
-          }
+          sasl: buildSaslOptions(
+            normalizeKafkaSaslMechanism(cfg.saslMechanism),
+            cfg.user,
+            resolveSecret(cfg.password || '')
+          )
         }
       : {}),
     // 压低 kafkajs 默认 INFO 日志（心跳/fetch 噪音大），仅保留错误

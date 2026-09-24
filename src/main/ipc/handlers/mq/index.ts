@@ -1,5 +1,6 @@
-import { app, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { isTrustedSender } from '../../trust';
+import { onRendererContextLost, registerQuitCleanup } from '../../lifecycle';
 import { clearDriverCache } from '../../../drivers/loader';
 import {
   IpcChannels,
@@ -10,7 +11,14 @@ import {
   type MqPublishResult,
   type MqTailResult
 } from '@shared/types';
-import { connections, ensureMqDriver, listMqDrivers, safeString, withMqTimeout } from './util';
+import {
+  connectionIdsOwnedBy,
+  connections,
+  ensureMqDriver,
+  listMqDrivers,
+  safeString,
+  withMqTimeout
+} from './util';
 import { connectMq, disconnectMq, testMqConnection } from './service';
 import { validateBindingParams, validateDestName, validateExchangeType } from './rabbitAdmin';
 import {
@@ -65,7 +73,8 @@ export function registerMqHandlers(): void {
     requireTrusted(event);
     const err = checkConnectConfig(cfg);
     if (err) return { ok: false, error: err };
-    return connectMq(cfg);
+    // 传入发起方渲染上下文：上下文失效（关窗/刷新/崩溃）时按归属回收该连接
+    return connectMq(cfg, event.sender);
   });
   ipcMain.handle(IpcChannels.MQ_IS_CONNECTED, (event, id: string) => {
     requireTrusted(event);
@@ -144,9 +153,7 @@ export function registerMqHandlers(): void {
         checkBody(body) ??
         checkHeaders(headers) ??
         checkOptionalString(key, '消息键') ??
-        (destType !== undefined &&
-        destType !== 'queue' &&
-        destType !== 'exchange'
+        (destType !== undefined && destType !== 'queue' && destType !== 'exchange'
           ? '目的地类型不合法'
           : null) ??
         (persist !== undefined && typeof persist !== 'boolean' ? '持久化标记类型不合法' : null);
@@ -324,9 +331,7 @@ export function registerMqHandlers(): void {
         (opts?.durable !== undefined && typeof opts.durable !== 'boolean'
           ? '持久化标记类型不合法'
           : null) ??
-        (opts?.destType !== undefined &&
-        opts.destType !== 'queue' &&
-        opts.destType !== 'topic'
+        (opts?.destType !== undefined && opts.destType !== 'queue' && opts.destType !== 'topic'
           ? '目的地类型不合法'
           : null) ??
         checkOptionalNumber(opts?.numPartitions, '分区数', 1, 500) ??
@@ -452,9 +457,13 @@ export function registerMqHandlers(): void {
     }
   );
 
-  // 应用退出时统一关闭全部 MQ 连接（长连接常驻主进程，不随窗口销毁释放）
-  app.on('before-quit', () => {
-    const ids = [...connections.keys()];
-    void Promise.allSettled(ids.map((id) => disconnectMq(id)));
+  // 渲染上下文失效（关窗 / 整页刷新 / 渲染进程崩溃）时按归属回收该上下文发起的连接
+  onRendererContextLost((contents) => {
+    for (const id of connectionIdsOwnedBy(contents)) void disconnectMq(id);
+  });
+  // 应用退出时关闭全部 MQ 连接，并**等待**关闭完成（最长 3s 兜底）：
+  // close 要提交 Kafka offset / 结束未 ack 消息，不等结算就退出会让 broker 侧留下悬挂会话
+  registerQuitCleanup(async () => {
+    await Promise.allSettled([...connections.keys()].map((id) => disconnectMq(id)));
   });
 }

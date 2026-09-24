@@ -3,8 +3,6 @@ import { readFile } from 'fs/promises';
 import { join } from 'path';
 import {
   IpcChannels,
-  type ApiRequestData,
-  type ApiRequestItem,
   type AppChangelogResult,
   type AppInfo,
   type TitleBarThemeColors
@@ -20,6 +18,8 @@ import { registerK8sHandlers } from './handlers/k8s';
 import { getBackground, removeBackground, saveBackground } from './handlers/bg';
 import { checkUpdate, downloadUpdate, installUpdate, openUpdatePage } from './handlers/updater';
 import { installIpcTrustGuard } from './trust';
+import { installQuitCleanup } from './lifecycle';
+import { initProxy, testProxyConnectivity } from '../proxy';
 
 /** 收集应用信息（版本 / 平台 / 运行时版本） */
 function collectAppInfo(): AppInfo {
@@ -78,18 +78,21 @@ export function registerIpcHandlers(): void {
     if (!validColor(color) || !validColor(symbolColor)) return;
     BrowserWindow.fromWebContents(event.sender)?.setTitleBarOverlay(colors);
   });
-  ipcMain.handle(IpcChannels.API_SEND_REQUEST, (_event, request: ApiRequestData) =>
+  // 入参类型为 unknown：handler 内部按 §5.2 校验（checkApiRequest），不信任渲染层送来的形状
+  ipcMain.handle(IpcChannels.API_SEND_REQUEST, (_event, request: unknown) =>
     sendApiRequest(request)
   );
-  ipcMain.handle(IpcChannels.API_EXPORT_REQUEST, (_event, data: ApiRequestItem) =>
-    exportApiRequest(data)
-  );
+  ipcMain.handle(IpcChannels.API_EXPORT_REQUEST, (_event, data: unknown) => exportApiRequest(data));
   ipcMain.handle(IpcChannels.API_IMPORT_REQUEST, () => importApiRequest());
   registerWebSocketHandlers();
   registerSseHandlers();
   registerDatabaseHandlers();
   registerSshHandlers();
   registerStoreHandlers();
+  // 代理模块依赖 store 的写监听（配置一改立即失效缓存），故必须在其之后初始化
+  initProxy();
+  // 代理连通性测试（设置页「测试连接」）：走与真实请求相同的出网路径，结果即真实可用性
+  ipcMain.handle(IpcChannels.PROXY_TEST, (_event, input: unknown) => testProxyConnectivity(input));
   registerMqHandlers();
   registerK8sHandlers();
   // 内容区背景图片（保存 dataURL / 移除 / 读取当前 URL）
@@ -105,4 +108,6 @@ export function registerIpcHandlers(): void {
   );
   // 安装更新：运行完整安装包并退出应用（安装器装完自动运行新版）
   ipcMain.handle(IpcChannels.APP_INSTALL_UPDATE, () => installUpdate());
+  // 退出清理拦截（必须在各模块注册完清理任务之后）：before-quit 里等待连接真正关闭
+  installQuitCleanup();
 }

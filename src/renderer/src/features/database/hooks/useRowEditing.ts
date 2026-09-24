@@ -8,7 +8,7 @@ import {
   quoteIdent,
   sqlLiteralFor,
   tableRef
-} from '../components/sql';
+} from '../components/sql/sql';
 
 /**
  * 行内容指纹：提交时校验目标行是否仍是记录待提交变更时的行。

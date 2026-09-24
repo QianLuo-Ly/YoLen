@@ -7,7 +7,7 @@ import { showToast } from '@/utils/toast';
 import { formatDateTime } from '@/utils/format';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
-import { MqBrandIcon } from '@/components/ui/MqBrandIcon';
+import { MqBrandIcon } from '@/components/ui/brand/MqBrandIcon';
 import { MqDestList } from './MqDestList';
 import { MqSendForm } from './MqSendForm';
 import { MqBindingsPanel } from './MqBindingsPanel';

@@ -1,4 +1,6 @@
 import type { MqBinding, MqConnectionConfig, MqDestination, MqExchangeType } from '@shared/types';
+import { lazyRequire } from '../../../lazyRequire';
+import { resolveTlsOptions, type ResolvedTlsOptions } from '../../tls';
 import { safeString } from './util';
 
 // ── RabbitMQ Management API 辅助 ─────────────────────────────────────
@@ -43,15 +45,42 @@ export function validateBindingParams(
   return null;
 }
 
+/** Node fetch 接受的 dispatcher（从 RequestInit 取类型：undici 自带 types 与 @types/node 的
+ *  undici-types 是两套定义，直接 import undici 的 Dispatcher 会得到不可满足的交叉类型） */
+type FetchDispatcher = NonNullable<RequestInit['dispatcher']>;
+
+/** TLS 选项相同的请求复用同一个 Agent（每次请求新建会不断产生连接池与 socket，最终耗尽情柄） */
+let tlsAgentCache: { key: string; agent: FetchDispatcher } | null = null;
+
+/** 按 TLS 选项构造/复用 undici Agent（connect 选项即 Node tls.connect 的那套） */
+function tlsDispatcher(tls: ResolvedTlsOptions): FetchDispatcher {
+  const key = `${tls.rejectUnauthorized}|${tls.ca ?? ''}|${tls.cert ?? ''}|${tls.key ?? ''}`;
+  if (tlsAgentCache?.key === key) return tlsAgentCache.agent;
+  // 延迟加载 undici：仅启用 HTTPS 管理 API 的连接才会加载，不增加常规启动开销
+  const { Agent } = lazyRequire<typeof import('undici')>('undici');
+  const agent = new Agent({ connect: { ...tls } }) as unknown as FetchDispatcher;
+  tlsAgentCache = { key, agent };
+  return agent;
+}
+
 /** Management API 请求（带超时兜底 + Basic 认证），超时/网络错误统一抛错 */
-export async function fetchMgmt(url: string, auth: string, init?: RequestInit): Promise<Response> {
+export async function fetchMgmt(
+  url: string,
+  auth: string,
+  init?: RequestInit,
+  tls?: ResolvedTlsOptions
+): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MGMT_TIMEOUT_MS);
   try {
     return await fetch(url, {
       ...init,
       headers: { Authorization: `Basic ${auth}`, ...(init?.headers ?? {}) },
-      signal: controller.signal
+      signal: controller.signal,
+      // HTTPS 管理 API 的证书校验策略：management 插件普遍使用自签名证书，
+      // 未配置时放行（与其余驱动一致），配置 CA 后严格校验；
+      // http 管理端口不做任何处理（dispatcher 对明文请求无副作用）
+      ...(tls && url.startsWith('https:') ? { dispatcher: tlsDispatcher(tls) } : {})
     });
   } catch (error) {
     if (controller.signal.aborted) {
@@ -151,6 +180,12 @@ export function createRabbitMgmt(
   const auth = Buffer.from(`${cfg.user || 'guest'}:${password || 'guest'}`).toString('base64');
   const vhostEnc = encodeURIComponent(cfg.vhost || '/');
   const base = (path: string): string => `${mgmtProto}://${cfg.host}:${mgmtPort}${path}`;
+  // TLS 选项在此解析一次（与 amqps 连接共用同一份配置）并绑定进请求包装，
+  // 使下方十余处调用无需逐个追加参数——漏传一处就是「某个操作悄悄退回严格校验」的静默差异。
+  // 签名与 fetchMgmt 保持一致（第二个 auth 参数由闭包提供，调用点无需改动）
+  const tlsOptions = resolveTlsOptions(cfg, tls);
+  const mgmtFetch = (url: string, _auth: string, init?: RequestInit): Promise<Response> =>
+    fetchMgmt(url, auth, init, tlsOptions);
 
   return {
     mgmtPort,
@@ -161,13 +196,13 @@ export function createRabbitMgmt(
         // 多 vhost 集群下其他 vhost 队列会混入、dlqMap 跨 vhost 误判、删除/清空
         // 可能作用于配置 vhost 的同名队列（误删风险）。vhost 路径限定后天然隔离。
         const [queuesRes, exRes, bindRes] = await Promise.all([
-          fetchMgmt(
+          mgmtFetch(
             base(`/api/queues/${vhostEnc}?columns=name,messages,consumers,arguments`),
             auth
           ),
-          fetchMgmt(base(`/api/exchanges/${vhostEnc}?columns=name,type`), auth),
+          mgmtFetch(base(`/api/exchanges/${vhostEnc}?columns=name,type`), auth),
           // 绑定关系：识别死信队列（绑定到某死信交换机的队列 = 死信落点）
-          fetchMgmt(
+          mgmtFetch(
             base(`/api/bindings/${vhostEnc}?columns=source,destination,destination_type`),
             auth
           )
@@ -241,7 +276,7 @@ export function createRabbitMgmt(
       }
     },
     async listBindings(exchange) {
-      const res = await fetchMgmt(base(`/api/bindings/${vhostEnc}`), auth);
+      const res = await mgmtFetch(base(`/api/bindings/${vhostEnc}`), auth);
       if (!res.ok)
         throw new Error(`无法读取绑定列表（HTTP ${res.status}）：请确认 Management 插件可用`);
       const all = (await readMgmtJson(res)) as Array<{
@@ -255,7 +290,7 @@ export function createRabbitMgmt(
         .map((b) => ({ exchange, queue: b.destination, routingKey: b.routing_key }));
     },
     async bindQueue(exchange, queue, routingKey) {
-      const res = await fetchMgmt(
+      const res = await mgmtFetch(
         base(
           `/api/bindings/${vhostEnc}/e/${encodeURIComponent(exchange)}/q/${encodeURIComponent(queue)}`
         ),
@@ -274,7 +309,7 @@ export function createRabbitMgmt(
       // Management API 的 properties_key 编码：空路由键（fanout 绑定）用 ~ 表示，
       // 直接用空字符串会 404 找不到绑定
       const props = encodeURIComponent(routingKey || '~');
-      const res = await fetchMgmt(
+      const res = await mgmtFetch(
         base(
           `/api/bindings/${vhostEnc}/e/${encodeURIComponent(exchange)}/q/${encodeURIComponent(queue)}/${props}`
         ),
@@ -286,7 +321,7 @@ export function createRabbitMgmt(
       }
     },
     async createQueue(name, opts) {
-      const res = await fetchMgmt(
+      const res = await mgmtFetch(
         base(`/api/queues/${vhostEnc}/${encodeURIComponent(name)}`),
         auth,
         {
@@ -306,7 +341,7 @@ export function createRabbitMgmt(
       }
     },
     async deleteQueue(name) {
-      const res = await fetchMgmt(
+      const res = await mgmtFetch(
         base(`/api/queues/${vhostEnc}/${encodeURIComponent(name)}`),
         auth,
         { method: 'DELETE' }
@@ -317,7 +352,7 @@ export function createRabbitMgmt(
       }
     },
     async createExchange(name, type, opts) {
-      const res = await fetchMgmt(
+      const res = await mgmtFetch(
         base(`/api/exchanges/${vhostEnc}/${encodeURIComponent(name)}`),
         auth,
         {
@@ -333,7 +368,7 @@ export function createRabbitMgmt(
       }
     },
     async deleteExchange(name) {
-      const res = await fetchMgmt(
+      const res = await mgmtFetch(
         base(`/api/exchanges/${vhostEnc}/${encodeURIComponent(name)}`),
         auth,
         { method: 'DELETE' }

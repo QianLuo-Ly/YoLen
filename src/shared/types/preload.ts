@@ -1,6 +1,8 @@
 import type {
   AppChangelogResult,
   AppInfo,
+  ProxyTestInput,
+  ProxyTestResult,
   UpdateDownloadProgress,
   UpdateDownloadResult,
   UpdateCheckResult
@@ -88,7 +90,11 @@ export interface YolenApi {
   getBackground: () => Promise<string | null>;
   setTitleBarTheme: (colors: TitleBarThemeColors) => Promise<void>;
   loadStore: (key: string) => Promise<unknown>;
+  /** 批量读取主进程键值存储（键不存在时结果中无该键） */
+  loadStoreMany: (keys: string[]) => Promise<Record<string, unknown>>;
   saveStore: (key: string, value: unknown) => Promise<void>;
+  /** 测试代理配置连通性（走与真实请求相同的出网路径；入参为待测配置，不读取也不改动存储） */
+  testProxy: (input: ProxyTestInput) => Promise<ProxyTestResult>;
   sendApiRequest: (request: ApiRequestData) => Promise<ApiResponseResult>;
   exportApiRequest: (data: ApiRequestItem) => Promise<ApiFileResult>;
   importApiRequest: () => Promise<ApiImportResult>;
@@ -157,6 +163,12 @@ export interface YolenApi {
   isSshConnected: (connId: string) => Promise<boolean>;
   /** 列出主进程已建立的 SSH 连接 id（侧栏状态点多连接同步；挂载时拉取弥补重载丢状态） */
   listSshConnected: () => Promise<string[]>;
+  /** 信任某连接上一次被拒绝的主机公钥指纹（指纹变化经人工核对后调用） */
+  trustSshHostKey: (connId: string) => Promise<SshConnectResult>;
+  /** 清除某主机的公钥指纹记录（服务器重装换密钥后使用） */
+  forgetSshHostKey: (host: string, port: number) => Promise<SshConnectResult>;
+  /** 列出已记录的主机公钥指纹 */
+  listSshKnownHosts: () => Promise<Array<{ id: string; fingerprint: string }>>;
   /** 订阅 SSH 连接池变化（连接建立/断开/服务端掉线 → 状态点实时同步），返回取消订阅函数 */
   onSshConnectedChanged: (listener: (ids: string[]) => void) => () => void;
   disconnectSsh: (connId: string) => Promise<void>;

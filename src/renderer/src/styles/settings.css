@@ -222,6 +222,26 @@
   color: var(--fg-dim);
 }
 
+/* 代理连通性测试结果（ProxySettings）：成功/失败两种着色 */
+.proxy-test-result {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.proxy-test-result.is-ok {
+  color: var(--success-strong, var(--success));
+  background: var(--success-dim);
+}
+
+.proxy-test-result.is-fail {
+  color: var(--danger);
+  background: var(--danger-dim);
+}
+
 /* 安全存储不可用告警（连接表单 / 密码输入处，见 components/ui/EncryptionWarning） */
 .security-warn {
   margin-top: 6px;

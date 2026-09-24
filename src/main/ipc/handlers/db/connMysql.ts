@@ -1,6 +1,8 @@
 import { isMysqlFamily, type DbConnectionConfig } from '@shared/types';
+import { resolveTlsOptions, tlsOptionsFingerprint } from '../../tls';
 import {
   buildConnectOptions,
+  connections,
   disconnect,
   loadDriver,
   QUERY_TIMEOUT_MS,
@@ -30,6 +32,8 @@ export async function createMysqlConnection(config: DbConnectionConfig): Promise
       state?: string;
     }>;
   };
+  // TLS 校验策略与证书链统一解析（未配置 = 放行自签名，兼容云端强制 SSL 的实例；配置 CA 后严格校验）
+  const tlsOptions = resolveTlsOptions(config, config.ssl);
   const conn = await driver.createConnection({
     ...buildConnectOptions(config),
     connectTimeout: 10_000,
@@ -40,22 +44,18 @@ export async function createMysqlConnection(config: DbConnectionConfig): Promise
     // BIGINT 大数（雪花 ID 等）以字符串返回，避免 JS 浮点静默丢精度（开启 supportBigNumbers 时必须同时开启）
     supportBigNumbers: true,
     bigNumberStrings: true,
-    // SSL：配置开启后启用（自签名证书也放行，兼容云端强制 SSL 的 MySQL/MariaDB/Doris 实例）
-    ...(config.ssl ? { ssl: { rejectUnauthorized: false } } : {})
+    // SSL：配置开启后启用（自签名证书放行，兼容云端强制 SSL 的 MySQL/MariaDB/Doris 实例）
+    ...(tlsOptions ? { ssl: tlsOptions } : {})
   });
-  // 服务端断连等异步错误必须监听，否则 mysql2 抛 uncaughtException 崩溃主进程（与 pg/redis 一致）；
-  // 连接已失效：从池中移除（残留 closed 连接会让后续查询反复失败；下次操作走 connectDb 幂等重建）
-  conn.on('error', (err: Error) => {
-    console.error(`[mysql] 连接错误（${config.name ?? config.host}）:`, err?.message ?? err);
-    void disconnect(config.id);
-  });
-  return {
+  // 先建连接对象再挂错误监听：监听内需要 active 自身引用做身份守卫（见下）
+  const active: ActiveConnection = {
     kind: config.kind,
     host: config.host,
     port: config.port,
     user: config.user,
     // 记录 SSL 配置：编辑连接后幂等比较发现差异 → 断开重建使新配置生效
     ssl: Boolean(config.ssl),
+    tlsFingerprint: tlsOptionsFingerprint(tlsOptions),
     close: () => conn.end(),
     ping: async () => {
       await conn.query('SELECT 1');
@@ -75,12 +75,22 @@ export async function createMysqlConnection(config: DbConnectionConfig): Promise
         return { fields: [], rows: [], rowCount: header.affectedRows ?? 0 };
       } catch (error) {
         // 连接已失效（服务端断开/网络错误）：从池中移除，避免残留 closed 连接反复报错；
-        // 下次操作（刷新/重连）走 connectDb 的 ping 活性探测 → 自动重建
-        if (conn.state === 'closed') {
+        // 下次操作（刷新/重连）走 connectDb 的 ping 活性探测 → 自动重建。
+        // 身份守卫：只有池中该 id 确为本实例时才摘除（DB_TEST 临时连接共用 config.id，不得误杀）
+        if (conn.state === 'closed' && connections.get(config.id)?.close === active.close) {
           void disconnect(config.id);
         }
         throw error;
       }
     }
   };
+  // 服务端断连等异步错误必须监听，否则 mysql2 抛 uncaughtException 崩溃主进程（与 pg/redis 一致）；
+  // 连接已失效：从池中移除（残留 closed 连接会让后续查询反复失败；下次操作走 connectDb 幂等重建）。
+  // 身份守卫：DB_TEST 临时连接与本连接共用 config.id，只有池中该 id 确为本实例时才摘除，
+  // 否则测试连接的异步错误会误杀同 id 的正式连接（close 闭包每实例唯一，可作身份指纹）
+  conn.on('error', (err: Error) => {
+    console.error(`[mysql] 连接错误（${config.name ?? config.host}）:`, err?.message ?? err);
+    if (connections.get(config.id)?.close === active.close) void disconnect(config.id);
+  });
+  return active;
 }

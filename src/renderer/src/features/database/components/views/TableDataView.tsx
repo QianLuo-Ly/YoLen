@@ -1,0 +1,608 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { dbKindMeta, type DbFieldInfo, type DbQueryResult } from '@shared/types';
+import { ResultTable, type RowAction } from '../table/ResultTable';
+import { DdlModal } from '../modals/DdlModal';
+import { ExportModal } from '../modals/ExportModal';
+import { TableDataViewFilter } from './TableDataViewFilter';
+import { TableDataViewToolbar } from './TableDataViewToolbar';
+import {
+  buildSelectSql,
+  buildUpdateSql,
+  buildWhereClause,
+  cellText,
+  quoteIdent,
+  sqlLiteral,
+  TABLE_PAGE_SIZE,
+  tableRef
+} from '../sql/sql';
+import { useRowEditing } from '../../hooks/useRowEditing';
+import { useTableFilter } from '../../hooks/useTableFilter';
+import { createAndOpenApiRequest } from '@/features/api-client/index';
+import { TABLE_COMMENT_EVENT } from '@/features/types';
+import { ensureConnected, loadConnection } from '../../store';
+interface Props {
+  connectionId: string;
+  database: string;
+  /** PostgreSQL 的 schema（MySQL 为空） */
+  schema?: string;
+  table: string;
+}
+
+/** 分页查询每页行数（多查 1 行用于探测是否还有更多，展示时截断回 TABLE_PAGE_SIZE） */
+const PAGE_QUERY_LIMIT = TABLE_PAGE_SIZE + 1;
+
+/**
+ * 表数据视图：双击表后打开。
+ * 若该连接尚未建立，自动连接（无需先回面板点「连接」），连接成功后在右侧展示表数据。
+ * 工具栏：刷新 / 新增数据 / 删除选中行。
+ * 行内编辑缓冲（useRowEditing）与两段式筛选（useTableFilter）在 hooks/ 中。
+ */
+export function TableDataView({ connectionId, database, schema = '', table }: Props) {
+  const [result, setResult] = useState<DbQueryResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  // 驱动未安装：自动连接失败且错误为「驱动未安装」时置位，错误区给出「下载驱动」操作
+  const [driverMissing, setDriverMissing] = useState(false);
+  const [downloadingDriver, setDownloadingDriver] = useState(false);
+  // 驱动下载成功后递增，重新触发自动连接
+  const [retryTick, setRetryTick] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+  // 表字段元数据（名称 → 类型/注释），用于表头悬停提示与列名补全
+  const [fieldsInfo, setFieldsInfo] = useState<Record<string, DbFieldInfo>>({});
+  // 分页与排序状态
+  const [offset, setOffset] = useState(0);
+  // 查询代际号：加载更多 / 刷新 / 参数变化共用，最新一代胜出（防飞行中分页拼接错位）
+  const loadGenRef = useRef(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [sort, setSort] = useState<{ col: string; dir: 'ASC' | 'DESC' } | null>(null);
+  // DDL 弹窗状态（点击按钮时拉取建表语句）
+  const [ddlOpen, setDdlOpen] = useState(false);
+  const [ddl, setDdl] = useState<{ sql: string; error?: string } | null>(null);
+  const [ddlLoading, setDdlLoading] = useState(false);
+  // 导出弹窗
+  const [exportOpen, setExportOpen] = useState(false);
+  // 复制反馈提示（短暂显示后自动消失）
+  const [notice, setNotice] = useState<string | null>(null);
+  // 初始是否已连接：查询主进程真实连接状态（避免切换标签时误判未连接而重复自动连接）
+  const [ready, setReady] = useState(false);
+
+  const connection = loadConnection(connectionId);
+  const kind = connection?.kind ?? 'mysql';
+
+  const query = useCallback(
+    async (sql: string) => {
+      return window.yolen.queryDb(connectionId, sql);
+    },
+    [connectionId]
+  );
+
+  // DataGrip 两段式筛选（WHERE/ORDER BY）由 useTableFilter 管理（hooks/useTableFilter.ts）
+  const tableFilter = useTableFilter({
+    kind,
+    database,
+    table,
+    schema,
+    onClearSort: () => setSort(null)
+  });
+
+  // 确保连接：已建立则直接就绪；未建立才自动连接（连接成功后置 ready 触发查询）。
+  // 先用主进程真实状态判定（本地镜像可能滞后，如 HMR/推送未达），已连接直接就绪，避免重复自动连接
+  useEffect(() => {
+    let cancelled = false;
+
+    const autoConnect = async () => {
+      setConnecting(true);
+      try {
+        const res = await ensureConnected(connectionId);
+        if (cancelled) return;
+        if (res.ok) {
+          setDriverMissing(false);
+          setReady(true);
+        } else {
+          setError(res.error ?? '自动连接失败，请在面板中手动连接');
+          // 驱动未安装：错误区给出「下载驱动」入口（下载成功后自动重连）
+          if (res.error?.includes('驱动未安装')) {
+            setDriverMissing(true);
+          }
+        }
+      } catch (e) {
+        if (!cancelled) setError(String(e));
+      } finally {
+        if (!cancelled) setConnecting(false);
+      }
+    };
+
+    window.yolen
+      .isDbConnected(connectionId)
+      .then((connected) => {
+        if (cancelled) return;
+        if (connected) {
+          setReady(true);
+        } else {
+          void autoConnect();
+        }
+      })
+      .catch(() => {
+        if (!cancelled) void autoConnect();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [connectionId, retryTick]);
+
+  // 查询表数据（连接就绪后；排序/筛选变化时重置到第一页）
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    // 新代际：使飞行中的「加载更多」结果作废，避免拼接错位
+    loadGenRef.current += 1;
+    // 多查 1 行探测是否还有更多（hasMore = 返回行数 > TABLE_PAGE_SIZE，避免恰好满页时多一次加载）
+    query(
+      buildSelectSql(
+        kind,
+        database,
+        table,
+        schema,
+        sort,
+        0,
+        tableFilter.filter,
+        tableFilter.sqlOrderBy,
+        PAGE_QUERY_LIMIT
+      )
+    )
+      .then((res) => {
+        if (cancelled) return;
+        const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
+        setResult({ ...res, rows, rowCount: rows.length });
+        setError(res.ok ? null : (res.error ?? '查询失败'));
+        setHasMore(res.ok && res.rows.length > TABLE_PAGE_SIZE);
+        setOffset(0);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    ready,
+    connectionId,
+    kind,
+    database,
+    table,
+    schema,
+    sort,
+    tableFilter.filter,
+    tableFilter.sqlOrderBy,
+    query
+  ]);
+
+  /** 下载当前连接类型的驱动（驱动未安装时错误区显示入口；成功后自动重连） */
+  const handleDownloadDriver = async () => {
+    const config = loadConnection(connectionId);
+    if (!config || downloadingDriver) return;
+    setDownloadingDriver(true);
+    setError(null);
+    try {
+      const res = await window.yolen.ensureDbDriver(config.kind);
+      if (res.ok) {
+        setDriverMissing(false);
+        // 递增重连 tick，重新触发自动连接
+        setRetryTick((t) => t + 1);
+      } else {
+        setError(res.error ?? '驱动下载失败');
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setDownloadingDriver(false);
+    }
+  };
+
+  // 懒加载字段元数据（类型 / 注释），用于表头悬停提示
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    window.yolen
+      .listDbFields(connectionId, database, table, schema)
+      .then((res) => {
+        if (cancelled || !res.ok) return;
+        const map: Record<string, DbFieldInfo> = {};
+        res.fields.forEach((f) => {
+          map[f.name] = f;
+        });
+        setFieldsInfo(map);
+      })
+      .catch(() => {
+        // 字段元数据获取失败不影响数据展示
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, connectionId, database, table, schema]);
+
+  // 拉取表注释 → 通知顶部标签栏展示（连接就绪后才拉取，避免连接未建立时失败）
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    window.yolen
+      .getDbTableComment(connectionId, database, table, schema)
+      .then((res) => {
+        if (cancelled || !res.ok) return;
+        const comment = res.comment.trim();
+        if (!comment) return;
+        const tabId = `table|${connectionId}|${database}|${schema}|${table}`;
+        window.dispatchEvent(new CustomEvent(TABLE_COMMENT_EVENT, { detail: { tabId, comment } }));
+      })
+      .catch(() => {
+        // 忽略：无注释或查询失败不影响数据展示
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, connectionId, database, table, schema]);
+
+  // 复制反馈自动消失
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 2000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    // 新代际：作废飞行中的「加载更多」
+    loadGenRef.current += 1;
+    try {
+      const res = await query(
+        buildSelectSql(
+          kind,
+          database,
+          table,
+          schema,
+          sort,
+          0,
+          tableFilter.filter,
+          tableFilter.sqlOrderBy,
+          PAGE_QUERY_LIMIT
+        )
+      );
+      const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
+      setResult({ ...res, rows, rowCount: rows.length });
+      setError(res.ok ? null : (res.error ?? '查询失败'));
+      setHasMore(res.ok && res.rows.length > TABLE_PAGE_SIZE);
+      setOffset(0);
+      setSelectedRows(new Set());
+    } finally {
+      setRefreshing(false);
+    }
+  }, [query, kind, database, table, schema, sort, tableFilter.filter, tableFilter.sqlOrderBy]);
+
+  /** 主键列（按主键顺序）；无主键返回 undefined */
+  const primaryCols = useCallback((): string[] | undefined => {
+    const cols = fieldsInfo
+      ? Object.values(fieldsInfo)
+          .filter((f) => f.isPrimary)
+          .sort((a, b) => (a.primaryOrder ?? 0) - (b.primaryOrder ?? 0))
+          .map((f) => f.name)
+      : [];
+    return cols.length > 0 ? cols : undefined;
+  }, [fieldsInfo]);
+
+  // 行内新增模式与待提交缓冲等行编辑状态由 useRowEditing 管理（hooks/useRowEditing.ts）
+  const editing = useRowEditing({
+    result,
+    kind,
+    database,
+    table,
+    schema,
+    fieldsInfo,
+    primaryCols,
+    query,
+    onRefresh: handleRefresh,
+    onError: setError
+  });
+
+  /** 加载更多：追加下一页数据（多查 1 行探测；加载期间参数变化则丢弃旧结果防错位） */
+  const handleLoadMore = async () => {
+    if (loadingMore) return;
+    const gen = loadGenRef.current;
+    setLoadingMore(true);
+    try {
+      const next = offset + TABLE_PAGE_SIZE;
+      const res = await query(
+        buildSelectSql(
+          kind,
+          database,
+          table,
+          schema,
+          sort,
+          next,
+          tableFilter.filter,
+          tableFilter.sqlOrderBy,
+          PAGE_QUERY_LIMIT
+        )
+      );
+      // 飞行中用户刷新/换排序/换筛选：新代际已开始，丢弃本次分页结果
+      if (gen !== loadGenRef.current) return;
+      if (res.ok) {
+        const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
+        setResult((prev) =>
+          prev
+            ? { ...res, rows: [...prev.rows, ...rows], rowCount: prev.rowCount + rows.length }
+            : { ...res, rows, rowCount: rows.length }
+        );
+        setHasMore(res.rows.length > TABLE_PAGE_SIZE);
+        setOffset(next);
+      } else {
+        setError(res.error ?? '加载更多失败');
+      }
+    } catch (e) {
+      if (gen === loadGenRef.current) setError(String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  /** 点击表头排序：无排序 → ASC → DESC → 取消；同时清空文本 ORDER BY（表头排序优先） */
+  const handleSort = useCallback(
+    (col: string) => {
+      tableFilter.setSqlOrderBy('');
+      setSort((prev) => {
+        if (!prev || prev.col !== col) return { col, dir: 'ASC' };
+        if (prev.dir === 'ASC') return { col, dir: 'DESC' };
+        return null;
+      });
+    },
+    [tableFilter]
+  );
+
+  /** 行选中：普通点击单选；Ctrl/⌘+点击 追加/移除（多选） */
+  const toggleRow = useCallback((index: number, additive = false) => {
+    setSelectedRows((prev) => {
+      if (!additive) return new Set([index]);
+      const next = new Set(prev);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return next;
+    });
+  }, []);
+
+  /** 查看建表语句（DDL） */
+  const handleOpenDdl = async () => {
+    setDdlOpen(true);
+    setDdlLoading(true);
+    setDdl(null);
+    try {
+      const res = await window.yolen.getDbDdl(connectionId, database, table, schema);
+      setDdl({ sql: res.sql, error: res.error });
+    } catch (e) {
+      setDdl({ sql: '', error: String(e) });
+    } finally {
+      setDdlLoading(false);
+    }
+  };
+
+  /** 跨模块联动：将当前表（或主键定位的单行）生成 GET 请求，交给 API 客户端 */
+  const buildApiRequest = (row: Record<string, unknown> | undefined) => {
+    // 文件型数据库（SQLite）无 host/port，无法生成有效的 HTTP 请求地址，禁用该联动
+    if (dbKindMeta(kind).fileBased) return;
+    const pk = primaryCols();
+    // 从连接配置取 host/port（不再硬编码 localhost:3000）
+    const conn = loadConnection(connectionId);
+    const host = conn?.host || 'localhost';
+    const port = conn?.port ? `:${conn.port}` : '';
+    let url = `http://${host}${port}/api/${table}`;
+    let name = `GET ${table}`;
+    if (pk && row) {
+      const pkPath = pk.map((c) => encodeURIComponent(cellText(row[c]))).join('/');
+      url = `${url}/${pkPath}`;
+      name = `GET ${table}/${pkPath}`;
+    }
+    // 经 api-client 公共入口创建并打开请求（不直接 import 内部 store）
+    createAndOpenApiRequest({ name, method: 'GET', url });
+  };
+
+  /** 生成 API 请求（跨模块联动）：选中单行且表有主键时按主键定位，否则请求整表 */
+  const handleToApi = () => {
+    if (!result) return;
+    const pk = primaryCols();
+    const row = pk && selectedRows.size === 1 ? result.rows[[...selectedRows][0]] : undefined;
+    buildApiRequest(row);
+  };
+
+  /** 行右键操作：复制 INSERT / UPDATE / WHERE SQL，或生成 API 请求 */
+  const handleRowAction = async (rowIndex: number, action: RowAction) => {
+    if (!result) return;
+    const row = result.rows[rowIndex];
+    if (!row) return;
+    if (action === 'api') {
+      buildApiRequest(row);
+      return;
+    }
+    const pk = primaryCols();
+    const targetCols = pk && pk.length > 0 ? pk : result.fields;
+    const where = buildWhereClause(kind, targetCols, row);
+    let sql = '';
+    let label = '';
+    if (action === 'insert') {
+      const cols = result.fields.map((f) => quoteIdent(kind, f)).join(', ');
+      const vals = result.fields.map((f) => sqlLiteral(kind, row[f])).join(', ');
+      sql = `INSERT INTO ${tableRef(kind, database, table, schema)} (${cols}) VALUES (${vals});`;
+      label = 'INSERT 语句';
+    } else if (action === 'update') {
+      const assignments = result.fields.map(
+        (f) => `${quoteIdent(kind, f)} = ${sqlLiteral(kind, row[f])}`
+      );
+      // ClickHouse 无 UPDATE 语句：复制 ALTER TABLE … UPDATE mutation（与提交路径同一生成函数）
+      sql = `${buildUpdateSql(kind, database, table, schema, assignments, where)};`;
+      label = kind === 'clickhouse' ? 'ALTER UPDATE 语句' : 'UPDATE 语句';
+    } else if (action === 'where') {
+      sql = `WHERE ${where}`;
+      label = 'WHERE 条件';
+    }
+    try {
+      await navigator.clipboard.writeText(sql);
+      setNotice(`已复制${label}到剪贴板`);
+    } catch {
+      setError('复制失败：剪贴板不可用');
+    }
+  };
+
+  /** 复制当前查询 SQL（含筛选与排序状态） */
+  const handleCopySql = async () => {
+    const sql = `${buildSelectSql(
+      kind,
+      database,
+      table,
+      schema,
+      sort,
+      0,
+      tableFilter.filter,
+      tableFilter.sqlOrderBy
+    )};`;
+    try {
+      await navigator.clipboard.writeText(sql);
+      setNotice('已复制当前查询 SQL 到剪贴板');
+    } catch {
+      setError('复制失败：剪贴板不可用');
+    }
+  };
+
+  return (
+    <div className="table-view">
+      {/* 功能按钮栏：透明工具条，图标按钮，分组分隔（Toolbar 组件统一尺寸） */}
+      <TableDataViewToolbar
+        refreshing={refreshing}
+        ready={ready}
+        committing={editing.committing}
+        pendingCount={editing.pendingCount}
+        hasSelection={selectedRows.size > 0}
+        ddlLoading={ddlLoading}
+        hasResult={result !== null}
+        onRefresh={() => void handleRefresh()}
+        onInsert={() => {
+          setError(null);
+          editing.beginInsert();
+        }}
+        onToggleDelete={() => {
+          editing.handleToggleDelete(selectedRows);
+          setSelectedRows(new Set());
+          setError(null);
+        }}
+        onCommit={() => void editing.handleCommit()}
+        onRollback={editing.handleRollback}
+        onOpenDdl={() => void handleOpenDdl()}
+        onExport={() => setExportOpen(true)}
+        onCopySql={() => void handleCopySql()}
+        onToApi={handleToApi}
+        canApi={!dbKindMeta(kind).fileBased}
+      />
+
+      {/* DataGrip 两段式筛选：WHERE + ORDER BY（回车提交生效，仅限查询当前表数据） */}
+      <TableDataViewFilter
+        whereDraft={tableFilter.whereDraft}
+        orderByDraft={tableFilter.orderByDraft}
+        filter={tableFilter.filter}
+        sqlOrderBy={tableFilter.sqlOrderBy}
+        sqlError={tableFilter.sqlError}
+        fieldsInfo={fieldsInfo}
+        onWhereChange={tableFilter.setWhereDraft}
+        onOrderByChange={tableFilter.setOrderByDraft}
+        onSubmitWhere={tableFilter.submitWhere}
+        onSubmitOrderBy={tableFilter.submitOrderBy}
+        onWhereEscape={tableFilter.clearWhere}
+        onOrderByEscape={tableFilter.clearOrderBy}
+        onClearWhere={tableFilter.clearWhere}
+        onClearOrderBy={tableFilter.clearOrderBy}
+      />
+
+      {connecting && <div className="db-error info">正在连接 {connection?.name ?? '数据库'}…</div>}
+      {notice && <div className="db-error ok">{notice}</div>}
+      {error && !connecting && (
+        <div className="db-error driver-missing">
+          {error}
+          {driverMissing && (
+            <button
+              className="btn-save driver-btn"
+              disabled={downloadingDriver}
+              onClick={() => void handleDownloadDriver()}
+            >
+              {downloadingDriver ? '下载中…' : '下载驱动'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {result ? (
+        <ResultTable
+          result={result}
+          selectedRows={selectedRows}
+          onToggleRow={ready ? toggleRow : undefined}
+          fieldsInfo={fieldsInfo}
+          onCellEdit={ready ? editing.handleCellEdit : undefined}
+          sort={sort}
+          onSort={ready ? handleSort : undefined}
+          onRowAction={ready ? handleRowAction : undefined}
+          widthKey={`${connectionId}|${database}|${schema}|${table}`}
+          insertRow={
+            editing.insertMode
+              ? {
+                  values: editing.insertValues,
+                  onChange: editing.handleInsertChange,
+                  onCancel: editing.handleInsertCancel,
+                  submitting: editing.committing
+                }
+              : null
+          }
+          pendingDeleteIndexes={new Set(editing.pendingDeletes.keys())}
+          pendingUpdateCells={editing.pendingUpdates}
+        />
+      ) : (
+        !error &&
+        !connecting && (
+          <div className="table-skeleton" aria-label="加载中">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="table-skeleton-row" style={{ width: `${92 - i * 6}%` }} />
+            ))}
+          </div>
+        )
+      )}
+
+      {/* 加载更多：滚动到底部按需拉取下一页 */}
+      {result && hasMore && (
+        <div className="table-loadmore">
+          <button className="btn-save" disabled={loadingMore} onClick={() => void handleLoadMore()}>
+            {loadingMore ? '加载中…' : `加载更多（已显示 ${result.rowCount} 行）`}
+          </button>
+        </div>
+      )}
+
+      {exportOpen && result && (
+        <ExportModal
+          result={result}
+          database={database}
+          schema={schema}
+          table={table}
+          kind={kind}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
+
+      {ddlOpen && (
+        <DdlModal
+          table={table}
+          sql={ddl?.sql ?? ''}
+          error={ddl?.error}
+          onClose={() => setDdlOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

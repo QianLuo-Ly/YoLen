@@ -1,4 +1,5 @@
-import { MQ_KINDS, type MqKind } from '@shared/types';
+import { isKafkaSaslMechanism, MQ_KINDS, type MqKind } from '@shared/types';
+import { checkTlsFields } from '../../tlsValidate';
 
 /**
  * 消息队列 IPC 参数校验助手（AGENTS.md §5.2 五项：类型 / 长度 / 数值范围 / 白名单 / 结构）。
@@ -55,11 +56,7 @@ export function checkOptionalNumber(
 }
 
 /** 可选字符串校验（undefined / null / 空串合法） */
-export function checkOptionalString(
-  value: unknown,
-  field: string,
-  max = NAME_MAX
-): string | null {
+export function checkOptionalString(value: unknown, field: string, max = NAME_MAX): string | null {
   if (value === undefined || value === null || value === '') return null;
   return checkName(value, field, max);
 }
@@ -120,6 +117,19 @@ export function checkConnectConfig(config: unknown): string | null {
   }
   if (kind === 'rabbitmq' || kind === 'kafka') {
     if (c['ssl'] !== undefined && typeof c['ssl'] !== 'boolean') return 'SSL 配置类型不合法';
+  }
+  if (kind === 'kafka') {
+    // SASL 机制白名单（未设置合法 = 驱动侧回退 plain，兼容旧配置）
+    const mechanism = c['saslMechanism'];
+    if (mechanism !== undefined && mechanism !== null && !isKafkaSaslMechanism(mechanism)) {
+      return `不支持的 SASL 机制：${String(mechanism)}`;
+    }
+  }
+  // TLS 扩展字段（校验策略 + CA / 客户端证书 / 客户端私钥）：
+  // RabbitMQ / Kafka / ActiveMQ 三种启用 TLS 的类型均适用，判定与其他模块共用同一份实现
+  if (kind === 'rabbitmq' || kind === 'kafka' || kind === 'activemq') {
+    const tlsError = checkTlsFields(c);
+    if (tlsError) return tlsError;
   }
   if (kind === 'activemq') {
     const adminPortErr = checkOptionalNumber(c['adminPort'], '管理端口', 1, 65535);

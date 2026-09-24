@@ -1,10 +1,11 @@
-import { BrowserWindow, safeStorage } from 'electron';
-import { MQ_DRIVERS } from '../../../drivers/registry';
+import { type WebContents } from 'electron';
+import { MQ_DRIVERS, type DriverSpec } from '../../../drivers/registry';
 import { ensureDriver, isDriverInstalled } from '../../../drivers/install';
 import { loadDriverModule } from '../../../drivers/loader';
-import { ENC_PREFIX } from '@shared/utils';
+import { broadcastToAll } from '../../lifecycle';
 import {
   IpcChannels,
+  MQ_KINDS,
   type MqBinding,
   type MqDestination,
   type MqEvent,
@@ -75,6 +76,28 @@ export interface MqDriver {
 /** 活跃连接池：id → 连接（主进程常驻，按配置 id 管理） */
 export const connections = new Map<string, MqDriver>();
 
+/**
+ * 连接归属：连接 id → 发起该连接的渲染上下文。
+ * MqDriver 是驱动层契约（rabbit/kafka/activemq 各自实现），不适合塞入 owner 字段，
+ * 故用并列映射维护，与 connections 同生命周期。用途：渲染上下文失效时按归属回收。
+ */
+const connectionOwners = new Map<string, WebContents>();
+
+/** 登记连接归属（建连成功时调用） */
+export function bindConnectionOwner(id: string, owner: WebContents | undefined): void {
+  if (owner) connectionOwners.set(id, owner);
+  else connectionOwners.delete(id);
+}
+
+/** 该渲染上下文发起且仍在线的连接 id */
+export function connectionIdsOwnedBy(owner: WebContents): string[] {
+  const ids: string[] = [];
+  for (const [id, entryOwner] of connectionOwners) {
+    if (entryOwner === owner) ids.push(id);
+  }
+  return ids;
+}
+
 /** 单次 MQ 操作超时：连接半死/心跳超时等异常态下驱动调用可能永不返回，超时兜底保证渲染层必得反馈 */
 export const MQ_OP_TIMEOUT_MS = 10_000;
 
@@ -99,14 +122,13 @@ export function withMqTimeout<T>(run: () => Promise<T>, fallbackError: string): 
 /** 连接断开（服务端关闭/心跳超时）：从池中移除并推送渲染层刷新「已连接」状态，杜绝假活 */
 export function handleMqClosed(id: string, name?: string): void {
   connections.delete(id);
-  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send(IpcChannels.MQ_EVENT, {
-      connectionId: id,
-      type: 'closed',
-      time: Date.now()
-    } satisfies MqEvent);
-  }
+  connectionOwners.delete(id);
+  // 广播到所有窗口：此前只发聚焦窗口，第二个窗口的「已连接」状态会静默失效
+  broadcastToAll(IpcChannels.MQ_EVENT, {
+    connectionId: id,
+    type: 'closed',
+    time: Date.now()
+  } satisfies MqEvent);
   console.error(`[mq] 连接已断开（${name ?? id}），已从连接池移除`);
 }
 
@@ -134,11 +156,13 @@ export async function ensureMqDriver(kind: MqKind): Promise<{ ok: boolean; error
 
 /** 已安装驱动状态（供表单展示） */
 export function listMqDrivers(): Array<{ kind: MqKind; installed: boolean }> {
-  return (['rabbitmq', 'kafka', 'activemq', 'rocketmq', 'pulsar'] as MqKind[]).map((kind) => ({
-    kind,
-    installed:
-      kind === 'rocketmq' || kind === 'pulsar' ? false : isDriverInstalled(MQ_DRIVERS[kind])
-  }));
+  // 类型清单单一来源：MQ_KINDS（此前手写五元素数组，新增 MQ 类型时容易漏改导致表单缺项）
+  const specs = MQ_DRIVERS as Partial<Record<MqKind, DriverSpec>>;
+  return MQ_KINDS.map(({ kind }) => {
+    // 无官方纯 JS 驱动的类型（RocketMQ / Pulsar）不在 MQ_DRIVERS 中登记 → 恒为未安装
+    const spec = specs[kind];
+    return { kind, installed: spec ? isDriverInstalled(spec) : false };
+  });
 }
 
 /** 加载驱动模块（未安装时抛出提示）；缓存由 drivers/loader 统一管理 */
@@ -220,26 +244,9 @@ export function friendlyMqError(
   return raw || '操作失败';
 }
 
-/** 解析凭据：加密存储的值（enc: 前缀）在主进程内解密，渲染层不接触明文 */
-export function resolveSecret(value: string): string {
-  if (value.startsWith(ENC_PREFIX)) {
-    // 密文长度上限：与 db 侧 DECRYPT_SECRET 的 1.4MB 上限对齐（对应 ~1MB 明文 base64），
-    // 超限直接拒绝，防异常/恶意超大输入被整体解密进内存
-    const cipher = value.slice(ENC_PREFIX.length);
-    if (cipher.length > SECRET_MAX_CHARS) {
-      throw new Error('凭据密文过长，已拒绝解密（数据异常，请重新保存连接密码）');
-    }
-    try {
-      return safeStorage.decryptString(Buffer.from(cipher, 'base64'));
-    } catch {
-      throw new Error('凭据解密失败（系统密钥已变更？），请重新保存连接密码');
-    }
-  }
-  return value;
-}
+/** 凭据解密：实现在 src/main/ipc/secret.ts（与 db / ssh 共用，含密文长度上限）；此处转发以保持既有导入路径 */
+export { resolveSecret } from '../../secret';
 
-/** 加密凭据密文长度上限（与 db 侧 DECRYPT_SECRET 对齐） */
-const SECRET_MAX_CHARS = 1_400_000;
 /** 订阅等待新消息的窗口：必须小于 withMqTimeout 的 10s 兜底，让「无新消息」由内部超时收尾。
  *  空队列时等待此窗口即返回空；收到消息后由 TAIL_QUIET_WINDOW_MS 提前收尾，不必攒满 count */
 export const TAIL_TIMEOUT_MS = 3_000;

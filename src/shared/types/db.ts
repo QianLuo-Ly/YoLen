@@ -1,3 +1,5 @@
+import type { TlsConfigFields } from './tls';
+
 /** 数据库类型 */
 export type DbKind =
   | 'mysql'
@@ -225,7 +227,7 @@ export const PG_SYSTEM_DBS = ['postgres', 'template0', 'template1'] as const;
 export const MONGO_SYSTEM_DBS = ['admin', 'config', 'local'] as const;
 
 /** 数据库连接配置（可保存到本地） */
-export interface DbConnectionConfig {
+export interface DbConnectionConfig extends TlsConfigFields {
   id: string;
   name: string;
   kind: DbKind;
@@ -237,7 +239,7 @@ export interface DbConnectionConfig {
   databases: string[];
   /** 各库已选定的 schema（key = 数据库名；PG/mssql 用，未配置 = 全部显示） */
   schemas?: Record<string, string[]>;
-  /** 是否启用 SSL（PostgreSQL / SQL Server / ClickHouse：自签名证书也放行，兼容云端强制 SSL 的实例） */
+  /** 是否启用 SSL（PostgreSQL / MySQL / MariaDB / Doris / ClickHouse / Oracle：云端或安全基线要求加密时开启） */
   ssl?: boolean;
   /** 文件型数据库路径（SQLite：连接配置核心字段，代替 host/port） */
   filePath?: string;
@@ -416,6 +418,20 @@ export interface DbKindCapabilities {
   /** 连接串导入时是否解析 SSL 参数（PG/MSSQL/ClickHouse 的连接串可携带 sslmode/encrypt/ssl） */
   connStrSsl: boolean;
 }
+
+/**
+ * 支持自定义 CA / 客户端证书（mTLS）的数据库类型。
+ * 驱动能力差异：Oracle thin 模式的 TLS 由连接串 ssl 参数控制，无法下发 PEM 证书。
+ * 主进程（连接参数组装、连接池指纹比较）与渲染层（表单展示）共用本清单，避免两处漂移。
+ */
+export const DB_TLS_CERT_KINDS: ReadonlySet<DbKind> = new Set<DbKind>([
+  'mysql',
+  'mariadb',
+  'doris',
+  'postgres',
+  'mssql',
+  'clickhouse'
+]);
 
 /** 全部类型能力矩阵（Record 约束：新增 DbKind 而漏登记时编译期报错） */
 export const DB_KIND_CAPABILITIES: Record<DbKind, DbKindCapabilities> = {

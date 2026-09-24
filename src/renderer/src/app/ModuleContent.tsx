@@ -8,23 +8,23 @@ import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { loadConnectionById } from '@/features/database';
 import { loadSshConnection } from '@/features/terminal/store';
 import { formatConnAddress } from '@/utils/connectionString';
-import { DbBrandIcon } from '@/components/ui/DbBrandIcon';
+import { DbBrandIcon } from '@/components/ui/brand/DbBrandIcon';
 import { TableIcon } from '@/components/icons';
 
 // 数据库视图组件按需加载（打开表标签/控制台时才下载对应代码）
 const TableDataView = lazy(() =>
-  import('@/features/database/components/TableDataView').then((m) => ({ default: m.TableDataView }))
+  import('@/features/database/components/views/TableDataView').then((m) => ({ default: m.TableDataView }))
 );
 const RedisKeyView = lazy(() =>
-  import('@/features/database/components/RedisKeyView').then((m) => ({ default: m.RedisKeyView }))
+  import('@/features/database/components/views/RedisKeyView').then((m) => ({ default: m.RedisKeyView }))
 );
 const DocCollectionView = lazy(() =>
-  import('@/features/database/components/DocCollectionView').then((m) => ({
+  import('@/features/database/components/views/DocCollectionView').then((m) => ({
     default: m.DocCollectionView
   }))
 );
 const SqlConsoleView = lazy(() =>
-  import('@/features/database/components/SqlConsoleView').then((m) => ({
+  import('@/features/database/components/views/SqlConsoleView').then((m) => ({
     default: m.SqlConsoleView
   }))
 );

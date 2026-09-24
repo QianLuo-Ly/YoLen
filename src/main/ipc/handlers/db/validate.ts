@@ -1,5 +1,6 @@
 import { dbKindMeta, type DbKind } from '@shared/types';
 import { DB_DRIVERS } from '../../../drivers/registry';
+import { checkTlsFields } from '../../tlsValidate';
 
 /**
  * 数据库 IPC 参数校验助手（AGENTS.md §5.2 五项：类型 / 长度 / 数值范围 / 白名单 / 结构）。
@@ -119,6 +120,10 @@ export function checkConnectConfig(config: unknown): string | null {
     }
   }
   if (c['ssl'] !== undefined && typeof c['ssl'] !== 'boolean') return 'SSL 配置类型不合法';
+  // TLS 扩展字段（校验策略 + CA / 客户端证书 / 客户端私钥）：与 MQ 侧共用同一份判定实现。
+  // 对所有类型统一校验（而非仅 ssl 支持的类型）：结构与长度问题应在入口拦截，与是否生效无关
+  const tlsError = checkTlsFields(c);
+  if (tlsError) return tlsError;
   return null;
 }
 

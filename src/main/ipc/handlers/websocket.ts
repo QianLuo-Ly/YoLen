@@ -1,7 +1,9 @@
-import { app, ipcMain, webContents, type WebContents } from 'electron';
+import { ipcMain, type WebContents } from 'electron';
 import { IpcChannels, type WebSocketEvent } from '@shared/types';
 import { messageOfCause } from '@shared/utils';
 import { assertSafeRequestUrl, isTrustedSender } from '../trust';
+import { onRendererContextLost } from '../lifecycle';
+import { getProxyDispatcher } from '../../proxy';
 
 /** 活跃的 WebSocket 连接（connectionId → 连接实例 + 目标窗口） */
 const sockets = new Map<string, { socket: WebSocket; target: WebContents }>();
@@ -12,10 +14,46 @@ const MAX_CONN_ID_LEN = 128;
 const MAX_WS_URL_LEN = 8192;
 /** 单帧发送文本长度上限（普通字符串 1MB，防无界数据灌入 socket） */
 const MAX_FRAME_LEN = 1024 * 1024;
+/**
+ * 单条入向消息长度上限（与 SSE 单连接上限同量级）。
+ * 此前入向消息完全没有长度约束——sse.ts 有累计上限、send 侧有 MAX_FRAME_LEN，
+ * 唯独「服务端 → 渲染层」这一向是敞开的：异常/恶意服务端可推超大帧，
+ * 整帧经 IPC 进入渲染层内存。超限丢弃并提示，不断开连接（单帧异常不该毁掉会话）。
+ * 不设「累计」上限：WS 是长连接，累计封顶会在正常长会话中误杀连接（与 SSE 的一次性流不同）；
+ * 渲染层 useBoundedMessages 负责条数裁剪。
+ */
+const MAX_INBOUND_MESSAGE_LEN = 1024 * 1024;
 
 /** connectionId 参数校验：非空字符串且长度受限 */
 function isValidConnId(connectionId: unknown): connectionId is string {
-  return typeof connectionId === 'string' && connectionId.length > 0 && connectionId.length <= MAX_CONN_ID_LEN;
+  return (
+    typeof connectionId === 'string' &&
+    connectionId.length > 0 &&
+    connectionId.length <= MAX_CONN_ID_LEN
+  );
+}
+
+/** 当前生效的代理 dispatcher 类型（由 getProxyDispatcher 推导，避免跨模块导出内部类型） */
+type ProxyDispatcher = NonNullable<Awaited<ReturnType<typeof getProxyDispatcher>>>;
+
+/**
+ * 建立 WebSocket：启用代理时尝试经 dispatcher 走 CONNECT 隧道。
+ * undici 的 WebSocket 支持 dispatcher 选项，但宿主实现可能来自其它来源（会忽略或拒绝它），
+ * 因此构造失败即回退直连 —— WS 的代理支持属于尽力而为，
+ * 绝不因为代理配置让「连接本身」建不起来（那是比不走代理严重得多的回归）。
+ */
+async function createSocket(url: string): Promise<WebSocket> {
+  const dispatcher = await getProxyDispatcher();
+  if (!dispatcher) return new WebSocket(url);
+  try {
+    const Ctor = WebSocket as unknown as new (
+      target: string,
+      options?: { dispatcher: ProxyDispatcher }
+    ) => WebSocket;
+    return new Ctor(url, { dispatcher });
+  } catch {
+    return new WebSocket(url);
+  }
 }
 
 /** 二进制帧摘要：标注类型与字节数，避免 [object Blob] 等无用输出 */
@@ -64,25 +102,23 @@ function closeConnection(connectionId: string): void {
  * 每个面板独立 connectionId，多标签互不干扰；事件经 ws:event 推送。
  */
 export function registerWebSocketHandlers(): void {
-  // 窗口销毁时清理其所有 WebSocket 连接，避免连接泄漏（对已有及新建 webContents 挂钩）
-  const hookDestroyed = (contents: WebContents) => {
-    contents.once('destroyed', () => {
-      for (const [id, conn] of sockets) {
-        if (conn.target === contents) {
-          try {
-            conn.socket.close();
-          } catch {
-            // 忽略关闭异常
-          }
-          sockets.delete(id);
+  // 渲染上下文失效（关窗 / 整页刷新 / 渲染进程崩溃）时清理其所有 WebSocket 连接。
+  // 刷新场景尤其关键：connectionId 是每次挂载新生成的 UUID，旧连接刷新后不可寻址，
+  // 只能等到窗口关闭才回收（反复刷新线性累积）。
+  onRendererContextLost((contents) => {
+    for (const [id, conn] of sockets) {
+      if (conn.target === contents) {
+        try {
+          conn.socket.close();
+        } catch {
+          // 忽略关闭异常
         }
+        sockets.delete(id);
       }
-    });
-  };
-  for (const wc of webContents.getAllWebContents()) hookDestroyed(wc);
-  app.on('web-contents-created', (_event, wc) => hookDestroyed(wc));
+    }
+  });
 
-  ipcMain.handle(IpcChannels.WS_CONNECT, (event, url: unknown, connectionId: unknown) => {
+  ipcMain.handle(IpcChannels.WS_CONNECT, async (event, url: unknown, connectionId: unknown) => {
     const target = event.sender;
     // 参数校验：可信来源 + url/connectionId 类型与长度（AGENTS.md §5.2）。
     // 校验失败时用原始 connectionId（若为字符串）推送 error，渲染层按 connectionId 过滤能收到。
@@ -106,8 +142,8 @@ export function registerWebSocketHandlers(): void {
 
     let socket: WebSocket;
     try {
-      // SSRF 纵深防御：仅允许 ws/wss 目标
-      socket = new WebSocket(assertSafeRequestUrl(url, 'ws'));
+      // SSRF 纵深防御：仅允许 ws/wss 目标；createSocket 内部按代理配置决定是否走隧道
+      socket = await createSocket(assertSafeRequestUrl(url, 'ws'));
     } catch (error) {
       emit(target, connectionId, 'error', messageOfCause(error));
       return;
@@ -118,6 +154,17 @@ export function registerWebSocketHandlers(): void {
     socket.onmessage = (ev) => {
       // 文本帧原样转发；二进制帧（Blob/ArrayBuffer）标注未解析，避免 String 化输出 [object Blob]
       const data = typeof ev.data === 'string' ? ev.data : describeBinaryFrame(ev.data);
+      // 单帧上限：超限丢弃并留痕（不断开连接，也不把超大帧转发进渲染层）
+      // 注：字符串按 UTF-16 长度计（与 send 侧的 MAX_FRAME_LEN 判定方式一致），故文案用「字符」
+      if (data.length > MAX_INBOUND_MESSAGE_LEN) {
+        emit(
+          target,
+          connectionId,
+          'open',
+          `[帧过大已丢弃：${data.length} 字符，超过 ${MAX_INBOUND_MESSAGE_LEN / 1024 / 1024}M 字符上限]`
+        );
+        return;
+      }
       emit(target, connectionId, 'open', data);
     };
     socket.onclose = () => {

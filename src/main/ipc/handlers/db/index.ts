@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage } from 'electron';
+import { BrowserWindow, dialog, ipcMain, safeStorage } from 'electron';
 import { resolve, isAbsolute } from 'path';
 import { ENC_PREFIX, messageOf } from '@shared/utils';
 import { isTrustedSender } from '../../trust';
+import { onRendererContextLost, registerQuitCleanup } from '../../lifecycle';
 import { DB_DRIVERS } from '../../../drivers/registry';
 import { ensureDriver, isDriverInstalled } from '../../../drivers/install';
 import { clearDriverCache } from '../../../drivers/loader';
@@ -12,7 +13,15 @@ import {
   type DbConnectResult,
   type DbKind
 } from '@shared/types';
-import { connecting, connections, disconnect, broadcastConnectedIds } from './util';
+import {
+  bindConnectionOwner,
+  connecting,
+  connectionIdsOwnedBy,
+  connections,
+  disconnect,
+  broadcastConnectedIds,
+  dbTlsFingerprint
+} from './util';
 import { friendlyDbError } from './errors';
 import { createConnection } from './conn';
 import { registerDbMetaHandlers } from './meta';
@@ -103,6 +112,7 @@ export function registerDatabaseHandlers(): void {
       // 幂等 + 并发去重：
       // 1) 已连接且配置一致 → 直接成功（树展开与双击表并发 connectDb 不会先断后建互相踩）
       // 2) 连接建立中 → 复用同一 in-flight promise，避免并发 createConnection 重复建连接泄漏
+      const owner = event.sender;
       const existing = connections.get(config.id);
       if (existing) {
         // SQLite 为文件型连接：connSqlite 内部把 filePath resolve 成绝对路径存入 existing.host，
@@ -121,15 +131,21 @@ export function registerDatabaseHandlers(): void {
           existing.user === config.user &&
           // SSL 是连接级配置（建连时生效）：PG/MSSQL/ClickHouse/MySQL（HTTPS URL/证书策略）变更后必须重建；其余类型无该配置恒相等
           (existing.ssl ?? false) === Boolean(config.ssl) &&
+          // TLS 校验策略/证书链同样是连接级配置：变更后必须重建，否则旧连接继续按旧策略工作
+          (existing.tlsFingerprint ?? '') === dbTlsFingerprint(config) &&
           // PG 连接绑定单一数据库、Oracle 绑定 service name：变更后必须重建
           // （MSSQL 连接池固定 master；ClickHouse 连接无库绑定，无此约束）
+          // databases 允许缺省/空数组（见 validate.ts 的 checkConnectConfig）：此时无法判定绑定库，
+          // 按「不一致」处理（宁可重建，也不复用可能指向他库的连接）
           ((existing.kind !== 'postgres' && existing.kind !== 'oracle') ||
-            existing.database === config.databases[0]);
+            (Array.isArray(config.databases) && existing.database === config.databases[0]));
         if (same) {
           // 缓存命中不代表连接真的活着（服务端关闭/网络断开后条目仍在池中）：
           // 活性探测失败 → 断开旧连接走新建流程，杜绝“假成功”
           try {
             await existing.ping?.();
+            // 归属改记为本次发起方：同一 id 被别的窗口复用时，回收要跟着新的持有者走
+            bindConnectionOwner(config.id, owner);
             return { ok: true };
           } catch (error) {
             console.error(
@@ -146,12 +162,21 @@ export function registerDatabaseHandlers(): void {
       if (!inflight) {
         inflight = (async () => {
           try {
-            connections.set(config.id, await createConnection(config));
+            const conn = await createConnection(config);
+            connections.set(config.id, conn);
+            // 归属登记：绑定到发起本次连接的渲染上下文。建连期间上下文被销毁（关窗/刷新）时
+            // 立即回收，避免留下一条没有任何 UI 能操作、也不随窗口释放的连接。
+            bindConnectionOwner(config.id, owner);
+            if (owner.isDestroyed()) {
+              await disconnect(config.id);
+              throw new Error('窗口已关闭，连接已取消');
+            }
             // 连接池变化推送到渲染层：侧栏状态点立即点亮（不依赖「当前连接」单点语义）
             broadcastConnectedIds();
           } catch (error) {
             // 连接失败不留半死连接；错误由调用方捕获
             connections.delete(config.id);
+            bindConnectionOwner(config.id, undefined);
             throw error;
           }
         })();
@@ -212,10 +237,15 @@ export function registerDatabaseHandlers(): void {
   ipcMain.handle(IpcChannels.SECURITY_ENCRYPTION_AVAILABLE, (): boolean =>
     safeStorage.isEncryptionAvailable()
   );
-}
 
-// 应用退出时统一关闭全部数据库连接（连接池/长连接常驻主进程，不随窗口销毁释放）
-app.on('before-quit', () => {
-  const ids = [...connections.keys()];
-  void Promise.allSettled(ids.map((id) => disconnect(id)));
-});
+  // —— 连接回收 ——
+  // 渲染上下文失效（关窗 / 整页刷新 / 渲染进程崩溃）时按归属回收其发起的连接
+  onRendererContextLost((contents) => {
+    for (const id of connectionIdsOwnedBy(contents)) void disconnect(id);
+  });
+  // 应用退出时关闭全部数据库连接，并**等待**关闭完成（最长 3s 兜底）：
+  // 连接池的 close 要排空 TCP / 回滚未提交事务，不等结算就退出等于白关
+  registerQuitCleanup(async () => {
+    await Promise.allSettled([...connections.keys()].map((id) => disconnect(id)));
+  });
+}

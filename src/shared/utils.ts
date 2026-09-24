@@ -1,5 +1,6 @@
 import { isMysqlFamily, type DbKind } from './types/db';
 import type { KeyValuePair } from './types';
+import type { TlsVerifyMode } from './types/tls';
 
 /**
  * 按数据库类型引用标识符（表名 / 列名 / 库名）：
@@ -122,4 +123,21 @@ export async function mapWithLimit<T, R>(
   });
   await Promise.all(workers);
   return results;
+}
+
+/**
+ * TLS 校验策略判定（纯函数，主进程主/渲染侧共用，便于单测覆盖）。
+ *
+ * 规则（顺序即优先级）：
+ * 1. 显式设置 tlsMode → 以其为准（用户显式意图最高，包括"有 CA 但仍放宽"的调试场景）；
+ * 2. 未设置 且 提供了自定义 CA → verify：用户指定了信任锚，即要求"只信任它"，
+ *    此时若继续放宽会让 CA 形同虚设（对齐 curl --cacert 会启用校验的语义）；
+ * 3. 其余（未设置且无 CA）→ insecure：保持本项目历史行为（启用 TLS 即放行自签名），零回归。
+ */
+export function resolveTlsMode(
+  mode: TlsVerifyMode | undefined,
+  hasCustomCa: boolean
+): TlsVerifyMode {
+  if (mode === 'verify' || mode === 'insecure') return mode;
+  return hasCustomCa ? 'verify' : 'insecure';
 }

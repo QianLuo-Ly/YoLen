@@ -1,3 +1,5 @@
+import type { TlsConfigFields } from './tls';
+
 /** 消息队列类型 */
 export type MqKind = 'rabbitmq' | 'kafka' | 'activemq' | 'rocketmq' | 'pulsar';
 
@@ -90,8 +92,7 @@ export const MQ_KINDS: MqKindMeta[] = [
     namePlaceholder: 'Pulsar 连接',
     description: '端口 6650（broker）',
     available: false,
-    unavailableReason:
-      'Apache Pulsar 官方 Node 客户端为 C++ 原生绑定，暂无可用纯 JS 驱动，开发中。'
+    unavailableReason: 'Apache Pulsar 官方 Node 客户端为 C++ 原生绑定，暂无可用纯 JS 驱动，开发中。'
   }
 ];
 
@@ -100,8 +101,36 @@ export function mqKindMeta(kind: MqKind): MqKindMeta {
   return MQ_KINDS.find((k) => k.kind === kind) ?? MQ_KINDS[0];
 }
 
+/**
+ * Kafka SASL 认证机制（kafkajs 原生支持，无额外依赖）。
+ * - plain：SASL/PLAIN，凭据以明文随握手发送；企业集群多已禁用（安全基线要求）
+ * - scram-sha-256 / scram-sha-512：SASL/SCRAM，挑战-响应式，凭据不落网明文，生产推荐
+ */
+export type KafkaSaslMechanism = 'plain' | 'scram-sha-256' | 'scram-sha-512';
+
+/** SASL 机制选项（连接表单下拉与校验白名单的单一事实源） */
+export const KAFKA_SASL_MECHANISMS: Array<{ value: KafkaSaslMechanism; label: string }> = [
+  { value: 'plain', label: 'PLAIN' },
+  { value: 'scram-sha-256', label: 'SCRAM-SHA-256' },
+  { value: 'scram-sha-512', label: 'SCRAM-SHA-512' }
+];
+
+/** SASL 机制白名单判定（未设置 = 合法，回退 plain） */
+export function isKafkaSaslMechanism(value: unknown): value is KafkaSaslMechanism {
+  return KAFKA_SASL_MECHANISMS.some((m) => m.value === value);
+}
+
+/**
+ * SASL 机制归一（纯函数）：未设置（旧配置无该字段）或白名单外的值一律回退 plain，
+ * 与 kafkajs 的隐含默认一致，保证既有连接配置行为不变；
+ * 绝不把未校验的字符串原样塞进驱动。
+ */
+export function normalizeKafkaSaslMechanism(value: unknown): KafkaSaslMechanism {
+  return isKafkaSaslMechanism(value) ? value : 'plain';
+}
+
 /** 消息队列连接配置（可保存到本地） */
-export interface MqConnectionConfig {
+export interface MqConnectionConfig extends TlsConfigFields {
   id: string;
   name: string;
   kind: MqKind;
@@ -111,6 +140,11 @@ export interface MqConnectionConfig {
   password: string;
   /** RabbitMQ vhost（默认 /）；其余类型忽略 */
   vhost?: string;
+  /**
+   * Kafka SASL 认证机制（仅 kafka 生效）。
+   * 未设置时回退 plain（兼容旧配置）；企业集群普遍禁用 PLAIN，需选 SCRAM。
+   */
+  saslMechanism?: KafkaSaslMechanism;
   /** 启用 TLS：RabbitMQ 走 amqps + Management https（默认 5671→15671）；Kafka 走 SSL 监听（SASL_SSL 端口）；其余类型忽略 */
   ssl?: boolean;
   /** ActiveMQ 管理 API（Jolokia，HTTP 控制台）端口，用于自动列出队列；

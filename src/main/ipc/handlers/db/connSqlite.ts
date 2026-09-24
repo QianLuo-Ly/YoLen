@@ -1,6 +1,6 @@
-import { readFile, writeFile } from 'fs/promises';
+import { readFile, writeFile, rename, rm } from 'fs/promises';
 import { existsSync, statSync } from 'fs';
-import { resolve, dirname, isAbsolute } from 'path';
+import { resolve, dirname, basename, isAbsolute, join } from 'path';
 import type { DbConnectionConfig } from '@shared/types';
 import { loadDriver, type ActiveConnection } from './util';
 import { QUERY_ROW_LIMIT, sanitize } from './serialize';
@@ -171,8 +171,25 @@ async function loadSqliteDriver(): Promise<unknown> {
   }
 }
 
-/** 把内存数据库写回文件 */
+/**
+ * 把内存数据库写回文件。
+ *
+ * 必须原子写（同目录临时文件 + rename）：这是用户的真实 .db 文件，
+ * 直接 writeFile 覆盖时写一半崩溃/断电 = 库文件永久损坏——数据库工具最不能踩的雷。
+ * 同目录保证 rename 不跨卷（跨卷 rename 会退化为 copy，失去原子性）。
+ */
 async function persistSqlite(db: SqlJsDatabase, filePath: string): Promise<void> {
   const data = db.export();
-  await writeFile(filePath, data);
+  const tmpPath = join(
+    dirname(filePath),
+    `.${basename(filePath)}.tmp-${process.pid}-${Date.now()}`
+  );
+  try {
+    await writeFile(tmpPath, data);
+    await rename(tmpPath, filePath);
+  } catch (error) {
+    // 落盘失败清理临时文件，不留垃圾；原文件未被触碰（rename 未执行或失败时）
+    await rm(tmpPath, { force: true }).catch(() => {});
+    throw error;
+  }
 }

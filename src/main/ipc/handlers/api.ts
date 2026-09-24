@@ -1,6 +1,8 @@
 import { dialog, BrowserWindow } from 'electron';
 import { promises as fs } from 'node:fs';
 import { assertSafeRequestUrl } from '../trust';
+import { checkApiRequest } from './apiValidate';
+import { proxyFetch } from '../../proxy';
 import type {
   ApiAuth,
   ApiFileResult,
@@ -121,7 +123,8 @@ async function fetchFollowingRedirects(
   injectedKeys: string[],
   redirectCount = 0
 ): Promise<{ response: Response; redirectCount: number }> {
-  const response = await fetch(url, { ...init, redirect: 'manual' });
+  // 经统一出网入口 proxyFetch：启用代理时自动走 CONNECT 隧道（含代理认证），未启用时代价为零
+  const response = await proxyFetch(url, { ...init, redirect: 'manual' });
   const status = response.status;
   // 非 3xx 或 3xx 无 Location（如 304）：视为最终响应
   if (status < 300 || status >= 400) return { response, redirectCount };
@@ -185,10 +188,26 @@ async function readBodyStream(
 
 /**
  * 发送 HTTP 请求（主进程执行，规避渲染进程 CORS 限制）。
- * 使用 Node 原生 fetch（undici），支持超时、响应体大小控制与安全重定向跟随。
+ * 使用 Node 原生 fetch（undici），支持超时、响应体大小控制与安全重定向跟随；
+ * 出网统一经 proxyFetch，启用代理设置时走配置的 HTTP 代理（见 main/proxy.ts）。
+ * 入参按 §5.2 校验（见 checkApiRequest），校验失败不发起请求。
  */
-export async function sendApiRequest(request: ApiRequestData): Promise<ApiResponseResult> {
+export async function sendApiRequest(data: unknown): Promise<ApiResponseResult> {
   const start = Date.now();
+  const invalid = checkApiRequest(data);
+  if (invalid) {
+    return {
+      ok: false,
+      status: 0,
+      statusText: '',
+      headers: {},
+      bodyText: '',
+      sizeBytes: 0,
+      durationMs: Date.now() - start,
+      error: invalid
+    };
+  }
+  const request = data as ApiRequestData;
   try {
     // SSRF 纵深防御：仅允许 http/https 目标
     const safeUrl = assertSafeRequestUrl(buildQueryString(request.url, request.params), 'http');
@@ -254,7 +273,8 @@ function sanitizeForExport(data: ApiRequestItem): { sanitized: ApiRequestItem; s
   const sanitized: ApiRequestItem = {
     ...data,
     auth: data.auth ? { ...data.auth } : undefined,
-    headers: data.headers.map((h) => ({ ...h }))
+    // headers 非数组时置空：导出不该因为没有请求头就整体失败（旧数据/手工构造的条目）
+    headers: Array.isArray(data.headers) ? data.headers.map((h) => ({ ...h })) : []
   };
   if (sanitized.auth) {
     if (sanitized.auth.basic) {
@@ -282,17 +302,27 @@ function sanitizeForExport(data: ApiRequestItem): { sanitized: ApiRequestItem; s
 }
 
 /** 导出请求到 JSON 文件（保存对话框）；认证凭据一律脱敏后写入 */
-export async function exportApiRequest(data: ApiRequestItem): Promise<ApiFileResult> {
+export async function exportApiRequest(data: unknown): Promise<ApiFileResult> {
   const win = hostWindow();
   if (!win) return { ok: false, error: '无窗口' };
+  // 结构校验：此前 data 为 null 时在 defaultPath 解引用处直接抛 TypeError（§5.2 #5）
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { ok: false, error: '请求数据不合法' };
+  }
+  const item = data as ApiRequestItem;
+  if (item.name !== undefined && typeof item.name !== 'string') {
+    return { ok: false, error: '请求名称不合法' };
+  }
+  // 文件名取用户给定名称（无则回退 request），长度受限防超长文件名
+  const fileName = (item.name ?? '').trim().slice(0, 120) || 'request';
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
     title: '导出请求',
-    defaultPath: `${data.name || 'request'}.json`,
+    defaultPath: `${fileName}.json`,
     filters: [{ name: 'JSON', extensions: ['json'] }]
   });
   if (canceled || !filePath) return { ok: false };
   try {
-    const { sanitized, stripped } = sanitizeForExport(data);
+    const { sanitized, stripped } = sanitizeForExport(item);
     await fs.writeFile(filePath, JSON.stringify(sanitized, null, 2), 'utf-8');
     return { ok: true, path: filePath, strippedCredentials: stripped };
   } catch (error) {

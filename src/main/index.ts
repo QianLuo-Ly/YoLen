@@ -65,7 +65,7 @@ function recordCrash(tag: string, detail: unknown): void {
 process.on('uncaughtException', (err) => recordCrash('uncaughtException', err));
 process.on('unhandledRejection', (reason) => recordCrash('unhandledRejection', reason));
 
-// 单实例锁：防双实例并发写共享存储（yolen-store.json / userData/drivers / updates 目录）
+// 单实例锁：防双实例并发写共享存储（userData/store / userData/drivers / updates 目录）
 // 互相覆盖损坏配置，或更新场景同时启动两个安装器
 if (!app.requestSingleInstanceLock()) {
   app.quit();

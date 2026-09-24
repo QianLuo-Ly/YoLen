@@ -24,11 +24,11 @@ import { showToast } from '@/utils/toast';
 import {
   notifyDriverDownloadDone,
   notifyDriverDownloading
-} from '@/components/ui/driverDownloadEvents';
-import { DbBrandIcon } from '@/components/ui/DbBrandIcon';
-import { ReconnectButton } from './components/ReconnectButton';
-import { PickDbButton } from './components/PickDbButton';
-import { PickSchemaButton } from './components/PickSchemaButton';
+} from '@/components/ui/driver/driverDownloadEvents';
+import { DbBrandIcon } from '@/components/ui/brand/DbBrandIcon';
+import { ReconnectButton } from './components/controls/ReconnectButton';
+import { PickDbButton } from './components/controls/PickDbButton';
+import { PickSchemaButton } from './components/controls/PickSchemaButton';
 import { dbNodeId, listDatabasesOf, loadTablesOf } from './dbTree';
 import {
   deleteConnection,
@@ -48,7 +48,7 @@ import {
 
 // 重组件懒加载：新建连接弹窗（NewDialog + 右键编辑共用）与右键弹窗集仅在用到时下载代码
 const NewConnectionModal = lazy(() =>
-  import('./components/NewConnectionModal').then((m) => ({ default: m.NewConnectionModal }))
+  import('./components/modals/NewConnectionModal').then((m) => ({ default: m.NewConnectionModal }))
 );
 const DbContextDialog = lazy(() =>
   import('./renderDialogs').then((m) => ({ default: m.DbContextDialog }))

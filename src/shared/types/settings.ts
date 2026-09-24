@@ -27,6 +27,7 @@ export const STORE_ALLOWED_KEYS = [
   'db.sqlHistory',
   'mq.connections',
   'ssh.connections',
+  'ssh.knownHosts',
   'api.requests',
   'api.history',
   'api.environments',

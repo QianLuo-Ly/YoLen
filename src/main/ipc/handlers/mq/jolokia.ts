@@ -2,12 +2,25 @@ import * as http from 'node:http';
 import * as https from 'node:https';
 import type { MqDestination } from '@shared/types';
 import { mapWithLimit } from '@shared/utils';
+import type { ResolvedTlsOptions } from '../../tls';
 
 /** Artemis 临时 topic 订阅队列名（UUID）：订阅断开即删，列表无意义，须过滤 */
 const AMQ_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** ActiveMQ broker 类型（管理 API 探测识别，决定 STOMP topic 前缀） */
 export type AmqBrokerType = 'artemis' | 'classic';
+
+/**
+ * Jolokia 请求上下文（认证 + 可选 TLS 校验配置）。
+ * 打包成一个对象而非继续追加位置参数：这些值总是成组使用，且调用点已达十余处，
+ * 位置参数列表继续增长会让「漏传某一项」变成静默行为差异（如漏传 tls 就是悄悄改回严格校验）。
+ */
+export interface JolokiaAuth {
+  user: string;
+  pass: string;
+  /** TLS 选项：管理 API 启用 HTTPS 时由调用方 resolveTlsOptions 解析后传入 */
+  tls?: ResolvedTlsOptions;
+}
 
 // ── ActiveMQ 管理 API（Jolokia）列表探测 ─────────────────────────────
 // STOMP 协议本身没有「列出队列」能力；ActiveMQ Classic 与 Artemis 均提供 HTTP 管理端点
@@ -18,8 +31,7 @@ export type AmqBrokerType = 'artemis' | 'classic';
 function jolokiaRequest(
   base: string,
   payload: unknown,
-  user: string,
-  pass: string,
+  auth: JolokiaAuth,
   timeoutMs: number
 ): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
@@ -28,8 +40,8 @@ function jolokiaRequest(
     // 支持 https 管理 API（adminSsl 配置）：按 URL 协议选择模块，避免明文传输凭据
     const transport = url.protocol === 'https:' ? https : http;
     // 请求选项：https.RequestOptions 兼容 http（其 extends http.RequestOptions）；
-    // rejectUnauthorized:false 放行自签名证书（对齐 Kafka/PG/MSSQL/ClickHouse 语义），
-    // 避免自签名管理控制台被迫退回 HTTP 明文传输凭据；http 请求忽略该字段
+    // 校验策略由调用方按统一规则解析（未配置 = 放行自签名，对齐其余驱动；配置 CA 后转为严格校验），
+    // 避免自签名管理控制台被迫退回 HTTP 明文传输凭据；http 请求忽略这些字段
     const options: https.RequestOptions = {
       method: 'POST',
       hostname: url.hostname,
@@ -38,11 +50,18 @@ function jolokiaRequest(
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        Authorization: `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`,
+        Authorization: `Basic ${Buffer.from(`${auth.user}:${auth.pass}`).toString('base64')}`,
         'Content-Length': Buffer.byteLength(body)
       },
       timeout: timeoutMs,
-      rejectUnauthorized: false
+      ...(auth.tls
+        ? {
+            rejectUnauthorized: auth.tls.rejectUnauthorized,
+            ...(auth.tls.ca ? { ca: auth.tls.ca } : {}),
+            ...(auth.tls.cert ? { cert: auth.tls.cert } : {}),
+            ...(auth.tls.key ? { key: auth.tls.key } : {})
+          }
+        : {})
     };
     const req = transport.request(options, (res) => {
       const chunks: Buffer[] = [];
@@ -85,11 +104,10 @@ function jolokiaRequest(
 function jolokiaRead(
   base: string,
   mbean: string,
-  user: string,
-  pass: string,
+  auth: JolokiaAuth,
   timeoutMs: number
 ): Promise<Record<string, unknown>> {
-  return jolokiaRequest(base, { type: 'read', mbean }, user, pass, timeoutMs);
+  return jolokiaRequest(base, { type: 'read', mbean }, auth, timeoutMs);
 }
 
 /** Jolokia exec 操作调用（createQueue / addQueue 等） */
@@ -98,17 +116,10 @@ export function jolokiaExec(
   mbean: string,
   operation: string,
   args: unknown[],
-  user: string,
-  pass: string,
+  auth: JolokiaAuth,
   timeoutMs: number
 ): Promise<Record<string, unknown>> {
-  return jolokiaRequest(
-    base,
-    { type: 'exec', mbean, operation, arguments: args },
-    user,
-    pass,
-    timeoutMs
-  );
+  return jolokiaRequest(base, { type: 'exec', mbean, operation, arguments: args }, auth, timeoutMs);
 }
 
 /** 清洗 Jolokia error：取首行并限制长度，避免 Java 异常堆栈/内部路径泄露到用户可见文案 */
@@ -138,8 +149,7 @@ function toNum(v: unknown): number | undefined {
  */
 async function searchArtemisQueues(
   endpoint: string,
-  user: string,
-  pass: string
+  auth: JolokiaAuth
 ): Promise<Array<MqDestination & { mbean: string }>> {
   try {
     const payload = await jolokiaRequest(
@@ -148,8 +158,7 @@ async function searchArtemisQueues(
         type: 'search',
         mbean: 'org.apache.activemq.artemis:*,component=addresses,subcomponent=queues'
       },
-      user,
-      pass,
+      auth,
       800
     );
     const names = payload?.value;
@@ -297,8 +306,7 @@ const PROBE_CONCURRENCY = 6;
 async function doProbe(
   host: string,
   port: number,
-  user: string,
-  pass: string,
+  auth: JolokiaAuth,
   customPath?: string,
   adminSsl?: boolean
 ): Promise<ProbeResult> {
@@ -344,13 +352,13 @@ async function doProbe(
     // Artemis 端点：优先 Jolokia search 枚举队列 mbean（mbean 名自带 routing-type，
     // 类型最准确——addresses 汇总的 RoutingTypes 是集合，BOTH 时会误判，见 searchArtemisQueues）
     if (artemisSet.has(mbeans[0])) {
-      const searchDests = await searchArtemisQueues(endpoint, user, pass);
+      const searchDests = await searchArtemisQueues(endpoint, auth);
       if (searchDests.length > 0) {
         // 并行补队列消息数（search 只拿名字/类型；read MessageCount 为队列级准确值），
         // 单队列失败不影响整体列表；并发池限 6，上千队列时避免同时发起上千个 HTTP
         const withCounts = await mapWithLimit(searchDests, PROBE_CONCURRENCY, async (d) => {
           try {
-            const payload = await jolokiaRead(endpoint, d.mbean, user, pass, 800);
+            const payload = await jolokiaRead(endpoint, d.mbean, auth, 800);
             const mc = toNum((payload?.value as Record<string, unknown> | undefined)?.MessageCount);
             return mc === undefined ? d : { ...d, messageCount: mc };
           } catch {
@@ -367,7 +375,7 @@ async function doProbe(
     for (const mbean of mbeans) {
       let payload: Record<string, unknown> | null | undefined;
       try {
-        payload = await jolokiaRead(endpoint, mbean, user, pass, 800);
+        payload = await jolokiaRead(endpoint, mbean, auth, 800);
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
         results.push(`${endpoint.replace(base, '')}=${lastError}`);
@@ -430,15 +438,14 @@ async function doProbe(
 export async function probeJolokia(
   host: string,
   port: number,
-  user: string,
-  pass: string,
+  auth: JolokiaAuth,
   customPath?: string,
   adminSsl?: boolean,
   opts?: { force?: boolean }
 ): Promise<ProbeResult> {
-  const key = probeCacheKey(host, port, user, customPath, adminSsl);
+  const key = probeCacheKey(host, port, auth.user, customPath, adminSsl);
   if (opts?.force) {
-    const result = await doProbe(host, port, user, pass, customPath, adminSsl);
+    const result = await doProbe(host, port, auth, customPath, adminSsl);
     probeCacheSet(key, result);
     return result;
   }
@@ -448,7 +455,7 @@ export async function probeJolokia(
     // 已过期：返回陈旧结果并触发后台刷新，下次调用取新结果（缓存失效降级，不阻塞收发）
     if (!cached.refreshing) {
       cached.refreshing = true;
-      void doProbe(host, port, user, pass, customPath, adminSsl)
+      void doProbe(host, port, auth, customPath, adminSsl)
         .then((result) => probeCacheSet(key, result))
         .catch(() => {
           // 刷新失败（doProbe 内部兜底，正常不抛）：保留陈旧结果，下次过期后再试
@@ -459,7 +466,7 @@ export async function probeJolokia(
     return cached.result;
   }
   // 首次：同步探测（冷启动一次性开销），写入缓存
-  const result = await doProbe(host, port, user, pass, customPath, adminSsl);
+  const result = await doProbe(host, port, auth, customPath, adminSsl);
   probeCacheSet(key, result);
   return result;
 }
@@ -470,18 +477,11 @@ export async function probeJolokia(
 export async function jolokiaSearch(
   base: string,
   pattern: string,
-  user: string,
-  pass: string,
+  auth: JolokiaAuth,
   timeoutMs: number
 ): Promise<{ names: string[]; error?: string }> {
   try {
-    const payload = await jolokiaRequest(
-      base,
-      { type: 'search', mbean: pattern },
-      user,
-      pass,
-      timeoutMs
-    );
+    const payload = await jolokiaRequest(base, { type: 'search', mbean: pattern }, auth, timeoutMs);
     const value = payload?.value;
     if (!Array.isArray(value)) {
       const status = Number(payload?.status);
@@ -503,8 +503,7 @@ export async function jolokiaExecOnce(
   mbean: string,
   operation: string,
   args: unknown[],
-  user: string,
-  pass: string,
+  auth: JolokiaAuth,
   results: string[],
   label: string,
   name: string
@@ -512,7 +511,7 @@ export async function jolokiaExecOnce(
   const opLabel = operation.replace(/\(.*\)/, '');
   let payload: Record<string, unknown> | null | undefined;
   try {
-    payload = await jolokiaExec(endpoint, mbean, operation, args, user, pass, 1_500);
+    payload = await jolokiaExec(endpoint, mbean, operation, args, auth, 1_500);
   } catch (error) {
     const err = error instanceof Error ? error.message : String(error);
     results.push(`${label}:${opLabel}=${err}`);

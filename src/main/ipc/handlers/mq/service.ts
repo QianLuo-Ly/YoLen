@@ -1,5 +1,13 @@
+import type { WebContents } from 'electron';
 import type { MqConnectResult, MqConnectionConfig } from '@shared/types';
-import { connections, friendlyMqError, handleMqClosed, withMqTimeout, type MqDriver } from './util';
+import {
+  bindConnectionOwner,
+  connections,
+  friendlyMqError,
+  handleMqClosed,
+  withMqTimeout,
+  type MqDriver
+} from './util';
 import { connectActiveMq } from './activemq';
 import { connectKafka } from './kafka';
 import { connectRabbit } from './rabbit';
@@ -43,7 +51,15 @@ export async function testMqConnection(cfg: MqConnectionConfig): Promise<MqConne
   }
 }
 
-export async function connectMq(cfg: MqConnectionConfig): Promise<MqConnectResult> {
+/**
+ * 建立连接并登记归属。
+ * owner 为发起本次连接的渲染上下文：上下文在退出/刷新后失效时，主进程据此回收连接
+ * （MQ 长连接不随窗口销毁释放，此前只挂 before-quit 清理）。
+ */
+export async function connectMq(
+  cfg: MqConnectionConfig,
+  owner?: WebContents
+): Promise<MqConnectResult> {
   try {
     await disconnectMq(cfg.id); // 已存在连接先断开（重新连接）
     const driver = await withMqTimeout(
@@ -51,6 +67,12 @@ export async function connectMq(cfg: MqConnectionConfig): Promise<MqConnectResul
       '连接超时：主机不可达或端口未开放'
     );
     connections.set(cfg.id, driver);
+    bindConnectionOwner(cfg.id, owner);
+    if (owner?.isDestroyed()) {
+      // 建连期间窗口已关闭：立即回收，不留无人认领的连接
+      await disconnectMq(cfg.id);
+      return { ok: false, error: '窗口已关闭，连接已取消' };
+    }
     return { ok: true };
   } catch (error) {
     // 人性化错误提示：连接拒绝/超时/认证失败等映射为可操作中文说明（connect 阶段）
@@ -62,6 +84,7 @@ export async function disconnectMq(id: string): Promise<void> {
   const driver = connections.get(id);
   if (!driver) return;
   connections.delete(id);
+  bindConnectionOwner(id, undefined);
   try {
     // 半死连接的 close() 可能挂起（amqplib conn.close 等待服务器响应），超时兜底不阻塞
     await withMqTimeout(() => driver.close(), '关闭连接超时');

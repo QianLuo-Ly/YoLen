@@ -152,3 +152,72 @@ describe('checkBindingParams（绑定参数）', () => {
     expect(checkBindingParams('ex', 'q', 'x'.repeat(256))).toContain('路由键');
   });
 });
+
+describe('checkConnectConfig：Kafka SASL 机制白名单', () => {
+  const kafka = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    ...validConfig(),
+    kind: 'kafka',
+    port: 9092,
+    saslMechanism: 'plain',
+    ...extra
+  });
+
+  it('三种白名单机制通过；未设置也通过（旧配置回退 plain）', () => {
+    expect(checkConnectConfig(kafka())).toBeNull();
+    expect(checkConnectConfig(kafka({ saslMechanism: 'scram-sha-256' }))).toBeNull();
+    expect(checkConnectConfig(kafka({ saslMechanism: 'scram-sha-512' }))).toBeNull();
+    expect(checkConnectConfig(kafka({ saslMechanism: undefined }))).toBeNull();
+    expect(checkConnectConfig(kafka({ saslMechanism: null }))).toBeNull();
+  });
+
+  it('白名单外的机制拒绝（大小写敏感 / 未知算法均不放行）', () => {
+    expect(checkConnectConfig(kafka({ saslMechanism: 'SCRAM-SHA-256' }))).toBe(
+      '不支持的 SASL 机制：SCRAM-SHA-256'
+    );
+    expect(checkConnectConfig(kafka({ saslMechanism: 'gssapi' }))).toBe(
+      '不支持的 SASL 机制：gssapi'
+    );
+    expect(checkConnectConfig(kafka({ saslMechanism: 256 }))).toBe('不支持的 SASL 机制：256');
+  });
+
+  it('非 kafka 类型不校验该字段（字段仅对 Kafka 生效，其余类型忽略）', () => {
+    expect(checkConnectConfig({ ...validConfig(), saslMechanism: 'gssapi' })).toBeNull();
+  });
+});
+
+describe('checkConnectConfig：TLS 扩展字段', () => {
+  it('RabbitMQ / Kafka / ActiveMQ 均校验；完整合法组合通过', () => {
+    for (const kind of ['rabbitmq', 'kafka', 'activemq'] as const) {
+      expect(
+        checkConnectConfig({
+          ...validConfig(),
+          kind,
+          ssl: true,
+          tlsMode: 'verify',
+          tlsCa: 'enc:CA==',
+          tlsClientCert: 'enc:CERT==',
+          tlsClientKey: 'enc:KEY=='
+        })
+      ).toBeNull();
+    }
+  });
+
+  it('策略白名单 + PEM 类型 / 长度校验（与 db 侧共用同一份实现）', () => {
+    const cfg = (extra: Record<string, unknown>): Record<string, unknown> => ({
+      ...validConfig(),
+      ssl: true,
+      ...extra
+    });
+    expect(checkConnectConfig(cfg({ tlsMode: 'strict' }))).toBe('不支持的 TLS 校验策略：strict');
+    expect(checkConnectConfig(cfg({ tlsCa: 42 }))).toBe('CA 证书类型不合法');
+    expect(checkConnectConfig(cfg({ tlsClientCert: 42 }))).toBe('客户端证书类型不合法');
+    expect(checkConnectConfig(cfg({ tlsClientKey: 42 }))).toBe('客户端私钥类型不合法');
+    expect(checkConnectConfig(cfg({ tlsCa: 'x'.repeat(200_000) }))).toBe('CA 证书内容过长');
+  });
+
+  it('未启用 SSL 也校验结构（入口拦截，与是否生效无关）', () => {
+    expect(checkConnectConfig({ ...validConfig(), ssl: false, tlsMode: 'nope' })).toBe(
+      '不支持的 TLS 校验策略：nope'
+    );
+  });
+});

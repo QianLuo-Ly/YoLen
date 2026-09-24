@@ -1,6 +1,21 @@
 import type { MqConnectionConfig } from '@shared/types';
+import { resolveTlsOptions } from '../../tls';
 import { resolveSecret } from './util';
-import { jolokiaExec, jolokiaExecOnce, jolokiaSearch } from './jolokia';
+import { jolokiaExec, jolokiaExecOnce, jolokiaSearch, type JolokiaAuth } from './jolokia';
+
+/**
+ * Jolokia 请求上下文：连接账号 + TLS 校验配置。
+ * 管理 API 的 TLS 开关是 adminSsl（Jolokia 控制台启用 HTTPS 时勾选），与 STOMP 连接的
+ * ssl 相互独立——必须按 adminSsl 解析，否则「管理 API 走 HTTPS」时 TLS 选项缺席，
+ * 自签名控制台会被默认的严格校验拒之门外。
+ */
+export function jolokiaAuth(cfg: MqConnectionConfig): JolokiaAuth {
+  return {
+    user: cfg.user,
+    pass: resolveSecret(cfg.password || ''),
+    tls: resolveTlsOptions(cfg, cfg.adminSsl)
+  };
+}
 
 /** 管理 API 端点列表（customPath 提供时只探测该路径，否则按部署形态自动探测常见端点） */
 function adminEndpoints(cfg: MqConnectionConfig): { base: string; endpoints: string[] } {
@@ -26,21 +41,13 @@ async function searchBroker(
   endpoint: string,
   cfg: MqConnectionConfig
 ): Promise<{ broker: string | undefined; isArtemis: boolean; error?: string }> {
-  const user = cfg.user;
-  const pass = resolveSecret(cfg.password || '');
-  let found = await jolokiaSearch(
-    endpoint,
-    'org.apache.activemq.artemis:broker=*',
-    user,
-    pass,
-    1_500
-  );
+  const auth = jolokiaAuth(cfg);
+  let found = await jolokiaSearch(endpoint, 'org.apache.activemq.artemis:broker=*', auth, 1_500);
   if (found.names.length > 0) return { broker: found.names[0], isArtemis: true };
   found = await jolokiaSearch(
     endpoint,
     'org.apache.activemq:type=Broker,brokerName=*',
-    user,
-    pass,
+    auth,
     1_500
   );
   if (found.names.length > 0) return { broker: found.names[0], isArtemis: false };
@@ -62,8 +69,7 @@ export async function jolokiaCreateQueue(
   destType: 'queue' | 'topic'
 ): Promise<void> {
   const { base, endpoints } = adminEndpoints(cfg);
-  const user = cfg.user;
-  const pass = resolveSecret(cfg.password || '');
+  const auth = jolokiaAuth(cfg);
   // 记录每个端点的实际结果（含 search/exec 的 Jolokia 内部错误）：HTTP 404 可能只是候选端点
   // 不存在，真正失败原因（认证 / MBean 未注册 / 签名不匹配）必须透出才能定位
   const results: string[] = [];
@@ -87,8 +93,7 @@ export async function jolokiaCreateQueue(
         broker,
         'createQueue(java.lang.String,java.lang.String,java.lang.String)',
         [name, name, routingType],
-        user,
-        pass,
+        auth,
         results,
         label,
         name
@@ -101,8 +106,7 @@ export async function jolokiaCreateQueue(
           broker,
           'createQueue(java.lang.String,java.lang.String,java.lang.String)',
           [name, routingType, name],
-          user,
-          pass,
+          auth,
           results,
           label,
           name
@@ -118,8 +122,7 @@ export async function jolokiaCreateQueue(
           broker,
           'createQueue(java.lang.String,java.lang.String)',
           [name, name],
-          user,
-          pass,
+          auth,
           results,
           label,
           name
@@ -136,8 +139,7 @@ export async function jolokiaCreateQueue(
           broker,
           `${operation}(java.lang.String)`,
           [name],
-          user,
-          pass,
+          auth,
           results,
           label,
           name
@@ -158,8 +160,7 @@ export async function jolokiaCreateQueue(
  */
 export async function jolokiaDeleteQueue(cfg: MqConnectionConfig, name: string): Promise<void> {
   const { base, endpoints } = adminEndpoints(cfg);
-  const user = cfg.user;
-  const pass = resolveSecret(cfg.password || '');
+  const auth = jolokiaAuth(cfg);
   const results: string[] = [];
   for (const endpoint of endpoints) {
     const label = endpoint.replace(base, '');
@@ -178,8 +179,7 @@ export async function jolokiaDeleteQueue(cfg: MqConnectionConfig, name: string):
         broker,
         `${operation}(java.lang.String)`,
         [name],
-        user,
-        pass,
+        auth,
         results,
         label,
         name
@@ -200,8 +200,7 @@ export async function jolokiaDeleteQueue(cfg: MqConnectionConfig, name: string):
  */
 export async function jolokiaPurgeQueue(cfg: MqConnectionConfig, name: string): Promise<void> {
   const { base, endpoints } = adminEndpoints(cfg);
-  const user = cfg.user;
-  const pass = resolveSecret(cfg.password || '');
+  const auth = jolokiaAuth(cfg);
   const results: string[] = [];
   for (const endpoint of endpoints) {
     const label = endpoint.replace(base, '');
@@ -211,8 +210,7 @@ export async function jolokiaPurgeQueue(cfg: MqConnectionConfig, name: string): 
     const queueFound = await jolokiaSearch(
       endpoint,
       `org.apache.activemq.artemis:*,component=addresses,queue="${escName}",subcomponent=queues`,
-      user,
-      pass,
+      auth,
       1_500
     );
     if (queueFound.names.length === 1) {
@@ -222,8 +220,7 @@ export async function jolokiaPurgeQueue(cfg: MqConnectionConfig, name: string): 
           queueFound.names[0],
           'removeAllMessages()',
           [],
-          user,
-          pass,
+          auth,
           results,
           label,
           name
@@ -248,8 +245,7 @@ export async function jolokiaPurgeQueue(cfg: MqConnectionConfig, name: string): 
           brokerInfo.broker,
           'purgeQueue(java.lang.String)',
           [name],
-          user,
-          pass,
+          auth,
           results,
           label,
           name
@@ -275,8 +271,7 @@ export async function jolokiaDeleteMessage(
   body: string
 ): Promise<boolean> {
   const { base, endpoints } = adminEndpoints(cfg);
-  const user = cfg.user;
-  const pass = resolveSecret(cfg.password || '');
+  const auth = jolokiaAuth(cfg);
   const results: string[] = [];
   for (const endpoint of endpoints) {
     const label = endpoint.replace(base, '');
@@ -285,8 +280,7 @@ export async function jolokiaDeleteMessage(
     const queueFound = await jolokiaSearch(
       endpoint,
       `org.apache.activemq.artemis:*,component=addresses,queue="${escName}",subcomponent=queues`,
-      user,
-      pass,
+      auth,
       1_500
     );
     if (queueFound.names.length !== 1) {
@@ -297,7 +291,7 @@ export async function jolokiaDeleteMessage(
     }
     const mbean = queueFound.names[0];
     // browse 拿消息列表（含 messageID / text），单次上限由 broker 返回（browse 为快照，不消费）
-    const browse = await jolokiaExec(endpoint, mbean, 'browse()', [], user, pass, 5_000);
+    const browse = await jolokiaExec(endpoint, mbean, 'browse()', [], auth, 5_000);
     const msgs = browse?.value;
     if (!Array.isArray(msgs)) {
       results.push(`${label}=browse 响应异常`);
@@ -329,8 +323,7 @@ export async function jolokiaDeleteMessage(
         mbean,
         'removeMessage(long)',
         [id],
-        user,
-        pass,
+        auth,
         results,
         label,
         name

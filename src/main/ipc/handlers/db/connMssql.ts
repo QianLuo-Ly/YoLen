@@ -1,5 +1,6 @@
 import { quoteIdent } from '@shared/utils';
 import type { DbConnectionConfig } from '@shared/types';
+import { resolveTlsOptions, tlsOptionsFingerprint } from '../../tls';
 import { loadDriver, resolvePassword, type ActiveConnection } from './util';
 import { normalizeRows } from './serialize';
 
@@ -30,14 +31,32 @@ export async function createMssqlConnection(config: DbConnectionConfig): Promise
     }>;
   };
   const password = config.password ? resolvePassword(config.password) : undefined;
+  // TLS 校验策略统一解析（未配置 = 不校验证书链，与历史行为一致；配置 CA 后转为严格校验）
+  const tlsOptions = resolveTlsOptions(config, config.ssl);
+  const hasClientCert = Boolean(tlsOptions?.ca || tlsOptions?.cert || tlsOptions?.key);
   const pool = await driver.connect({
     server: config.host,
     port: config.port,
     user: config.user || undefined,
     password,
     database: 'master',
-    // encrypt 随配置切换：云端强制加密（Azure SQL）须 encrypt:true，否则连接被拒；自签名证书一律放行
-    options: { encrypt: Boolean(config.ssl), trustServerCertificate: true },
+    // encrypt 随配置切换：云端强制加密（Azure SQL）须 encrypt:true，否则连接被拒
+    options: {
+      encrypt: Boolean(config.ssl),
+      // trustServerCertificate=true 即「不校验证书链」；由统一 TLS 策略决定，
+      // 未配置时保持历史行为（放行自签名），配置 CA 或选择严格校验后转为校验
+      trustServerCertificate: tlsOptions ? !tlsOptions.rejectUnauthorized : true,
+      // 自定义 CA / 客户端证书经 tedious 的 cryptoCredentialsDetails 下发
+      ...(hasClientCert
+        ? {
+            cryptoCredentialsDetails: {
+              ...(tlsOptions?.ca ? { ca: tlsOptions.ca } : {}),
+              ...(tlsOptions?.cert ? { cert: tlsOptions.cert } : {}),
+              ...(tlsOptions?.key ? { key: tlsOptions.key } : {})
+            }
+          }
+        : {})
+    },
     connectionTimeout: 10_000,
     requestTimeout: 30_000
   });
@@ -52,6 +71,7 @@ export async function createMssqlConnection(config: DbConnectionConfig): Promise
     user: config.user,
     // 记录加密配置：编辑连接后幂等比较发现差异 → 断开重建使新配置生效
     ssl: Boolean(config.ssl),
+    tlsFingerprint: tlsOptionsFingerprint(tlsOptions),
     close: () => pool.close(),
     ping: async () => {
       await pool.request().query('SELECT 1');

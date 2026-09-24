@@ -17,7 +17,7 @@ src/
 │   ├── drivers/     #   运行时驱动管理（registry.ts 驱动→官方包映射 / install.ts 按需直装 / loader.ts 加载）
 │   └── ipc/         #   IPC 注册中心
 │       ├── index.ts #     注册中心（先装 trust.ts 可信来源守卫）
-│       └── handlers/ #    业务 handler：db/ / mq/ 为子目录（按职责拆分），其余一模块一文件（api / sse / websocket / ssh / k8s / store / updater / bg）
+│       └── handlers/ #    业务 handler：db/ / mq/ / ssh/ 为子目录（按职责拆分），其余一模块一文件（api / sse / websocket / k8s / store / updater / bg）
 ├── preload/         # contextBridge 桥接
 │   ├── api.ts       #   API 定义（受 shared 类型约束，window.yolen 分组）
 │   └── index.ts     #   桥接入口
@@ -28,13 +28,16 @@ src/
     ├── components/
     │   ├── icons/   #   SVG 图标库（全项目复用，禁止在业务代码里内联 svg）
     │   └── ui/      #   通用 UI（Card / EmptyState / Modal / Select / Switch / EncryptionWarning…）
+    │                #   子目录：ui/driver/（驱动下载状态）· ui/brand/（Db/Mq 品牌图标与选择器）
     ├── providers/   #   全局上下文（ThemeProvider…）
     ├── hooks/       #   全局通用 hooks（useDriverStatus / useDebouncedPersist…）
     ├── utils/       #   通用工具（toast / format / persist / connectionStore / connectionString…）
     ├── features/    #   业务模块（feature-based，一模块一目录）
     │   ├── terminal/    #   终端：SSH 远程终端 + SFTP + 日志联动（parseLog.ts）
     │   ├── database/    #   数据库：9 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES 视图
+    │   │                #   components 按职责分：views/（主视图）· table/（结果表）· modals/（对话框）· controls/（选择器/按钮）· sql/（SQL 编辑器支撑）
     │   ├── api-client/  #   API 客户端：HTTP / WS / SSE / Socket.IO / GraphQL / 压测 / 代码生成
+    │   │                #   components 按职责分：views/ · panels/（协议面板）· editor/（请求编辑）· modals/；根目录工具在 utils/
     │   ├── mq/          #   消息队列：RabbitMQ / Kafka / ActiveMQ
     │   ├── k8s/         #   Kubernetes：kubeconfig + Pod/Deployment/Service/日志
     │   ├── settings/    #   设置：外观 / 代理 / 字体 / 关于 / 更新日志
@@ -62,8 +65,8 @@ src/
 1. **建目录**：`src/renderer/src/features/<module>/`，导出 `ModuleMeta`（含 `renderItem` 自定义内容）
 2. **登记**：在 `src/renderer/src/features/index.ts` 的 `MODULES` 注册表登记
 3. **数据**：需要主进程能力时，在 `src/main/ipc/handlers/<module>.ts` 注册 handler，
-   类型放 `src/shared/types/`，`src/preload/api.ts` 暴露（**并同步 `env.d.ts` 的 `window.yolen` 声明**），
-   渲染层通过 `window.yolen` 调用
+   类型放 `src/shared/types/`，在 `shared/types/preload.ts` 的 `YolenApi` 上声明方法，
+   `src/preload/api.ts` 实现（`satisfies YolenApi` 双向校验），渲染层通过 `window.yolen` 调用
 4. **驱动**：模块依赖 npm 驱动包时（DB/MQ/K8s），在 `src/main/drivers/registry.ts` 登记
    「驱动→官方包+版本范围」映射，运行时 `ensureDriver()` 按需直装到 `userData/drivers/`，
    **禁止把驱动打进安装包**（electron-builder.yml 已 `!drivers/**`）；
@@ -84,11 +87,20 @@ src/
   通用组件必须下沉到共享层，禁止在业务代码里重复实现
 - **共享类型单一来源**：跨进程类型必须定义在 `shared/types`，禁止两端各写一份
 - **不重复造轮子**：能用成熟库（xterm.js / ssh2 / 官方驱动包 / electron 内置）就用，不手写轮子
+- **依赖归类（直接决定安装包体积，别改错）**：electron-builder 会把 `dependencies` +
+  `optionalDependencies` 整个复制进 asar（`files` 白名单管不到 node_modules）。因此：
+  - **仅渲染层使用、已被 Vite 打进 `out/renderer` 的库一律放 devDependencies**
+    （react / react-dom / @xterm/* / @codemirror/* / @uiw/react-codemirror / socket.io-client 等）
+    ——放 dependencies 等于在 asar 里再存一份同样代码（实测白占 ~13MB）
+  - **`dependencies` 只保留主进程运行时 require 的包**：目前是 ssh2 / tar / semver
+    （经 `lazyRequire` 动态 require，rollup 无法静态打包，必须留在 asar）
+  - **驱动一律不放 dependencies / optionalDependencies**（含 mssql）：
+    全部走运行时直装，`optionalDependencies` 会绕过这条底线
 - **驱动运行时直装**：驱动一律运行时按需从官方 npm 安装（`main/drivers/install.ts`，含 sha512 校验），
   不预打包、不引入体积；驱动版本用 `registry.ts` 的 semver 范围锁定，只升不降。
   版本策略细则：
   - **单一事实源**：`registry.ts` 的 semver 范围必须与 `package.json` 的
-    devDependencies / optionalDependencies 同步维护——本地开发用的类型/版本与运行时
+    devDependencies 同步维护——本地开发用的类型/版本与运行时
     直装的驱动保持同一版本族，避免"本地类型是 A 版本、运行时装的是 B 版本"错位
   - **只升不降**：范围只允许升级（新驱动能力 / 上游安全与兼容性修复需要时），禁止回退；
     下载时取满足范围的官方最高版本（`install.ts` 行为）
@@ -217,8 +229,10 @@ ipcMain.handle(IpcChannels.XXX_YYY, async (event, name: string, port: number, ki
 - **跨模块能力走共享通道**：通用能力（加密 `security:*`、存储 `store:*`）走共享通道；
   ❌ 禁止业务模块借用他模块命名的 IPC 通道（案例：SSH/MQ 曾借用 `db:encrypt-secret`，P3）。
   模块交互走 shared 类型 + 事件（如 terminal parseLog ↔ api-client 联动）。
-- **类型单一来源**：跨进程类型定义在 `shared/types`；**新增 preload 方法必须同步 `env.d.ts`**
-  的 `window.yolen` 声明（案例：新增 isEncryptionAvailable 忘同步 env.d.ts 致类型错误）；
+- **类型单一来源**：跨进程类型定义在 `shared/types`；**新增 preload 方法必须在
+  `shared/types/preload.ts` 的 `YolenApi` 上声明**——`renderer/src/env.d.ts` 的 `window.yolen`
+  只引用 `YolenApi`，`preload/api.ts` 以 `satisfies YolenApi` 双向校验（缺方法 / 多方法 / 签名
+  不符均编译报错），两端不再各写一份方法清单；
   常量单一来源（IpcChannels / STORE_ALLOWED_KEYS / ENC_PREFIX 在 shared/utils）。
 
 ### 5.7 错误处理与 UX
@@ -237,7 +251,7 @@ ipcMain.handle(IpcChannels.XXX_YYY, async (event, name: string, port: number, ki
 - [ ] 流式解码 / 节流 / 响应体上限（5.1）
 - [ ] 异步代际守卫、连接无泄漏、断开有事件、重连有退避（5.4）
 - [ ] 无逐键持久化、无无限列表、IPC 有聚合（5.5）
-- [ ] 复用检查通过、无重复实现、preload 方法已同步 env.d.ts（5.6）
+- [ ] 复用检查通过、无重复实现、新增 preload 方法已在 `YolenApi` 声明（5.6）
 - [ ] 纯函数已补 vitest 单测（与源码同目录 `*.test.ts`）
 - [ ] 危险操作有确认、错误提示可操作（5.7）
 - [ ] 已按 `docs/CHANGELOG.md` 规范更新 CHANGELOG.md

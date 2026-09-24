@@ -1,8 +1,9 @@
-import { app, net, shell, type BrowserWindow } from 'electron';
+import { app, shell, type BrowserWindow } from 'electron';
 import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'path';
 import { lazyRequire } from '../../lazyRequire';
+import { proxyFetch } from '../../proxy';
 import { messageOf } from '@shared/utils';
 import { assertSafeRequestUrl } from '../trust';
 import {
@@ -71,7 +72,9 @@ type ManifestResult = { ok: true; manifest: VersionManifest } | { ok: false; err
  */
 async function fetchVersionManifest(): Promise<ManifestResult> {
   try {
-    const response = await net.fetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`, {
+    // 统一出网入口：企业内网须经代理才能访问外部更新清单（此前用 net.fetch 走 Chromium
+    // 网络栈，与 API/驱动的出网路径不一致，代理配置对二者之一必然失效）
+    const response = await proxyFetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`, {
       // 显式禁缓存：Gitee raw 直链有 CDN 缓存，刚 push 的新清单可能被旧内容命中
       headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
       signal: AbortSignal.timeout(CHECK_TIMEOUT_MS)
@@ -169,7 +172,8 @@ async function streamDownloadToFile(
   };
   armIdle();
   try {
-    const response = await net.fetch(url, { signal: controller.signal });
+    // 统一出网入口（安装包 90MB 级：代理链路上同样受空闲超时与 sha512 校验保护）
+    const response = await proxyFetch(url, { signal: controller.signal });
     if (!response.ok || !response.body) {
       throw new Error(`下载失败：HTTP ${response.status}`);
     }

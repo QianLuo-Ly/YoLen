@@ -2,9 +2,17 @@ import { useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { FormField } from '@/components/ui/FormField';
 import { ModalActions } from '@/components/ui/ModalActions';
-import { mqKindMeta, type MqConnectionConfig, type MqKind } from '@shared/types';
+import { Select } from '@/components/ui/Select';
+import {
+  KAFKA_SASL_MECHANISMS,
+  mqKindMeta,
+  type KafkaSaslMechanism,
+  type MqConnectionConfig,
+  type MqKind,
+  type TlsVerifyMode
+} from '@shared/types';
 import { MqKindSelect } from './MqKindSelect';
-import { DriverStatusRow } from '@/components/ui/DriverStatusRow';
+import { DriverStatusRow } from '@/components/ui/driver/DriverStatusRow';
 import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { useDriverStatus } from '@/hooks/useDriverStatus';
 import { createConnectionId, saveConnection, setCurrentConnectionId } from '../store';
@@ -16,6 +24,15 @@ interface Props {
   initial?: MqConnectionConfig;
 }
 
+/** TLS 校验策略表单值：auto = 不显式设置（由「是否提供自定义 CA」决定，见 shared/utils.resolveTlsMode） */
+type TlsModeValue = 'auto' | TlsVerifyMode;
+
+const TLS_MODE_OPTIONS = [
+  { value: 'auto', label: '自动（提供 CA 时严格校验，否则放行自签名）' },
+  { value: 'verify', label: '严格校验证书链' },
+  { value: 'insecure', label: '放宽（放行自签名/跳过校验）' }
+] as const;
+
 /** 新建 / 编辑消息队列连接弹窗：类型选择 + 动态字段 + 驱动下载 + 测试连接 */
 export function NewConnectionModal({ onClose, initial }: Props) {
   const [kind, setKind] = useState<MqKind>(initial?.kind ?? 'rabbitmq');
@@ -26,9 +43,17 @@ export function NewConnectionModal({ onClose, initial }: Props) {
   const [password, setPassword] = useState(''); // 编辑模式不带入密文，留空表示保持不变
   const [vhost, setVhost] = useState(initial?.vhost ?? '/');
   const [ssl, setSsl] = useState(initial?.ssl ?? false);
+  const [saslMechanism, setSaslMechanism] = useState<KafkaSaslMechanism>(
+    initial?.saslMechanism ?? 'plain'
+  );
   const [adminPort, setAdminPort] = useState(String(initial?.adminPort ?? 8161));
   const [adminPath, setAdminPath] = useState(initial?.adminPath ?? '');
   const [adminSsl, setAdminSsl] = useState(initial?.adminSsl ?? false);
+  // TLS 证书字段：已存值为密文不回显（留空 = 保持不变，与密码同规则）
+  const [tlsMode, setTlsMode] = useState<TlsModeValue>(initial?.tlsMode ?? 'auto');
+  const [tlsCa, setTlsCa] = useState('');
+  const [tlsClientCert, setTlsClientCert] = useState('');
+  const [tlsClientKey, setTlsClientKey] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
 
@@ -41,6 +66,11 @@ export function NewConnectionModal({ onClose, initial }: Props) {
 
   const meta = mqKindMeta(kind);
 
+  // TLS 证书区展示条件：启用了 TLS 的类型（RabbitMQ / Kafka 的连接 TLS，ActiveMQ 的管理 API TLS）
+  const tlsSectionVisible = (kind === 'rabbitmq' || kind === 'kafka') && ssl;
+  const adminTlsVisible = kind === 'activemq' && adminSsl;
+  const showTls = tlsSectionVisible || adminTlsVisible;
+
   // 切换类型时重置端口为用户输入或新默认值
   const handleKindChange = (k: MqKind) => {
     setKind(k);
@@ -49,7 +79,32 @@ export function NewConnectionModal({ onClose, initial }: Props) {
     driver.clearError();
   };
 
-  const buildConfig = (): MqConnectionConfig => ({
+  /**
+   * TLS 扩展字段。forPersist=true 时把用户新输入的证书加密落盘（留空沿用原密文）；
+   * false 时原样透传给主进程做本次连接（主进程对明文/密文都能处理）。
+   * 单独成函数是因为「落盘」与「本次连接」两处都要用，各写一份必然漂移。
+   */
+  const buildTlsFields = async (forPersist: boolean): Promise<Partial<MqConnectionConfig>> => {
+    if (!showTls) return {};
+    const pick = async (typed: string, saved: string | undefined): Promise<string | undefined> => {
+      const value = typed.trim();
+      if (value) return forPersist ? window.yolen.encryptSecret(value) : value;
+      return saved;
+    };
+    const [ca, cert, key] = await Promise.all([
+      pick(tlsCa, initial?.tlsCa),
+      pick(tlsClientCert, initial?.tlsClientCert),
+      pick(tlsClientKey, initial?.tlsClientKey)
+    ]);
+    return {
+      tlsMode: tlsMode === 'auto' ? undefined : tlsMode,
+      ...(ca ? { tlsCa: ca } : {}),
+      ...(cert ? { tlsClientCert: cert } : {}),
+      ...(key ? { tlsClientKey: key } : {})
+    };
+  };
+
+  const buildConfig = (tls: Partial<MqConnectionConfig>): MqConnectionConfig => ({
     id: initial?.id ?? createConnectionId(),
     name: name.trim() || meta.namePlaceholder,
     kind,
@@ -64,6 +119,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       : kind === 'kafka'
         ? { ssl }
         : {}),
+    // Kafka SASL 机制（仅在有用户名时生效；旧配置缺省为 plain）
+    ...(kind === 'kafka' ? { saslMechanism } : {}),
     // ActiveMQ 管理端口（Jolokia）：留空/非法值不写入，主进程自动降级为手工输入队列名
     ...(kind === 'activemq'
       ? {
@@ -71,7 +128,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
           adminPath: adminPath.trim() || undefined,
           adminSsl
         }
-      : {})
+      : {}),
+    ...tls
   });
 
   /** 测试连接：先确保驱动已下载 */
@@ -84,7 +142,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
     setTesting(true);
     setError(null);
     try {
-      const res = await window.yolen.testMq(buildConfig());
+      const res = await window.yolen.testMq(buildConfig(await buildTlsFields(false)));
       if (res.ok) showToast('连接成功');
       else setError(res.error ?? '连接失败');
     } catch (e) {
@@ -105,21 +163,23 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       return;
     }
     setError(null);
-    const config = buildConfig();
-    // 密码加密后存储（safeStorage，主进程连接时解密）；本次连接用明文配置；编辑模式留空时保留原密文
-    const password = config.password
-      ? await window.yolen.encryptSecret(config.password)
+    // 密码加密后存储（safeStorage，主进程连接时解密）；编辑模式留空时保留原密文
+    const storedPassword = password
+      ? await window.yolen.encryptSecret(password)
       : (initial?.password ?? '');
-    const saved = { ...config, password };
+    const tlsForPersist = await buildTlsFields(true);
+    const saved = buildConfig({ ...tlsForPersist, password: storedPassword });
     saveConnection(saved);
-    // 建立连接（失败不阻塞保存）
-    const res = await window.yolen.connectMq({ ...saved, password: config.password });
+    // 建立连接（失败不阻塞保存）：密码用明文（用户新输入的）或原密文，主进程统一解密
+    const res = await window.yolen.connectMq(
+      buildConfig({ ...(await buildTlsFields(false)), password: password || initial?.password })
+    );
     if (res.ok) {
-      setCurrentConnectionId(config.id);
-      onClose(config.id);
+      setCurrentConnectionId(saved.id);
+      onClose(saved.id);
     } else {
       setCurrentConnectionId(null);
-      onClose(config.id);
+      onClose(saved.id);
       showToast(`连接建立失败：${res.error ?? '未知错误'}`, 'error');
     }
   };
@@ -227,10 +287,18 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 </span>
               </label>
             </FormField>
-            <span className="settings-hint">
-              用户名/密码为可选：留空为无认证（PLAINTEXT）；填写后启用 SASL/PLAIN 认证（Confluent
-              Cloud 等托管 Kafka 必填）。
-            </span>
+            <FormField label="SASL 机制">
+              <Select
+                value={saslMechanism}
+                ariaLabel="SASL 机制"
+                options={KAFKA_SASL_MECHANISMS.map((m) => ({ value: m.value, label: m.label }))}
+                onChange={(v) => setSaslMechanism(v as KafkaSaslMechanism)}
+              />
+              <span className="settings-hint">
+                用户名留空时为无认证（PLAINTEXT），机制不生效；填写用户名后启用 SASL。企业集群
+                普遍禁用 PLAIN（凭据明文发送），生产环境建议 SCRAM-SHA-256 或 SCRAM-SHA-512。
+              </span>
+            </FormField>
           </>
         )}
         {kind === 'activemq' && (
@@ -276,6 +344,61 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 </span>
               </label>
             </FormField>
+          </>
+        )}
+
+        {/* ── TLS 证书校验（启用 TLS 后展开）：统一覆盖 Kafka/RabbitMQ 连接与 ActiveMQ 管理 API ── */}
+        {showTls && (
+          <>
+            <FormField label="TLS 证书校验">
+              <Select
+                value={tlsMode}
+                ariaLabel="TLS 证书校验策略"
+                options={[...TLS_MODE_OPTIONS]}
+                onChange={(v) => setTlsMode(v as TlsModeValue)}
+              />
+              <span className="settings-hint">
+                默认放行自签名证书（兼容内网自建集群）。填入自定义 CA 后自动转为严格校验—— 此时 CA
+                即信任锚，中间人无法再用任意自签证书冒充服务端。
+              </span>
+            </FormField>
+            <FormField label="自定义 CA 证书（PEM，可选）">
+              <textarea
+                className="text-input ssh-key-area"
+                value={tlsCa}
+                placeholder={
+                  initial?.tlsCa
+                    ? '已保存 CA 证书（留空保持不变）'
+                    : '-----BEGIN CERTIFICATE-----\n…'
+                }
+                spellCheck={false}
+                onChange={(e) => setTlsCa(e.target.value)}
+              />
+            </FormField>
+            <div className="setting-fields">
+              <FormField label="客户端证书（PEM，可选）">
+                <textarea
+                  className="text-input ssh-key-area"
+                  value={tlsClientCert}
+                  placeholder={
+                    initial?.tlsClientCert ? '已保存（留空保持不变）' : '服务端要求双向认证时填写'
+                  }
+                  spellCheck={false}
+                  onChange={(e) => setTlsClientCert(e.target.value)}
+                />
+              </FormField>
+              <FormField label="客户端私钥（PEM，可选）">
+                <textarea
+                  className="text-input ssh-key-area"
+                  value={tlsClientKey}
+                  placeholder={
+                    initial?.tlsClientKey ? '已保存（留空保持不变）' : '与客户端证书配对'
+                  }
+                  spellCheck={false}
+                  onChange={(e) => setTlsClientKey(e.target.value)}
+                />
+              </FormField>
+            </div>
           </>
         )}
 

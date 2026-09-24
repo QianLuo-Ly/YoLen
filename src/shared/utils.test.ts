@@ -7,6 +7,7 @@ import {
   messageOf,
   messageOfCause,
   quoteIdent,
+  resolveTlsMode,
   stripAnsi
 } from './utils';
 
@@ -72,6 +73,21 @@ describe('messageOf / joinRemotePath', () => {
   it('assertNever 抛出（穷尽性兜底：理论不可达，到达即分支脱节）', () => {
     expect(() => assertNever('x' as never)).toThrow('未处理的类型：x');
     expect(() => assertNever('x' as never, '自定义信息')).toThrow('自定义信息');
+  });
+});
+
+describe('resolveTlsMode（TLS 校验策略判定，db / mq / ssh 共用单一事实源）', () => {
+  it('显式选择优先于「是否提供 CA」', () => {
+    expect(resolveTlsMode('verify', false)).toBe('verify');
+    expect(resolveTlsMode('insecure', true)).toBe('insecure');
+    expect(resolveTlsMode('verify', true)).toBe('verify');
+    expect(resolveTlsMode('insecure', false)).toBe('insecure');
+  });
+  it('未设置 + 提供自定义 CA → verify（对齐 curl --cacert：用户已明确指定信任锚）', () => {
+    expect(resolveTlsMode(undefined, true)).toBe('verify');
+  });
+  it('未设置 + 无 CA → insecure（保持历史「启用 TLS 即放行自签名」行为，零回归）', () => {
+    expect(resolveTlsMode(undefined, false)).toBe('insecure');
   });
 });
 

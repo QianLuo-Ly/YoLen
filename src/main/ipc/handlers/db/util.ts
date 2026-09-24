@@ -1,6 +1,6 @@
-import { BrowserWindow, safeStorage } from 'electron';
-import { ENC_PREFIX } from '@shared/utils';
+import { type WebContents } from 'electron';
 import {
+  DB_TLS_CERT_KINDS,
   IpcChannels,
   type DbConnectionConfig,
   type DbKind,
@@ -9,24 +9,28 @@ import {
 } from '@shared/types';
 import { DB_DRIVERS } from '../../../drivers/registry';
 import { loadDriverModule } from '../../../drivers/loader';
+import { broadcastToAll } from '../../lifecycle';
+import { resolveSecret } from '../../secret';
+import { resolveTlsOptions, tlsOptionsFingerprint } from '../../tls';
+
+/**
+ * 该连接配置的 TLS 摘要（连接池幂等比较用）。
+ * 支持自定义证书的类型取自共享能力清单 DB_TLS_CERT_KINDS（渲染层表单展示同源，
+ * 否则会出现「表单能填、主进程不生效」的静默失效）；不支持的证书类型返回空串。
+ */
+export function dbTlsFingerprint(config: DbConnectionConfig): string {
+  if (!DB_TLS_CERT_KINDS.has(config.kind)) return '';
+  return tlsOptionsFingerprint(resolveTlsOptions(config, config.ssl));
+}
 
 /**
  * 数据库连接生命周期工具：连接池 / 密码解密 / 断开 / 广播 / 驱动加载。
  * 纯函数已拆出：错误脱敏与类型提示在 errors.ts，结果序列化与归一化在 serialize.ts。
  */
 
-/** 解析连接密码：加密存储的值（enc: 前缀）解密为明文，否则原样返回 */
-export function resolvePassword(password: string): string {
-  if (password.startsWith(ENC_PREFIX)) {
-    try {
-      return safeStorage.decryptString(Buffer.from(password.slice(ENC_PREFIX.length), 'base64'));
-    } catch {
-      // 解密失败（换机器/系统密钥变更）：抛明确错误，绝不把密文原文当密码发给驱动
-      throw new Error('凭据解密失败（系统密钥已变更？），请重新保存连接密码');
-    }
-  }
-  return password;
-}
+/** 解析连接密码：加密存储的值（`enc:` 前缀）在主进程内解密，绝不把密文当密码发给驱动。
+ *  实现与其他模块共用 src/main/ipc/secret.ts（此前 db / mq / ssh 三份实现已出现漂移） */
+export const resolvePassword = resolveSecret;
 
 export interface ActiveConnection {
   kind: DbKind;
@@ -38,6 +42,12 @@ export interface ActiveConnection {
   database?: string;
   /** 是否启用 SSL（PostgreSQL 建连时生效；编辑连接后幂等比较用） */
   ssl?: boolean;
+  /**
+   * TLS 配置摘要（tlsOptionsFingerprint；不含明文证书）。
+   * 校验策略或证书变更后同样必须重建连接，否则旧连接会继续按旧策略工作——
+   * 用户「改了 CA 却仍报证书错误」正是这类静默不一致的典型症状。
+   */
+  tlsFingerprint?: string;
   close: () => Promise<void>;
   /** 活性探测：重连/复用前验证连接真实可用（未实现则视为可用） */
   ping?: () => Promise<void>;
@@ -82,6 +92,31 @@ export const connections = new Map<string, ActiveConnection>();
 export const connecting = new Map<string, Promise<void>>();
 
 /**
+ * 连接归属：连接 id → 发起该连接的渲染上下文。
+ * ActiveConnection 由 9 个适配器在 createConnection 内构造，加 owner 字段要改一整排签名，
+ * 故用并列映射维护归属，与 connections 同生命周期（断开/建连失败时同步摘除）。
+ * 用途：渲染上下文失效（关窗 / 整页刷新 / 渲染进程崩溃）时按归属回收 ——
+ * 此前 DB 连接只在 before-quit 关闭，macOS 关窗不退出应用时连接池会挂着无人认领，
+ * 刷新页面更隐蔽（渲染层 store 镜像被清空，主进程连接还活着）。
+ */
+const connectionOwners = new Map<string, WebContents>();
+
+/** 登记连接归属（建连成功时调用；同一 id 被其它窗口重连时覆盖为新窗口） */
+export function bindConnectionOwner(id: string, owner: WebContents | undefined): void {
+  if (owner) connectionOwners.set(id, owner);
+  else connectionOwners.delete(id);
+}
+
+/** 该渲染上下文发起且仍在线的连接 id（供渲染上下文失效时按归属回收） */
+export function connectionIdsOwnedBy(owner: WebContents): string[] {
+  const ids: string[] = [];
+  for (const [id, entryOwner] of connectionOwners) {
+    if (entryOwner === owner) ids.push(id);
+  }
+  return ids;
+}
+
+/**
  * 驱动统一管理（见 src/main/drivers/）：
  * 点击「下载驱动」→ 从官方 npm registry 安装官方驱动包（DB_DRIVERS 仅维护官方包名 + 版本范围）；
  * 加载 → createRequire 直接加载官方包（依赖随包安装到 userData/drivers/node_modules）。
@@ -96,6 +131,7 @@ export async function disconnect(id: string): Promise<void> {
   const conn = connections.get(id);
   if (conn) {
     connections.delete(id);
+    connectionOwners.delete(id);
     // 连接池变化推送到渲染层：服务端掉线/主动断开后，侧栏状态点实时熄灭（杜绝假活）
     broadcastConnectedIds();
     try {
@@ -108,13 +144,13 @@ export async function disconnect(id: string): Promise<void> {
 
 /** 广播「已建立连接池」变化到渲染层（连接建立/断开/掉线后调用；负载为当前在线连接 id 列表） */
 export function broadcastConnectedIds(): void {
-  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send(IpcChannels.DB_CONNECTED_CHANGED, [...connections.keys()]);
-  }
+  broadcastToAll(IpcChannels.DB_CONNECTED_CHANGED, [...connections.keys()]);
 }
 
 export function buildConnectOptions(config: DbConnectionConfig) {
+  // databases 允许缺省（validate.ts 的 checkConnectConfig 接受 undefined/null）：
+  // 直接取 [0] 会抛 TypeError，缺省/空数组时不指定默认库即可
+  const defaultDatabase = Array.isArray(config.databases) ? config.databases[0] : undefined;
   return {
     host: config.host,
     port: config.port,
@@ -122,7 +158,7 @@ export function buildConnectOptions(config: DbConnectionConfig) {
     // 加密存储的密码在此解密
     password: resolvePassword(config.password),
     // 以选定的第一个数据库作为连接默认库（表查询可跨库，不受此限制）
-    database: config.databases[0] ?? undefined
+    database: defaultDatabase ?? undefined
   };
 }
 

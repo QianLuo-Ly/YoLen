@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { DbKind } from '@shared/types';
-import { extractTableRefs, tableRef } from '../components/sql';
+import { extractTableRefs, tableRef } from '../components/sql/sql';
 
 interface TableFilterOptions {
   kind: DbKind;

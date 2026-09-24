@@ -145,6 +145,32 @@ describe('checkConnectConfig', () => {
     expect(checkConnectConfig({ ...validMysql, ssl: 'yes' })).toBe('SSL 配置类型不合法');
     expect(checkConnectConfig({ ...validMysql, ssl: true })).toBeNull();
   });
+  it('TLS 扩展字段（校验策略 + CA / 客户端证书 / 客户端私钥）', () => {
+    // 完整合法组合：严格校验 + CA + mTLS
+    expect(
+      checkConnectConfig({
+        ...validMysql,
+        ssl: true,
+        tlsMode: 'verify',
+        tlsCa: 'enc:CA==',
+        tlsClientCert: 'enc:CERT==',
+        tlsClientKey: 'enc:KEY=='
+      })
+    ).toBeNull();
+    // 策略白名单
+    expect(checkConnectConfig({ ...validMysql, ssl: true, tlsMode: 'strict' })).toBe(
+      '不支持的 TLS 校验策略：strict'
+    );
+    // 类型与长度
+    expect(checkConnectConfig({ ...validMysql, ssl: true, tlsCa: 42 })).toBe('CA 证书类型不合法');
+    expect(checkConnectConfig({ ...validMysql, ssl: true, tlsClientKey: 42 })).toBe(
+      '客户端私钥类型不合法'
+    );
+    // 未启用 SSL 也照样校验结构（入口拦截，与是否生效无关）
+    expect(checkConnectConfig({ ...validMysql, ssl: false, tlsMode: 'nope' })).toBe(
+      '不支持的 TLS 校验策略：nope'
+    );
+  });
 });
 
 describe('checkMongoPayload', () => {
