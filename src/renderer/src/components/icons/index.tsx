@@ -392,6 +392,15 @@ export function SendIcon(props: IconProps) {
   );
 }
 
+/** 停止（中断正在执行的查询） */
+export function StopIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
+    </Svg>
+  );
+}
+
 /** Kubernetes（官方 logo 图形，currentColor 填充，随主题与活动栏统一） */
 export function K8sIcon(props: IconProps) {
   return (
@@ -468,6 +477,42 @@ export function InfoIcon(props: IconProps) {
       <circle cx="8" cy="8" r="5.5" />
       <path d="M8 7.5V11" />
       <circle cx="8" cy="5.2" r="0.8" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+/** 消费组（两个成员节点 + 肩线，Kafka 消费组视图） */
+export function GroupIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="5.2" cy="5" r="2.2" />
+      <circle cx="10.8" cy="5" r="2.2" />
+      <path d="M2 13c0-1.9 1.4-3.1 3.2-3.1S8.4 11.1 8.4 13" />
+      <path d="M7.6 13c0-1.9 1.4-3.1 3.2-3.1S14 11.1 14 13" />
+    </Svg>
+  );
+}
+
+/** Cookie（曲奇圆饼 + 碎点，API 客户端 Cookie jar） */
+export function CookieIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M13.6 8.4A5.6 5.6 0 1 1 7.6 2.4a2 2 0 0 0 2.4 2.6 2 2 0 0 0 3.6 3.4z" />
+      <circle cx="6" cy="7" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="8.6" cy="10.4" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="5.4" cy="10.8" r="0.55" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+/** OpenAPI 导入（文档 + 尖括号） */
+export function OpenApiIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 1.8h5l3 3v9.4H4z" />
+      <path d="M9 1.8v3.2h3" />
+      <path d="M6.6 9.2L5.4 10.6l1.2 1.4" />
+      <path d="M9.4 9.2l1.2 1.4-1.2 1.4" />
     </Svg>
   );
 }

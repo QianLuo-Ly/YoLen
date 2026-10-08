@@ -26,6 +26,7 @@ import { friendlyDbError } from './errors';
 import { createConnection } from './conn';
 import { registerDbMetaHandlers } from './meta';
 import { registerDbOpsHandlers } from './ops';
+import { registerDbImportHandlers } from './import';
 import { checkConnectConfig, checkId } from './validate';
 
 const DECRYPT_ALLOWED_KEYS = new Set([
@@ -129,6 +130,8 @@ export function registerDatabaseHandlers(): void {
           hostMatch &&
           existing.port === config.port &&
           existing.user === config.user &&
+          // SSH 隧道是连接级配置：用户改了隧道选择（换/去掉）后必须重建，否则会复用旧隧道地址
+          (existing.sshConnId ?? '') === (config.sshConnId?.trim() ?? '') &&
           // SSL 是连接级配置（建连时生效）：PG/MSSQL/ClickHouse/MySQL（HTTPS URL/证书策略）变更后必须重建；其余类型无该配置恒相等
           (existing.ssl ?? false) === Boolean(config.ssl) &&
           // TLS 校验策略/证书链同样是连接级配置：变更后必须重建，否则旧连接继续按旧策略工作
@@ -205,6 +208,9 @@ export function registerDatabaseHandlers(): void {
 
   // —— 执行类（SQL 查询 / MongoDB / Elasticsearch 写操作） ——
   registerDbOpsHandlers();
+
+  // —— 数据导入（CSV / Excel 分批写入） ——
+  registerDbImportHandlers();
 
   // —— 敏感字符串加解密（safeStorage：Windows DPAPI / macOS Keychain / Linux keyring） ——
   // 通用安全通道：db / ssh / mq / api 的凭据加密统一走这里（不按模块分通道，避免跨模块依赖）

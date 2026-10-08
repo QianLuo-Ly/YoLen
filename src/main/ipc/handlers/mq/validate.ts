@@ -1,4 +1,4 @@
-import { isKafkaSaslMechanism, MQ_KINDS, type MqKind } from '@shared/types';
+import { isKafkaSaslMechanism, MQ_KINDS, type MqKind, type MqOffsetResetMode } from '@shared/types';
 import { checkTlsFields } from '../../tlsValidate';
 
 /**
@@ -21,6 +21,10 @@ const PASSWORD_MAX = 1_400_000;
 const DEST_MAX = 255;
 /** 拉取条数上限（对齐 mq/index.ts 既有钳制 1~500） */
 const TAIL_COUNT_MAX = 500;
+/** Kafka 主题名上限（broker 侧规定；与驱动层共用同一份规则） */
+const KAFKA_TOPIC_MAX = 249;
+/** Kafka 消费组 id 上限（Kafka 无硬性上限，按 §5.2 模板 253 约束） */
+const GROUP_ID_MAX = 253;
 
 /** 名称类参数校验（非空 + 长度上限） */
 export function checkName(value: unknown, field: string, max = NAME_MAX): string | null {
@@ -156,4 +160,57 @@ export function checkBindingParams(
       ? `路由键超长（上限 ${DEST_MAX} 字符）`
       : null);
   return err;
+}
+
+// ── Kafka 消费组（列表 / 详情 / 位点重置）参数校验 ──────────────────
+
+/** Kafka 主题名约束（broker 侧规定）：仅字母/数字/点/下划线/连字符，且不能是 "." 或 ".." */
+const KAFKA_TOPIC_RE = /^[a-zA-Z0-9._-]+$/;
+
+/** Kafka 主题名校验（类型 / 非空 / 长度 / 字符集）；消费者位点重置等 handler 复用，避免与驱动层规则漂移 */
+export function checkKafkaTopicName(value: unknown): string | null {
+  if (typeof value !== 'string') return '主题名类型不合法';
+  const n = value.trim();
+  if (!n) return '主题名不能为空';
+  if (n.length > KAFKA_TOPIC_MAX) return `主题名长度不能超过 ${KAFKA_TOPIC_MAX} 个字符`;
+  if (!KAFKA_TOPIC_RE.test(n) || n === '.' || n === '..') {
+    return '主题名仅允许字母、数字、点、下划线、连字符（且不能为 . 或 ..）';
+  }
+  return null;
+}
+
+/**
+ * 消费组 id 校验：类型 / 非空 / 长度 / 不含控制字符。
+ * 组名允许空格、中文等可打印字符（真实组名形态多样），仅拒绝控制字符（防日志与展示注入）。
+ */
+export function checkConsumerGroupId(value: unknown): string | null {
+  if (typeof value !== 'string') return '消费组 id 类型不合法';
+  if (!value.trim()) return '消费组 id 不能为空';
+  if (value.length > GROUP_ID_MAX) return `消费组 id 超长（上限 ${GROUP_ID_MAX} 字符）`;
+  // 控制字符（含换行/制表/转义）会污染日志与展示：逐码点判定（避免正则的 no-control-regex 告警）
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return '消费组 id 含非法控制字符';
+  }
+  return null;
+}
+
+/** 位点重置模式白名单（单一事实源，与共享类型 MqOffsetResetMode 对齐） */
+export const OFFSET_RESET_MODES = new Set<MqOffsetResetMode>(['earliest', 'latest', 'offset']);
+
+/** 位点重置模式校验（白名单） */
+export function checkOffsetResetMode(value: unknown): string | null {
+  if (typeof value !== 'string' || !OFFSET_RESET_MODES.has(value as MqOffsetResetMode)) {
+    return `不支持的位点重置模式：${String(value)}`;
+  }
+  return null;
+}
+
+/** 重置位点校验（mode=offset 时必填）：须为非负整数（并防 NaN / 非整数 / 超出安全整数范围） */
+export function checkResetOffset(value: unknown): string | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '位点必须为数字';
+  if (!Number.isInteger(value)) return '位点必须为整数';
+  if (value < 0) return '位点不能为负数';
+  if (value > Number.MAX_SAFE_INTEGER) return '位点超出范围';
+  return null;
 }

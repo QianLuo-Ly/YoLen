@@ -7,7 +7,14 @@ import {
   type AppInfo,
   type TitleBarThemeColors
 } from '@shared/types';
-import { exportApiRequest, importApiRequest, sendApiRequest } from './handlers/api';
+import {
+  exportApiRequest,
+  importApiRequest,
+  pickApiTextFile,
+  sendApiRequest
+} from './handlers/api';
+import { registerApiCookieHandlers } from './handlers/apiCookies';
+import { registerApiScriptHandlers } from './handlers/apiScript';
 import { registerWebSocketHandlers } from './handlers/websocket';
 import { registerSseHandlers } from './handlers/sse';
 import { registerDatabaseHandlers } from './handlers/db';
@@ -16,6 +23,7 @@ import { registerStoreHandlers } from './handlers/store';
 import { registerMqHandlers } from './handlers/mq';
 import { registerK8sHandlers } from './handlers/k8s';
 import { getBackground, removeBackground, saveBackground } from './handlers/bg';
+import { exportConfigBundle, pickConfigFileText } from './handlers/config';
 import { checkUpdate, downloadUpdate, installUpdate, openUpdatePage } from './handlers/updater';
 import { installIpcTrustGuard } from './trust';
 import { installQuitCleanup } from './lifecycle';
@@ -84,6 +92,10 @@ export function registerIpcHandlers(): void {
   );
   ipcMain.handle(IpcChannels.API_EXPORT_REQUEST, (_event, data: unknown) => exportApiRequest(data));
   ipcMain.handle(IpcChannels.API_IMPORT_REQUEST, () => importApiRequest());
+  // 选择文本文件（OpenAPI/Swagger 导入；解析在渲染层）+ Cookie jar + 前置/后置脚本沙箱
+  ipcMain.handle(IpcChannels.API_PICK_TEXT_FILE, () => pickApiTextFile());
+  registerApiCookieHandlers();
+  registerApiScriptHandlers();
   registerWebSocketHandlers();
   registerSseHandlers();
   registerDatabaseHandlers();
@@ -99,6 +111,15 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IpcChannels.BG_SAVE, (_event, dataUrl: string) => saveBackground(dataUrl));
   ipcMain.handle(IpcChannels.BG_REMOVE, () => removeBackground());
   ipcMain.handle(IpcChannels.BG_GET, () => getBackground());
+  // 配置迁移的文件层：导出（保存对话框 + 原子写）/ 导入（打开对话框 + 大小上限后读取）。
+  // 入参类型为 unknown：导出包外形由 configValidate.validateExportBundle 按 §5.2 校验，
+  // 不信任渲染层送来的形状（与 API_SEND_REQUEST 同处理方式）
+  ipcMain.handle(IpcChannels.CONFIG_EXPORT_ALL, (event, bundle: unknown) =>
+    exportConfigBundle(BrowserWindow.fromWebContents(event.sender), bundle)
+  );
+  ipcMain.handle(IpcChannels.CONFIG_IMPORT_FILE, (event) =>
+    pickConfigFileText(BrowserWindow.fromWebContents(event.sender))
+  );
   // 检查更新（Gitee version.json 比对）与打开下载页（仅 http/https）
   ipcMain.handle(IpcChannels.APP_CHECK_UPDATE, () => checkUpdate());
   ipcMain.handle(IpcChannels.APP_OPEN_UPDATE_PAGE, (_event, url: string) => openUpdatePage(url));

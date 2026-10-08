@@ -8,10 +8,12 @@ import { formatDateTime } from '@/utils/format';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import { MqBrandIcon } from '@/components/ui/brand/MqBrandIcon';
+import { GroupIcon, MqIcon } from '@/components/icons';
 import { MqDestList } from './MqDestList';
 import { MqSendForm } from './MqSendForm';
 import { MqBindingsPanel } from './MqBindingsPanel';
 import { MqCreateDestModals } from './MqCreateDestModals';
+import { MqConsumerGroups } from './MqConsumerGroups';
 import { MqMessageBody } from './MqMessageBody';
 import { formatMessageBody } from './mqFormat';
 
@@ -59,6 +61,8 @@ export function MqPanel({ connection }: Props) {
     type: 'queue' | 'exchange';
     name: string;
   } | null>(null);
+  // 视图切换（仅 Kafka 展示）：消息收发 / 消费组
+  const [view, setView] = useState<'messages' | 'consumers'>('messages');
 
   /** 进入面板时仅同步已有连接状态，不自动发起连接：需用户手动点击「连接」按钮（避免误连/无效探测） */
   useEffect(() => {
@@ -82,6 +86,7 @@ export function MqPanel({ connection }: Props) {
         setConnecting(false);
         setDestinations([]);
         setSelected(null);
+        setView('messages');
         setListError('连接已断开（服务端关闭/心跳超时），请重新连接');
         if (getCurrentConnectionId() === connection.id) setCurrentConnectionId(null);
       }
@@ -327,6 +332,7 @@ export function MqPanel({ connection }: Props) {
     setCurrentConnectionId(null);
     setDestinations([]);
     setMessages([]);
+    setView('messages');
   };
 
   /** 手动连接（首次进入 / 断线重连共用：不自动连接，由用户点击触发） */
@@ -372,8 +378,28 @@ export function MqPanel({ connection }: Props) {
       {connecting && <div className="db-error info">正在连接 {connection.name}…</div>}
       {listError && <div className="db-error">{listError}</div>}
 
+      {/* 视图切换（仅 Kafka 展示：消息收发 / 消费组） */}
+      {connected && connection.kind === 'kafka' && (
+        <div className="mq-view-switch">
+          <button
+            className={view === 'messages' ? 'active' : ''}
+            onClick={() => setView('messages')}
+          >
+            <MqIcon size={14} />
+            消息
+          </button>
+          <button
+            className={view === 'consumers' ? 'active' : ''}
+            onClick={() => setView('consumers')}
+          >
+            <GroupIcon size={14} />
+            消费组
+          </button>
+        </div>
+      )}
+
       {/* 资源操作工具栏（与数据库表数据视图同风格：透明图标按钮 + hover 提示） */}
-      {connected && (
+      {connected && view === 'messages' && (
         <MqDestList
           destinations={destinations}
           loadingList={loadingList}
@@ -399,8 +425,13 @@ export function MqPanel({ connection }: Props) {
         />
       )}
 
+      {/* 消费组视图（仅 Kafka） */}
+      {connected && view === 'consumers' && connection.kind === 'kafka' && (
+        <MqConsumerGroups connectionId={connection.id} />
+      )}
+
       {/* 消息区 */}
-      {connected && (
+      {connected && view === 'messages' && (
         <div className="mq-body">
           <div className="mq-toolbar">
             <input

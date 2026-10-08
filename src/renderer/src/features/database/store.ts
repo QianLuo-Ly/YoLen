@@ -309,6 +309,8 @@ export function createBlankConfig(
     password: '',
     databases: [],
     filePath: meta.fileBased ? '' : undefined,
+    // SSH 隧道默认不使用（空 = 直连；文件型数据库无隧道概念）
+    sshConnId: undefined,
     ...init
   };
 }

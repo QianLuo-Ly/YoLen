@@ -9,6 +9,8 @@ interface MongoFindCursor {
   skip(n: number): MongoFindCursor;
   limit(n: number): MongoFindCursor;
   toArray(): Promise<Record<string, unknown>[]>;
+  /** 关闭游标（服务端随之中止本次查询；取消长查询用） */
+  close(): Promise<void>;
 }
 
 /** 创建 MongoDB 连接：query 为 JSON 过滤器（params[0] = "db|collection"） */
@@ -77,6 +79,8 @@ export async function createMongoConnection(config: DbConnectionConfig): Promise
     }
     return filter;
   };
+  /** 当前查询游标：取消长查询用（每次查询新建，settle 后按引用清理） */
+  let activeCursor: MongoFindCursor | null = null;
   return {
     kind: 'mongodb',
     host: config.host,
@@ -96,14 +100,22 @@ export async function createMongoConnection(config: DbConnectionConfig): Promise
       // 分页：每页 500，多取 1 条探测是否还有更多
       const offset = options?.offset ?? 0;
       const limit = 500;
-      const docs = await client
+      const cursor = client
         .db(dbName)
         .collection(collection)
         .find(filter)
         .maxTimeMS(30_000)
         .skip(offset)
-        .limit(limit + 1)
-        .toArray();
+        .limit(limit + 1);
+      // 登记当前游标：cancelQuery 通过它中止查询（同一连接串行执行，单槽位足够）
+      activeCursor = cursor;
+      let docs: Record<string, unknown>[];
+      try {
+        docs = await cursor.toArray();
+      } finally {
+        // 按引用比对清理：前一次查询的 finally 不得抹掉后一次登记的游标
+        if (activeCursor === cursor) activeCursor = null;
+      }
       const hasMore = docs.length > limit;
       const page = docs.slice(0, limit);
       // 文档归一化：顶层字段并集为列
@@ -124,6 +136,15 @@ export async function createMongoConnection(config: DbConnectionConfig): Promise
         rowCount: page.length,
         hasMore
       };
+    },
+    /**
+     * 取消当前查询：关闭游标（服务端随之中止该查询），连接保持可用。
+     * MongoDB 没有语句级 kill，关闭游标是驱动提供的唯一中断手段。
+     */
+    cancelQuery: async () => {
+      const cursor = activeCursor;
+      if (!cursor) throw new Error('当前没有正在执行的查询');
+      await cursor.close();
     },
     listDatabases: async () => {
       // admin() 是 Db 的方法（mongodb 驱动），MongoClient 无此方法

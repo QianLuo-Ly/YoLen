@@ -6,9 +6,13 @@ import {
   IpcChannels,
   type MqBinding,
   type MqConnectionConfig,
+  type MqConsumerGroup,
+  type MqConsumerGroupDetail,
   type MqDeleteResult,
   type MqKind,
+  type MqOffsetResetMode,
   type MqPublishResult,
+  type MqResetOffsetsResult,
   type MqTailResult
 } from '@shared/types';
 import {
@@ -21,14 +25,19 @@ import {
 } from './util';
 import { connectMq, disconnectMq, testMqConnection } from './service';
 import { validateBindingParams, validateDestName, validateExchangeType } from './rabbitAdmin';
+import { friendlyConsumerGroupError, MAX_CONSUMER_GROUPS } from './consumerGroup';
 import {
   checkBody,
   checkBindingParams,
   checkConnectConfig,
+  checkConsumerGroupId,
   checkDestName,
   checkId,
+  checkKafkaTopicName,
+  checkOffsetResetMode,
   checkOptionalNumber,
   checkOptionalString,
+  checkResetOffset,
   checkTailCount
 } from './validate';
 
@@ -453,6 +462,95 @@ export function registerMqHandlers(): void {
         return { ok: true };
       } catch (error) {
         return { ok: false, error: safeString(error) ?? '删除交换机失败' };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IpcChannels.MQ_LIST_CONSUMER_GROUPS,
+    async (
+      event,
+      id: string
+    ): Promise<{ ok: boolean; groups?: MqConsumerGroup[]; truncated?: boolean; error?: string }> => {
+      requireTrusted(event);
+      const err = checkId(id);
+      if (err) return { ok: false, error: err };
+      const driver = connections.get(id);
+      if (!driver) return { ok: false, error: '连接未建立' };
+      if (!driver.listConsumerGroups) {
+        return { ok: false, error: '当前消息队列类型不支持查看消费组（仅 Kafka 支持）' };
+      }
+      try {
+        const res = await withMqTimeout(
+          () => driver.listConsumerGroups!(MAX_CONSUMER_GROUPS),
+          '读取消费组超时：连接可能已断开，请重新连接'
+        );
+        return { ok: true, groups: res.groups, truncated: res.truncated };
+      } catch (error) {
+        return { ok: false, error: friendlyConsumerGroupError(error) };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IpcChannels.MQ_DESCRIBE_CONSUMER_GROUP,
+    async (
+      event,
+      id: string,
+      groupId: string
+    ): Promise<{ ok: boolean; detail?: MqConsumerGroupDetail; error?: string }> => {
+      requireTrusted(event);
+      const err = checkId(id) ?? checkConsumerGroupId(groupId);
+      if (err) return { ok: false, error: err };
+      const driver = connections.get(id);
+      if (!driver) return { ok: false, error: '连接未建立' };
+      if (!driver.describeConsumerGroup) {
+        return { ok: false, error: '当前消息队列类型不支持查看消费组详情（仅 Kafka 支持）' };
+      }
+      try {
+        const detail = await withMqTimeout(
+          () => driver.describeConsumerGroup!(groupId),
+          '读取消费组详情超时：连接可能已断开，请重新连接'
+        );
+        return { ok: true, detail };
+      } catch (error) {
+        return { ok: false, error: friendlyConsumerGroupError(error) };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IpcChannels.MQ_RESET_OFFSETS,
+    async (
+      event,
+      id: string,
+      groupId: string,
+      topic: string,
+      mode: MqOffsetResetMode,
+      offset?: number
+    ): Promise<MqResetOffsetsResult> => {
+      requireTrusted(event);
+      // §5.2 五项校验：id / groupId / topic（类型+长度+字符集）/ mode 白名单 / offset 非负整数
+      const err =
+        checkId(id) ??
+        checkConsumerGroupId(groupId) ??
+        checkKafkaTopicName(topic) ??
+        checkOffsetResetMode(mode) ??
+        (mode === 'offset' ? checkResetOffset(offset) : null);
+      if (err) return { ok: false, error: err };
+      const driver = connections.get(id);
+      if (!driver) return { ok: false, error: '连接未建立' };
+      if (!driver.resetOffsets) {
+        return { ok: false, error: '当前消息队列类型不支持重置位点（仅 Kafka 支持）' };
+      }
+      try {
+        const partitions = await withMqTimeout(
+          () => driver.resetOffsets!(groupId, topic, mode, offset),
+          '重置位点超时：连接可能已断开，请重新连接'
+        );
+        return { ok: true, partitions };
+      } catch (error) {
+        return { ok: false, error: friendlyConsumerGroupError(error) };
       }
     }
   );

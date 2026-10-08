@@ -173,4 +173,70 @@ export interface ApiRequestItem extends ApiRequestData {
   collectionId?: string;
   /** 断言列表（发送后自动校验） */
   tests?: ApiAssertion[];
+  /** 前置脚本（发送前执行；可读取/写入变量，可改写请求） */
+  preScript?: string;
+  /** 后置脚本（收到响应后执行；可提取字段写入变量） */
+  postScript?: string;
+  /** 响应字段提取规则（声明式提取，可视化编辑；与后置脚本互补） */
+  extract?: ApiExtractRule[];
+}
+
+/** 响应字段提取规则：把响应中的某个值写入变量，供后续请求以 {{变量名}} 引用 */
+export interface ApiExtractRule {
+  id: string;
+  /** 取值来源 */
+  source: 'body' | 'header';
+  /** 取值路径：body 用点号路径（如 data.token），header 用头名 */
+  path: string;
+  /** 写入的变量名 */
+  variable: string;
+  enabled: boolean;
+}
+
+/** 脚本执行阶段：pre=请求前；post=响应后 */
+export type ApiScriptPhase = 'pre' | 'post';
+
+/** 脚本执行输入（脚本在主进程 node:vm 沙箱执行，渲染层只传数据） */
+export interface ApiScriptInput {
+  phase: ApiScriptPhase;
+  /** 脚本源码 */
+  code: string;
+  /** 当前可用变量（脚本可增删改） */
+  variables: EnvVar[];
+  /** 请求快照（仅 pre 阶段提供；脚本可通过 pm.request 改写） */
+  request?: ApiRequestData;
+  /** 响应快照（仅 post 阶段提供，只读） */
+  response?: {
+    status: number;
+    statusText: string;
+    headers: Record<string, string>;
+    bodyText: string;
+  };
+}
+
+/** 脚本执行结果 */
+export interface ApiScriptResult {
+  ok: boolean;
+  /** 执行后的变量集合（含脚本新增/修改的） */
+  variables: EnvVar[];
+  /** 前置脚本改写后的请求（仅 pre 阶段，且脚本确有改动时返回） */
+  request?: ApiRequestData;
+  /** console 输出（便于在 UI 里调试脚本） */
+  logs: string[];
+  error?: string;
+}
+
+/** Cookie jar 条目（主进程按域名维护，发送时自动回填） */
+export interface ApiCookie {
+  domain: string;
+  path: string;
+  name: string;
+  /** 值（渲染层展示时脱敏，不回显明文） */
+  value: string;
+  /** 仅 HTTPS 发送 */
+  secure?: boolean;
+  /** 禁止脚本读取（仅作标记，主进程行为一致） */
+  httpOnly?: boolean;
+  /** 过期时间（ms；未设置 = 会话 Cookie，应用退出即失效） */
+  expires?: number;
 }

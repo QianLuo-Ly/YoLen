@@ -16,6 +16,8 @@ import { DriverStatusRow } from '@/components/ui/driver/DriverStatusRow';
 import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { useDriverStatus } from '@/hooks/useDriverStatus';
 import { parseConnectionString } from '@/utils/connectionString';
+// SSH 连接列表：走 terminal 模块的公共入口（其内部明确要求「其他模块一律走本入口，禁止直接 import 内部 store」）
+import { loadSshConnections } from '@/features/terminal';
 import {
   createBlankConfig,
   DEFAULT_PORTS,
@@ -63,6 +65,11 @@ export function NewConnectionModal({ onClose, initial }: Props) {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   // 连接串导入（JDBC / redis:// / mongodb:// / http(s)://，粘贴自动触发）
   const [connStr, setConnStr] = useState('');
+  // 已保存的 SSH 连接（隧道候选；只读，来自 terminal 模块公共入口）。
+  // 懒初始化读取一次即可（localStorage 同步读取，无需 effect + setState 的级联渲染）
+  const [sshConnections] = useState<{ id: string; name: string }[]>(() =>
+    loadSshConnections().map((c) => ({ id: c.id, name: c.name || `${c.user}@${c.host}` }))
+  );
 
   // 驱动安装状态（挂载查询 + 下载，逻辑与 mq 表单共用 useDriverStatus）
   // listDbDrivers 返回已安装 kind 列表，适配为统一的 {kind, installed} 契约
@@ -427,6 +434,25 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 </div>
               </>
             )}
+            {/* SSH 隧道：经已保存的 SSH 连接转发到数据库主机（跳板机访问内网库）。
+                仅非文件型类型展示；连接需先在终端模块建立，否则连接时会给出明确提示 */}
+            <FormField label="SSH 隧道（可选）">
+              <Select
+                value={config.sshConnId ?? ''}
+                ariaLabel="SSH 隧道"
+                onChange={(v) => update({ sshConnId: v || undefined })}
+                options={[
+                  {
+                    value: '',
+                    label: sshConnections.length ? '不使用' : '不使用（暂无已保存的 SSH 连接）'
+                  },
+                  ...sshConnections.map((c) => ({ value: c.id, label: c.name }))
+                ]}
+              />
+              <span className="settings-hint">
+                经该 SSH 连接转发到数据库主机，用于跳板机访问内网库（需先在终端模块连接该主机）。
+              </span>
+            </FormField>
           </>
         )}
 

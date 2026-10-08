@@ -14,6 +14,30 @@ export type DbKind =
   | 'clickhouse'
   | 'sqlite';
 
+/**
+ * 支持中断正在执行查询的数据库类型（渲染层据此决定是否展示「取消」按钮）。
+ *
+ * 未列入的两类不是遗漏，而是硬限制：
+ * - `sqlite`：sql.js 为同步 WASM 执行，查询期间主进程事件循环被独占，连中断指令都收不到；
+ * - `redis`：ioredis 无单命令撤销能力，只能断开整条连接（会连带丢掉排队中的命令），
+ *   收益与副作用不成比例。
+ *
+ * 其余类型的实现方式：PG / MySQL 协议族另开一条临时连接下发取消命令
+ * （pg_cancel_backend / KILL QUERY）；SQL Server / Oracle / ClickHouse / Elasticsearch / MongoDB
+ * 均使用驱动原生取消能力。
+ */
+export const CANCELABLE_DB_KINDS = new Set<DbKind>([
+  'mysql',
+  'mariadb',
+  'doris',
+  'postgres',
+  'oracle',
+  'mongodb',
+  'es',
+  'mssql',
+  'clickhouse'
+]);
+
 /** 数据库类型元数据（连接表单 / 驱动下载 / 默认端口，主进程与渲染层共用） */
 export interface DbKindMeta {
   kind: DbKind;
@@ -243,6 +267,13 @@ export interface DbConnectionConfig extends TlsConfigFields {
   ssl?: boolean;
   /** 文件型数据库路径（SQLite：连接配置核心字段，代替 host/port） */
   filePath?: string;
+  /**
+   * 经哪个 SSH 连接建立隧道（存 SSH 连接 id，不内联凭据）。
+   * 设置后连接会先在本机起一条到 host:port 的本地转发，再让驱动连本地端口，
+   * 使「只能过跳板机访问的内网库」无需在外部另开隧道即可使用。
+   * @see shared/types/terminal.ts 的 SshForwardRule
+   */
+  sshConnId?: string;
 }
 
 /** 连接测试 / 建立连接的结果 */
@@ -352,6 +383,11 @@ export interface DbQueryResult {
   rowCount: number;
   durationMs: number;
   error?: string;
+  /**
+   * 本次查询是否由用户中断（ok 为 false 且此标记为 true 时，error 为「查询已取消」提示文案）。
+   * 与真正的失败区分开：渲染层据此显示中性提示而非红色错误。
+   */
+  cancelled?: boolean;
   /** 是否还有更多数据（MongoDB/ES 分页时由主进程判断） */
   hasMore?: boolean;
   /** ES 聚合（aggs）桶结果：DSL 含 aggs 时透传展示，避免静默丢弃 */
@@ -367,6 +403,13 @@ export interface DbQueryOptions {
    * 其余类型忽略。
    */
   sessionId?: string;
+  /**
+   * 取消标识（IPC 层字段，驱动忽略）：标记本次查询由哪个界面发起，
+   * 取消时按它精确定位——同一连接上可能同时跑着不同视图的查询，
+   * 没有它就只能取消队首，会误伤其它视图的查询。
+   * 约定形如 `console:<控制台 id>` / `table:<连接 id>:<库>:<表>`。
+   */
+  cancelKey?: string;
 }
 
 /**
@@ -619,4 +662,44 @@ export const DB_KIND_CAPABILITIES: Record<DbKind, DbKindCapabilities> = {
 /** 按类型取能力矩阵（防御性回退到 MySQL：与 dbKindMeta 的未匹配回退语义一致） */
 export function dbKindCapabilities(kind: DbKind): DbKindCapabilities {
   return DB_KIND_CAPABILITIES[kind] ?? DB_KIND_CAPABILITIES.mysql;
+}
+
+/** 导入时的列映射（源文件列 → 目标表列） */
+export interface DbImportColumnMapping {
+  /** 源文件表头列名 */
+  source: string;
+  /** 目标表列名；空串表示忽略该列 */
+  target: string;
+}
+
+/**
+ * 数据导入请求。
+ *
+ * 行数据在渲染层解析（CSV/Excel 都在渲染层完成），主进程只负责分批写入——
+ * 这样既避免把整个文件内容经 IPC 传递，也避免逐行 IPC 往返。
+ * 单次请求的行数与字节数上限见 db/validate.ts。
+ */
+export interface DbImportRequest {
+  connectionId: string;
+  database?: string;
+  schema?: string;
+  table: string;
+  /** 列映射（顺序即 INSERT 的列顺序；target 为空的映射会被忽略） */
+  mappings: DbImportColumnMapping[];
+  /** 行数据（每行元素按 mappings 顺序对应；未提供值的列用 null） */
+  rows: string[][];
+  /** append=追加写入；truncate=先清空目标表再写入 */
+  mode: 'append' | 'truncate';
+  /** 每批写入行数（主进程会 clamp 到安全范围） */
+  batchSize?: number;
+}
+
+/** 数据导入结果 */
+export interface DbImportResult {
+  ok: boolean;
+  /** 成功写入的行数 */
+  inserted: number;
+  /** 失败时已写入的行数（用于提示用户数据可能部分落库） */
+  done?: number;
+  error?: string;
 }

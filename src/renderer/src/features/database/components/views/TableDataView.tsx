@@ -3,6 +3,7 @@ import { dbKindMeta, type DbFieldInfo, type DbQueryResult } from '@shared/types'
 import { ResultTable, type RowAction } from '../table/ResultTable';
 import { DdlModal } from '../modals/DdlModal';
 import { ExportModal } from '../modals/ExportModal';
+import { ImportTableModal } from '../modals/ImportTableModal';
 import { TableDataViewFilter } from './TableDataViewFilter';
 import { TableDataViewToolbar } from './TableDataViewToolbar';
 import {
@@ -20,6 +21,8 @@ import { useTableFilter } from '../../hooks/useTableFilter';
 import { createAndOpenApiRequest } from '@/features/api-client/index';
 import { TABLE_COMMENT_EVENT } from '@/features/types';
 import { ensureConnected, loadConnection } from '../../store';
+import { useQueryCancel } from '../../hooks/useQueryCancel';
+import { showToast } from '@/utils/toast';
 interface Props {
   connectionId: string;
   database: string;
@@ -63,19 +66,34 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   const [ddlLoading, setDdlLoading] = useState(false);
   // 导出弹窗
   const [exportOpen, setExportOpen] = useState(false);
+  // 导入弹窗（CSV / Excel → 分批写入）
+  const [importOpen, setImportOpen] = useState(false);
   // 复制反馈提示（短暂显示后自动消失）
   const [notice, setNotice] = useState<string | null>(null);
   // 初始是否已连接：查询主进程真实连接状态（避免切换标签时误判未连接而重复自动连接）
   const [ready, setReady] = useState(false);
+  // 首屏加载（区别于刷新/加载更多）：三处查询任一进行中都算「运行中」，据此展示中断入口
+  const [initialLoading, setInitialLoading] = useState(false);
 
   const connection = loadConnection(connectionId);
   const kind = connection?.kind ?? 'mysql';
 
+  // 查询中断（可中断性由连接类型决定：SQLite 同步执行 / Redis 无单命令撤销，不展示入口）。
+  // owner 用表视图标识：同一连接可能同时跑着 SQL 控制台的查询，取消必须对准本视图发起的那条
+  const queryOwner = `table:${connectionId}:${database}:${schema}:${table}`;
+  const { canCancel, cancel: cancelQuery } = useQueryCancel(
+    connectionId,
+    connection?.kind,
+    queryOwner
+  );
+  /** 任一查询进行中：刷新 / 加载更多已有各自状态，此处并入首屏加载 */
+  const running = initialLoading || refreshing || loadingMore;
+
   const query = useCallback(
     async (sql: string) => {
-      return window.yolen.queryDb(connectionId, sql);
+      return window.yolen.queryDb(connectionId, sql, undefined, { cancelKey: queryOwner });
     },
-    [connectionId]
+    [connectionId, queryOwner]
   );
 
   // DataGrip 两段式筛选（WHERE/ORDER BY）由 useTableFilter 管理（hooks/useTableFilter.ts）
@@ -139,31 +157,40 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     let cancelled = false;
     // 新代际：使飞行中的「加载更多」结果作废，避免拼接错位
     loadGenRef.current += 1;
-    // 多查 1 行探测是否还有更多（hasMore = 返回行数 > TABLE_PAGE_SIZE，避免恰好满页时多一次加载）
-    query(
-      buildSelectSql(
-        kind,
-        database,
-        table,
-        schema,
-        sort,
-        0,
-        tableFilter.filter,
-        tableFilter.sqlOrderBy,
-        PAGE_QUERY_LIMIT
-      )
-    )
-      .then((res) => {
+    const loadFirstPage = async () => {
+      setInitialLoading(true);
+      try {
+        // 多查 1 行探测是否还有更多（hasMore = 返回行数 > TABLE_PAGE_SIZE，避免恰好满页时多一次加载）
+        const res = await query(
+          buildSelectSql(
+            kind,
+            database,
+            table,
+            schema,
+            sort,
+            0,
+            tableFilter.filter,
+            tableFilter.sqlOrderBy,
+            PAGE_QUERY_LIMIT
+          )
+        );
         if (cancelled) return;
         const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
         setResult({ ...res, rows, rowCount: rows.length });
-        setError(res.ok ? null : (res.error ?? '查询失败'));
+        // 被用户中断不算失败：保留上一次的数据展示，不弹红色错误
+        setError(res.ok || res.cancelled ? null : (res.error ?? '查询失败'));
         setHasMore(res.ok && res.rows.length > TABLE_PAGE_SIZE);
         setOffset(0);
-      })
-      .catch((e) => {
+      } catch (e) {
         if (!cancelled) setError(String(e));
-      });
+      } finally {
+        if (!cancelled) setInitialLoading(false);
+      }
+    };
+    // 微任务调度：规避 effect 内同步 setState 级联渲染（set-state-in-effect，与 SqlConsoleView 自动连接同法）
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadFirstPage();
+    });
     return () => {
       cancelled = true;
     };
@@ -272,7 +299,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       );
       const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
       setResult({ ...res, rows, rowCount: rows.length });
-      setError(res.ok ? null : (res.error ?? '查询失败'));
+      // 被用户中断不算失败：保留已有数据，不弹红色错误
+      setError(res.ok || res.cancelled ? null : (res.error ?? '查询失败'));
       setHasMore(res.ok && res.rows.length > TABLE_PAGE_SIZE);
       setOffset(0);
       setSelectedRows(new Set());
@@ -280,6 +308,13 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       setRefreshing(false);
     }
   }, [query, kind, database, table, schema, sort, tableFilter.filter, tableFilter.sqlOrderBy]);
+
+  /** 中断当前查询：数据保持中断前的状态，不视为失败 */
+  const handleCancel = async () => {
+    const res = await cancelQuery();
+    if (res.ok) showToast('已中断查询');
+    else showToast(res.error ?? '取消失败', 'error');
+  };
 
   /** 主键列（按主键顺序）；无主键返回 undefined */
   const primaryCols = useCallback((): string[] | undefined => {
@@ -337,7 +372,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         );
         setHasMore(res.rows.length > TABLE_PAGE_SIZE);
         setOffset(next);
-      } else {
+      } else if (!res.cancelled) {
+        // 被用户中断不算失败：保留已加载的数据，不弹错误
         setError(res.error ?? '加载更多失败');
       }
     } catch (e) {
@@ -480,6 +516,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       {/* 功能按钮栏：透明工具条，图标按钮，分组分隔（Toolbar 组件统一尺寸） */}
       <TableDataViewToolbar
         refreshing={refreshing}
+        running={running}
+        canCancel={canCancel}
         ready={ready}
         committing={editing.committing}
         pendingCount={editing.pendingCount}
@@ -487,6 +525,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         ddlLoading={ddlLoading}
         hasResult={result !== null}
         onRefresh={() => void handleRefresh()}
+        onCancel={() => void handleCancel()}
         onInsert={() => {
           setError(null);
           editing.beginInsert();
@@ -500,6 +539,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         onRollback={editing.handleRollback}
         onOpenDdl={() => void handleOpenDdl()}
         onExport={() => setExportOpen(true)}
+        onImport={() => setImportOpen(true)}
         onCopySql={() => void handleCopySql()}
         onToApi={handleToApi}
         canApi={!dbKindMeta(kind).fileBased}
@@ -601,6 +641,18 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
           sql={ddl?.sql ?? ''}
           error={ddl?.error}
           onClose={() => setDdlOpen(false)}
+        />
+      )}
+
+      {importOpen && (
+        <ImportTableModal
+          connectionId={connectionId}
+          database={database}
+          schema={schema}
+          table={table}
+          kind={kind}
+          onImported={() => void handleRefresh()}
+          onClose={() => setImportOpen(false)}
         />
       )}
     </div>

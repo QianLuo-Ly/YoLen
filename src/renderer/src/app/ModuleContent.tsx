@@ -13,10 +13,14 @@ import { TableIcon } from '@/components/icons';
 
 // 数据库视图组件按需加载（打开表标签/控制台时才下载对应代码）
 const TableDataView = lazy(() =>
-  import('@/features/database/components/views/TableDataView').then((m) => ({ default: m.TableDataView }))
+  import('@/features/database/components/views/TableDataView').then((m) => ({
+    default: m.TableDataView
+  }))
 );
 const RedisKeyView = lazy(() =>
-  import('@/features/database/components/views/RedisKeyView').then((m) => ({ default: m.RedisKeyView }))
+  import('@/features/database/components/views/RedisKeyView').then((m) => ({
+    default: m.RedisKeyView
+  }))
 );
 const DocCollectionView = lazy(() =>
   import('@/features/database/components/views/DocCollectionView').then((m) => ({
@@ -147,6 +151,7 @@ export default function ModuleContent({
             database={activeTab.database || undefined}
             schema={activeTab.schema || undefined}
             consoleId={activeTab.id}
+            initialSql={activeTab.initialSql}
           />
         </section>
       </ViewSuspense>

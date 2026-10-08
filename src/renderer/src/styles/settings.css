@@ -661,3 +661,136 @@
   line-height: 1.5;
   word-break: break-all;
 }
+
+/* ===== 配置迁移（导出 / 导入）===== */
+
+/* 「包含凭据」勾选行：复用 cleanup-check 的方形勾选样式 */
+.config-transfer-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.config-transfer-check-label {
+  font-size: 14px;
+  color: var(--fg-bright);
+}
+
+/* 说明 / 提示文字（较 settings-desc 更小、更紧凑） */
+.config-transfer-note {
+  font-size: 12px;
+  color: var(--fg-dim);
+  line-height: 1.7;
+  margin-top: 6px;
+}
+
+/* 操作区（按钮 + 文件名） */
+.config-transfer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.config-transfer-file {
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 手动选择格式 */
+.config-transfer-chooser {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 预览 / 确认区 */
+.config-transfer-preview {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+}
+
+.config-transfer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.config-transfer-row-label {
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+.config-transfer-row-value {
+  font-size: 13px;
+  color: var(--fg-bright);
+}
+
+/* 各模块导入条数统计 */
+.config-transfer-summary {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--fg);
+}
+
+/* 结果框：成功 / 中性（取消） */
+.config-transfer-result {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  line-height: 1.7;
+  word-break: break-all;
+  user-select: text;
+}
+
+.config-transfer-result.is-ok {
+  color: var(--success-strong, var(--success));
+  background: var(--success-dim);
+  border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+}
+
+.config-transfer-result.is-info {
+  color: var(--fg-dim);
+  background: var(--bg-soft, transparent);
+  border: 1px solid var(--border);
+}
+
+.config-transfer-result-title {
+  display: block;
+  color: var(--fg-bright);
+  margin-bottom: 2px;
+}
+
+.config-transfer-path {
+  font-family: var(--font-mono);
+  color: var(--fg-bright);
+  word-break: break-all;
+}
+
+/* 非致命警告（明文凭据 / 跳过特性等） */
+.config-transfer-warn {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--warning);
+  background: var(--warning-dim, color-mix(in srgb, var(--warning) 12%, transparent));
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+  word-break: break-word;
+}

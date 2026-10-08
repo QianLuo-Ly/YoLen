@@ -30,11 +30,14 @@ export async function createMysqlConnection(config: DbConnectionConfig): Promise
       on: (ev: string, fn: (err: Error) => void) => void;
       /** mysql2 连接状态（'closed' 表示连接已失效，服务端断开/网络错误后） */
       state?: string;
+      /** 服务端连接线程 ID（取消查询时作为 KILL QUERY 的入参） */
+      threadId?: number;
     }>;
   };
   // TLS 校验策略与证书链统一解析（未配置 = 放行自签名，兼容云端强制 SSL 的实例；配置 CA 后严格校验）
   const tlsOptions = resolveTlsOptions(config, config.ssl);
-  const conn = await driver.createConnection({
+  // 连接参数留一份：取消查询要另开一条临时连接下发 KILL QUERY，需复用同一套凭据与 TLS 配置
+  const connectOptions = {
     ...buildConnectOptions(config),
     connectTimeout: 10_000,
     // 连接字符集 utf8mb4：完整支持中文/emoji 等 4 字节字符（mysql2 默认 utf8mb3，插入 emoji 会报错或乱码）
@@ -46,7 +49,8 @@ export async function createMysqlConnection(config: DbConnectionConfig): Promise
     bigNumberStrings: true,
     // SSL：配置开启后启用（自签名证书放行，兼容云端强制 SSL 的 MySQL/MariaDB/Doris 实例）
     ...(tlsOptions ? { ssl: tlsOptions } : {})
-  });
+  };
+  const conn = await driver.createConnection(connectOptions);
   // 先建连接对象再挂错误监听：监听内需要 active 自身引用做身份守卫（见下）
   const active: ActiveConnection = {
     kind: config.kind,
@@ -81,6 +85,26 @@ export async function createMysqlConnection(config: DbConnectionConfig): Promise
           void disconnect(config.id);
         }
         throw error;
+      }
+    },
+    /**
+     * 取消当前查询：MySQL 协议族（含 MariaDB / Doris）不支持客户端侧中断，
+     * 另开一条临时连接执行 `KILL QUERY <threadId>`。
+     *
+     * 用 KILL QUERY（只杀当前语句）而非 KILL CONNECTION：后者会把连接一起废掉，
+     * 用户取消后还得重连才能继续查——取消查询不该以牺牲连接为代价。
+     */
+    cancelQuery: async () => {
+      const threadId = Math.trunc(Number(conn.threadId));
+      if (!Number.isFinite(threadId) || threadId <= 0) {
+        throw new Error('未能获取连接线程 ID，无法中断（请稍后重试）');
+      }
+      const killer = await driver.createConnection(connectOptions);
+      try {
+        // threadId 已收敛为整数，拼接无注入面
+        await killer.query(`KILL QUERY ${threadId}`);
+      } finally {
+        await killer.end().catch(() => undefined);
       }
     }
   };

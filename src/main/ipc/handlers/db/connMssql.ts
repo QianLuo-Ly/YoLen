@@ -16,6 +16,8 @@ interface MssqlRequest {
     recordset?: MssqlRecordset | null;
     rowsAffected?: number[];
   }>;
+  /** 中断该请求（mssql 原生能力，连接池保持可用） */
+  cancel(): void;
 }
 
 /**
@@ -64,6 +66,8 @@ export async function createMssqlConnection(config: DbConnectionConfig): Promise
   pool.on('error', (err: Error) => {
     console.error(`[mssql] 连接池错误（${config.name ?? config.host}）:`, err?.message ?? err);
   });
+  // 当前执行中的请求：供 cancelQuery 中断（同一连接串行执行，单槽位足够）
+  let activeRequest: MssqlRequest | null = null;
   return {
     kind: 'mssql',
     host: config.host,
@@ -83,29 +87,42 @@ export async function createMssqlConnection(config: DbConnectionConfig): Promise
           req = req.input(`p${i}`, p);
         });
       }
-      const result = await req.query(sqlStr);
-      // mssql：SELECT 返回 recordset（行集，0 行时为空数组），其他返回 rowsAffected。
-      // 0 行 SELECT 也走归一化：行内无键时从驱动提供的 columns 元数据取列名，保住列头
-      // （与 mysql/pg 一致：即使无数据也能看到列结构，而非 fields:[]）
-      if (Array.isArray(result.recordset)) {
-        const rows = result.recordset;
-        const keys = new Set<string>();
-        rows.forEach((r) => Object.keys(r).forEach((k) => keys.add(k)));
-        if (result.recordset.columns) {
-          Object.keys(result.recordset.columns).forEach((k) => keys.add(k));
+      // 登记当前请求：cancelQuery 通过它下发中断（同一连接串行执行，单槽位足够）
+      activeRequest = req;
+      try {
+        const result = await req.query(sqlStr);
+        // mssql：SELECT 返回 recordset（行集，0 行时为空数组），其他返回 rowsAffected。
+        // 0 行 SELECT 也走归一化：行内无键时从驱动提供的 columns 元数据取列名，保住列头
+        // （与 mysql/pg 一致：即使无数据也能看到列结构，而非 fields:[]）
+        if (Array.isArray(result.recordset)) {
+          const rows = result.recordset;
+          const keys = new Set<string>();
+          rows.forEach((r) => Object.keys(r).forEach((k) => keys.add(k)));
+          if (result.recordset.columns) {
+            Object.keys(result.recordset.columns).forEach((k) => keys.add(k));
+          }
+          return normalizeRows(rows, [...keys]);
         }
-        return normalizeRows(rows, [...keys]);
+        return {
+          fields: [],
+          rows: [],
+          // 批处理（控制台前置 USE [db]; 的同一请求）rowsAffected 为逐语句数组，
+          // 取末条才是用户语句的影响行数（USE 自身计 0）
+          rowCount: (() => {
+            const ra = result.rowsAffected;
+            return ra && ra.length > 0 ? (ra[ra.length - 1] ?? 0) : 0;
+          })()
+        };
+      } finally {
+        // 按引用比对清理：前一次查询的 finally 不得抹掉后一次登记的请求
+        if (activeRequest === req) activeRequest = null;
       }
-      return {
-        fields: [],
-        rows: [],
-        // 批处理（控制台前置 USE [db]; 的同一请求）rowsAffected 为逐语句数组，
-        // 取末条才是用户语句的影响行数（USE 自身计 0）
-        rowCount: (() => {
-          const ra = result.rowsAffected;
-          return ra && ra.length > 0 ? (ra[ra.length - 1] ?? 0) : 0;
-        })()
-      };
+    },
+    /** 取消当前查询：mssql 原生支持请求级取消，只中断该请求、连接池保持可用 */
+    cancelQuery: async () => {
+      const req = activeRequest;
+      if (!req) throw new Error('当前没有正在执行的查询');
+      req.cancel();
     },
     listDatabases: async () => {
       const r = await pool

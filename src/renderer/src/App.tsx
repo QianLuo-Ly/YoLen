@@ -1,12 +1,15 @@
 import { Suspense, useEffect, useRef, useState, type CSSProperties } from 'react';
 import TopNav from './app/TopNav';
 import Sidebar from './app/Sidebar';
+import { CommandPalette } from './app/CommandPalette';
+import { buildCommandEntries } from './app/commandEntries';
 import { Toasts } from './components/ui/Toasts';
 import { DriverDownloadModal } from './components/ui/driver/DriverDownloadModal';
 import ModuleContent from './app/ModuleContent';
 import { MODULES } from './features';
 import { showToast } from './utils/toast';
 import { registerApiModuleLinks } from './features/api-client/utils/link';
+import { registerDatabaseModuleLinks } from './features/database/utils/link';
 import { persistLocal } from './utils/persist';
 import {
   BG_CHANGED_EVENT,
@@ -24,9 +27,25 @@ export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleKey>('terminal');
   const [selectedId, setSelectedId] = useState<string | null>(MODULES[0].items[0]?.id ?? null);
   const [newDialogOpen, setNewDialogOpen] = useState(false);
+  /** 全局搜索面板（Ctrl+K / ⌘K） */
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   // 跨模块联动注册：终端日志「复现为 API 请求」→ API 模块消费
   useEffect(() => registerApiModuleLinks(), []);
+
+  // 跨模块联动注册：终端日志「用该值查库」→ 数据库模块消费（选连接 + 预填 SQL 的控制台）
+  useEffect(() => registerDatabaseModuleLinks(), []);
+
+  // 全局搜索唤起：Ctrl+K / ⌘K 开合（再按一次收起，符合命令面板的通用习惯）
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      setPaletteOpen((open) => !open);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // 启动静默检查更新：24h 内不重复请求；有新版本仅 toast 轻提示（不弹窗打扰）。
   // 网络失败静默（不记录时间，下次启动重试）；完整状态展示在「设置 → 关于」页
@@ -125,7 +144,7 @@ export default function App() {
         connId,
         typeof detail === 'string'
           ? undefined
-          : { database: detail.database, schema: detail.schema }
+          : { database: detail.database, schema: detail.schema, initialSql: detail.initialSql }
       );
     };
     window.addEventListener(OPEN_SQL_CONSOLE_EVENT, onOpenConsole);
@@ -191,6 +210,33 @@ export default function App() {
     setSelectedId(id);
     // 终端：点击侧栏连接 = 打开/激活该连接的会话标签（多会话）
     if (activeModule === 'terminal') openSshTab(id);
+  };
+
+  /**
+   * 全局搜索跳转：与侧栏点击同语义，但模块与条目一次性给定，
+   * 不能复用 handleModuleSelect / handleItemSelect —— 后者依赖 activeModule 的当前值（异步 state，跳转时尚未更新）。
+   */
+  const handleCommandNavigate = (key: ModuleKey, itemId?: string) => {
+    setActiveModule(key);
+    setNewDialogOpen(false);
+    if (itemId) {
+      setSelectedId(itemId);
+      // 终端模块的条目即会话：选中同时打开/激活该连接标签
+      if (key === 'terminal') openSshTab(itemId);
+      return;
+    }
+    const mod = MODULES.find((m) => m.key === key);
+    const firstId = mod?.getDynamicItems?.()?.[0]?.id ?? mod?.items[0]?.id ?? null;
+    // 终端：无已打开会话时自动打开首个连接（与侧栏切换行为一致）
+    if (key === 'terminal' && sshTabsRef.current.length === 0 && firstId) openSshTab(firstId);
+    setSelectedId(firstId);
+  };
+
+  /** 全局搜索激活已打开的表/控制台标签：先切到数据库模块再激活标签 */
+  const handleCommandActivateTab = (tabId: string) => {
+    setActiveModule('database');
+    setNewDialogOpen(false);
+    handleActivateTab(tabId);
   };
 
   const handleNew = () => {
@@ -273,6 +319,19 @@ export default function App() {
       )}
       <Toasts />
       <DriverDownloadModal />
+      {/* 全局搜索：仅在打开时挂载（组件内部状态天然随开关重置，条目在打开时取一次快照） */}
+      {paletteOpen && (
+        <CommandPalette
+          getEntries={() =>
+            buildCommandEntries({
+              onNavigate: handleCommandNavigate,
+              onActivateTableTab: handleCommandActivateTab,
+              tabs
+            })
+          }
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -23,7 +23,20 @@ export interface ReproduceApiPayload {
   name?: string;
 }
 
-/** 打开 SQL 控制台：在数据库模块新建一个控制台标签（detail: { connId, database?, schema? }） */
+/** 跨模块联动：终端日志「用该值查库」→ 数据库模块打开预填 SQL 的控制台（detail: QueryDbFromLogPayload） */
+export const QUERY_DB_FROM_LOG_EVENT = 'yolen:query-db-from-log';
+
+/** 终端日志「用该值查库」的载荷（由终端模块派发，数据库模块消费并构造起步 SQL） */
+export interface QueryDbFromLogPayload {
+  /** 从日志行提取的定位值 */
+  value: string;
+  /** 日志行原文（放进 SQL 注释，便于回溯这条查询的来处） */
+  source?: string;
+  /** 日志所在 SSH 连接的主机名：用于优先选中指向同一台机器的数据库连接 */
+  sshHost?: string;
+}
+
+/** 打开 SQL 控制台：在数据库模块新建一个控制台标签（detail: { connId, database?, schema?, initialSql? }） */
 export const OPEN_SQL_CONSOLE_EVENT = 'yolen:open-sql-console';
 
 /** 打开 SQL 控制台的载荷：connectionId 为连接 id；database/schema 为右键绑定的库/schema（可缺省） */
@@ -31,6 +44,8 @@ export interface OpenSqlConsolePayload {
   connId: string;
   database?: string;
   schema?: string;
+  /** 新建时预填进控制台编辑器的 SQL（仅在建标签那一刻 seed 一次，之后用户可自由编辑） */
+  initialSql?: string;
 }
 
 /** 连接被删除事件：App 据此清理指向已删连接的表标签（detail: 连接 id） */
@@ -55,6 +70,8 @@ export interface TableTab {
   kind?: DbKind;
   /** 标签类型：'table'（数据表，默认）| 'console'（SQL 控制台，无表名） */
   type?: 'table' | 'console';
+  /** 控制台预填 SQL（仅在该标签创建时 seed 编辑器一次；表标签不适用） */
+  initialSql?: string;
 }
 
 /**

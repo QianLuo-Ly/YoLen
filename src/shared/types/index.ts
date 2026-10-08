@@ -9,4 +9,5 @@ export * from './db';
 export * from './terminal';
 export * from './mq';
 export * from './k8s';
+export * from './config-transfer';
 export * from './preload';

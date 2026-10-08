@@ -32,6 +32,14 @@ export const IpcChannels = {
   API_EXPORT_REQUEST: 'api:export-request',
   /** 从 JSON 文件导入请求（打开对话框） */
   API_IMPORT_REQUEST: 'api:import-request',
+  /** 列出 Cookie jar（按域名分组，主进程维护） */
+  API_LIST_COOKIES: 'api:list-cookies',
+  /** 清空 Cookie jar（可按域名；不传域名则清空全部） */
+  API_CLEAR_COOKIES: 'api:clear-cookies',
+  /** 执行前置/后置脚本（主进程 node:vm 沙箱，带超时与无 require） */
+  API_RUN_SCRIPT: 'api:run-script',
+  /** 选择文本文件并返回其内容（OpenAPI YAML/JSON 导入；解析在渲染层完成） */
+  API_PICK_TEXT_FILE: 'api:pick-text-file',
   /** 建立 WebSocket 连接（主进程维护连接，规避浏览器限制） */
   WS_CONNECT: 'ws:connect',
   /** 通过已建立的 WebSocket 发送消息 */
@@ -84,6 +92,10 @@ export const IpcChannels = {
   DB_ES_WRITE: 'db:es-write',
   /** 在已连接的数据库上执行 SQL */
   DB_QUERY: 'db:query',
+  /** 中断该连接上正在执行的查询（不支持中断的类型返回明确错误，见 CANCELABLE_DB_KINDS） */
+  DB_CANCEL_QUERY: 'db:cancel-query',
+  /** 批量导入行数据到表（CSV/Excel 导入向导；主进程分批写入，避免逐行 IPC） */
+  DB_IMPORT_ROWS: 'db:import-rows',
   /** 加密敏感字符串（safeStorage；通用安全通道，供 db/ssh/mq/api 凭据共用） */
   SECURITY_ENCRYPT_SECRET: 'security:encrypt-secret',
   /** 解密敏感字符串（key 为存储用途白名单，防越权还原） */
@@ -136,6 +148,12 @@ export const IpcChannels = {
   SFTP_READ_TEXT: 'sftp:read-text',
   /** SFTP：保存文本文件内容 */
   SFTP_WRITE_TEXT: 'sftp:write-text',
+  /** 启动端口转发（本地 -L / 远程 -R / 动态 -D）；返回实际绑定端口（0 端口时由系统分配） */
+  SSH_FORWARD_START: 'ssh:forward-start',
+  /** 停止端口转发（按规则 id） */
+  SSH_FORWARD_STOP: 'ssh:forward-stop',
+  /** 列出当前活跃的端口转发（可按连接过滤） */
+  SSH_FORWARD_LIST: 'ssh:forward-list',
   /** 测试消息队列连接 */
   MQ_TEST: 'mq:test',
   /** 下载消息队列驱动（用户点击触发；从官方 npm registry 下载） */
@@ -172,6 +190,12 @@ export const IpcChannels = {
   MQ_CREATE_EXCHANGE: 'mq:create-exchange',
   /** 删除交换机（仅 RabbitMQ 支持） */
   MQ_DELETE_EXCHANGE: 'mq:delete-exchange',
+  /** 列出消费组（仅 Kafka 支持） */
+  MQ_LIST_CONSUMER_GROUPS: 'mq:list-consumer-groups',
+  /** 查看消费组详情：成员、各分区位点与堆积量（仅 Kafka 支持） */
+  MQ_DESCRIBE_CONSUMER_GROUP: 'mq:describe-consumer-group',
+  /** 重置消费组位点（仅 Kafka 支持；危险操作，调用方须二次确认） */
+  MQ_RESET_OFFSETS: 'mq:reset-offsets',
   /** MQ 事件推送（连接被服务端断开等，主进程 → 渲染层） */
   MQ_EVENT: 'mq:event',
   /** 下载 Kubernetes 驱动（用户点击触发；从官方 npm registry 下载） */
@@ -201,7 +225,11 @@ export const IpcChannels = {
   /** 移除内容区背景图片 */
   BG_REMOVE: 'bg:remove',
   /** 读取当前背景图片 URL（无则 null） */
-  BG_GET: 'bg:get'
+  BG_GET: 'bg:get',
+  /** 导出全部配置为单个 JSON 文件（保存对话框；凭据按密文导出） */
+  CONFIG_EXPORT_ALL: 'config:export-all',
+  /** 选择并读取配置文件内容（导入；解析与写入由渲染层完成） */
+  CONFIG_IMPORT_FILE: 'config:import-file'
 } as const;
 
 /** 应用信息：运行时信息 + 应用版本 */

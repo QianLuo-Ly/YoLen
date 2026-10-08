@@ -240,3 +240,58 @@ export interface MqEvent {
   type: 'closed';
   time: number;
 }
+
+/** 消费组概览（仅 Kafka） */
+export interface MqConsumerGroup {
+  groupId: string;
+  /** 组状态（Stable / Empty / PreparingRebalance… 原样透出，不翻译以免丢失信息） */
+  state: string;
+  /** 协议类型（consumer / connect…） */
+  protocolType: string;
+  /** 成员数 */
+  members: number;
+  /** 该组订阅的主题 */
+  topics: string[];
+}
+
+/** 单个分区的消费位点与堆积（仅 Kafka） */
+export interface MqPartitionLag {
+  topic: string;
+  partition: number;
+  /** 已提交位点（null = 该分区无提交） */
+  currentOffset: number | null;
+  /** 分区末端位点（下一条待写入的位置） */
+  logEndOffset: number;
+  /** 堆积量 = 末端位点 - 已提交位点（无提交时按末端位点计） */
+  lag: number;
+}
+
+/** 消费组成员（仅 Kafka） */
+export interface MqConsumerGroupMember {
+  memberId: string;
+  clientId: string;
+  clientHost: string;
+  /** 分配到的分区（形如 topic-0） */
+  assignments: string[];
+}
+
+/** 消费组详情（仅 Kafka） */
+export interface MqConsumerGroupDetail {
+  groupId: string;
+  state: string;
+  members: MqConsumerGroupMember[];
+  partitions: MqPartitionLag[];
+  /** 合计堆积量 */
+  totalLag: number;
+}
+
+/** 位点重置模式：earliest=重置到最早；latest=跳到最新；offset=指定偏移 */
+export type MqOffsetResetMode = 'earliest' | 'latest' | 'offset';
+
+/** 位点重置结果（仅 Kafka） */
+export interface MqResetOffsetsResult {
+  ok: boolean;
+  /** 受影响的分区数 */
+  partitions?: number;
+  error?: string;
+}

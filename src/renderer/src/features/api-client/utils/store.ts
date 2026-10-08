@@ -107,6 +107,18 @@ export function saveRequest(request: ApiRequestItem): void {
   persist(upsertItem(readAll(), withRequestDefaults(request)));
 }
 
+/**
+ * 批量新增请求（一次持久化）。
+ * 用于 OpenAPI 批量导入：逐条 saveRequest 会触发 N 次加密 + 写盘 + 事件广播（写放大，§5.5），
+ * 故合并为一次读-改-写。
+ */
+export function saveRequests(requests: ApiRequestItem[]): void {
+  if (requests.length === 0) return;
+  let list = readAll();
+  for (const request of requests) list = upsertItem(list, withRequestDefaults(request));
+  persist(list);
+}
+
 /** 删除请求，完成后通知订阅者 */
 export function deleteRequest(id: string): void {
   persist(readAll().filter((r) => r.id !== id));

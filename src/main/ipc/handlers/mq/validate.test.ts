@@ -3,10 +3,14 @@ import {
   checkBindingParams,
   checkBody,
   checkConnectConfig,
+  checkConsumerGroupId,
   checkDestName,
   checkId,
+  checkKafkaTopicName,
+  checkOffsetResetMode,
   checkOptionalNumber,
   checkPort,
+  checkResetOffset,
   checkTailCount
 } from './validate';
 
@@ -219,5 +223,73 @@ describe('checkConnectConfig：TLS 扩展字段', () => {
     expect(checkConnectConfig({ ...validConfig(), ssl: false, tlsMode: 'nope' })).toBe(
       '不支持的 TLS 校验策略：nope'
     );
+  });
+});
+
+describe('checkKafkaTopicName（Kafka 主题名）', () => {
+  it('合法主题名通过', () => {
+    expect(checkKafkaTopicName('order.events')).toBeNull();
+    expect(checkKafkaTopicName('a_b-c.d')).toBeNull();
+    expect(checkKafkaTopicName('a'.repeat(249))).toBeNull();
+  });
+
+  it('类型 / 空值 / 超长 / 字符集 / "." ".." 拒绝', () => {
+    expect(checkKafkaTopicName(42)).toContain('类型不合法');
+    expect(checkKafkaTopicName('')).toContain('不能为空');
+    expect(checkKafkaTopicName('   ')).toContain('不能为空');
+    expect(checkKafkaTopicName('a'.repeat(250))).toContain('不能超过');
+    expect(checkKafkaTopicName('bad topic')).toContain('仅允许');
+    expect(checkKafkaTopicName('bad/slash')).toContain('仅允许');
+    expect(checkKafkaTopicName('.')).toContain('仅允许');
+    expect(checkKafkaTopicName('..')).toContain('仅允许');
+  });
+});
+
+describe('checkConsumerGroupId（消费组 id）', () => {
+  it('合法（含空格 / 中文等可打印字符）通过', () => {
+    expect(checkConsumerGroupId('my-group')).toBeNull();
+    expect(checkConsumerGroupId('order consumer')).toBeNull();
+    expect(checkConsumerGroupId('消费组-1')).toBeNull();
+    expect(checkConsumerGroupId('a'.repeat(253))).toBeNull();
+  });
+
+  it('类型 / 空值 / 超长 / 控制字符拒绝', () => {
+    expect(checkConsumerGroupId(42)).toContain('类型不合法');
+    expect(checkConsumerGroupId('')).toContain('不能为空');
+    expect(checkConsumerGroupId('   ')).toContain('不能为空');
+    expect(checkConsumerGroupId('a'.repeat(254))).toContain('超长');
+    expect(checkConsumerGroupId('bad\u0000group')).toContain('控制字符');
+    expect(checkConsumerGroupId('bad\ngroup')).toContain('控制字符');
+  });
+});
+
+describe('checkOffsetResetMode（位点重置模式白名单）', () => {
+  it('earliest / latest / offset 通过', () => {
+    expect(checkOffsetResetMode('earliest')).toBeNull();
+    expect(checkOffsetResetMode('latest')).toBeNull();
+    expect(checkOffsetResetMode('offset')).toBeNull();
+  });
+
+  it('白名单外的模式 / 非字符串拒绝', () => {
+    expect(checkOffsetResetMode('beginning')).toContain('不支持');
+    expect(checkOffsetResetMode('')).toContain('不支持');
+    expect(checkOffsetResetMode(0)).toContain('不支持');
+    expect(checkOffsetResetMode(undefined)).toContain('不支持');
+  });
+});
+
+describe('checkResetOffset（重置位点）', () => {
+  it('非负整数通过', () => {
+    expect(checkResetOffset(0)).toBeNull();
+    expect(checkResetOffset(1000)).toBeNull();
+  });
+
+  it('负数 / 小数 / 非数字 / NaN / 超范围拒绝', () => {
+    expect(checkResetOffset(-1)).toContain('负数');
+    expect(checkResetOffset(1.5)).toContain('整数');
+    expect(checkResetOffset('100')).toContain('数字');
+    expect(checkResetOffset(NaN)).toContain('数字');
+    expect(checkResetOffset(undefined)).toContain('数字');
+    expect(checkResetOffset(Number.MAX_SAFE_INTEGER + 2)).toContain('超出范围');
   });
 });

@@ -12,7 +12,16 @@ import type {
   ApiResponseResult,
   KeyValuePair
 } from '@shared/types';
-import { buildQueryString, messageOfCause } from '@shared/utils';
+import { buildQueryString, messageOf, messageOfCause } from '@shared/utils';
+import {
+  applySetCookieHeaders,
+  buildCookieHeader,
+  loadCookieStore,
+  mergeCookieHeader,
+  saveCookieStore,
+  selectCookiesForUrl,
+  type StoredCookie
+} from './apiCookies';
 
 /** 响应体大小上限：10 MB（超出截断显示） */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -31,6 +40,63 @@ function buildHeaders(pairs: KeyValuePair[]): Record<string, string> {
     headers[h.key] = h.value;
   }
   return headers;
+}
+
+/** 删除某个头（大小写不敏感） */
+function stripHeader(headers: Record<string, string>, name: string): void {
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === name) delete headers[key];
+  }
+}
+
+/** 取出并删除某个头（大小写不敏感），返回其值（不存在返回空串） */
+function extractHeader(headers: Record<string, string>, name: string): string {
+  let value = '';
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === name) {
+      value = headers[key];
+      delete headers[key];
+    }
+  }
+  return value;
+}
+
+/**
+ * 读取响应中的 Set-Cookie 头（可能多条）。
+ * 优先用 Headers.getSetCookie()（Node 20+/undici 会按 cookie 拆分）；缺失时回退为按
+ * 「逗号 + 下一个 cookie 名」边界切分，避免被 Expires 里的逗号误切。
+ */
+function readSetCookieHeaders(response: Response): string[] {
+  const headers = response.headers as Headers & { getSetCookie?: () => string[] };
+  if (typeof headers.getSetCookie === 'function') return headers.getSetCookie();
+  const raw = response.headers.get('set-cookie');
+  return raw ? splitSetCookie(raw) : [];
+}
+
+/** 兜底切分多条 Set-Cookie（`,` 后紧跟 `name=` 才切；`Expires=Wed, 21 Oct...` 不会被切） */
+function splitSetCookie(raw: string): string[] {
+  return raw
+    .split(/,(?=\s*[^;,=]+=)/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** 请求链路中的 cookie 上下文：手填 Cookie + 起始 origin + 内存 jar（每跳同步更新） */
+interface CookieContext {
+  /** 用户手填的 Cookie 头值（仅同源请求与 jar 合并；跨域跳转按凭据剥离处理） */
+  manual: string;
+  /** 起始请求 origin，用于判定重定向是否跨域 */
+  origin: string;
+  /** 内存 cookie 表（收到 Set-Cookie 后同步更新，保证下一跳可回填） */
+  jar: StoredCookie[];
+  /** 是否有 Set-Cookie 写入（决定是否落盘，避免无谓写放大） */
+  dirty: boolean;
+}
+
+/** 计算某跳应发送的 Cookie 头值：同源合并手填值，跨域只回填目标域 jar cookie */
+function cookieHeaderFor(url: URL, ctx: CookieContext): string {
+  const jarCookie = buildCookieHeader(selectCookiesForUrl(ctx.jar, url.toString(), Date.now()));
+  return mergeCookieHeader(url.origin === ctx.origin ? ctx.manual : '', jarCookie);
 }
 
 /** 根据认证配置注入 Authorization 头或查询参数（显式认证优先于手动头），返回注入的凭据头 key（小写） */
@@ -115,16 +181,33 @@ interface FetchInit {
  * 手动跟随重定向（fetch redirect:'manual'，避免默认 follow 把自定义凭据头带到跨域目标）：
  * - 收到 3xx 时解析 Location，用 new URL(location, url) 校验协议（http/https，复用 assertSafeRequestUrl）
  * - 非同源跳转剥离全部凭据头（Authorization / Cookie / apiKey 注入的头）
+ * - 每一跳按目标域回填 Cookie jar（跨域只回填目标域自身 cookie，手填 Cookie 不跨域）
+ * - 每跳的 Set-Cookie 立即写入内存 jar（登录跳转链可在下一跳直接生效）
  * - 最多 MAX_REDIRECTS 跳防重定向环；返回最终响应（status/url 取自最终响应）
  */
 async function fetchFollowingRedirects(
   url: URL,
   init: FetchInit,
   injectedKeys: string[],
+  ctx: CookieContext,
   redirectCount = 0
 ): Promise<{ response: Response; redirectCount: number }> {
+  // 每跳重建 Cookie 头：先摘掉上一跳遗留的 Cookie，再按本跳目标域从 jar 回填
+  const headers = { ...init.headers };
+  stripHeader(headers, 'cookie');
+  const cookie = cookieHeaderFor(url, ctx);
+  if (cookie) headers.Cookie = cookie;
+
   // 经统一出网入口 proxyFetch：启用代理时自动走 CONNECT 隧道（含代理认证），未启用时代价为零
-  const response = await proxyFetch(url, { ...init, redirect: 'manual' });
+  const response = await proxyFetch(url, { ...init, headers, redirect: 'manual' });
+
+  // 收集本跳 Set-Cookie 并同步进内存 jar（下一跳即可回填）
+  const setCookies = readSetCookieHeaders(response);
+  if (setCookies.length > 0) {
+    ctx.jar = applySetCookieHeaders(ctx.jar, setCookies, url.toString(), Date.now());
+    ctx.dirty = true;
+  }
+
   const status = response.status;
   // 非 3xx 或 3xx 无 Location（如 304）：视为最终响应
   if (status < 300 || status >= 400) return { response, redirectCount };
@@ -139,7 +222,7 @@ async function fetchFollowingRedirects(
   const nextUrl = new URL(location, url);
   assertSafeRequestUrl(nextUrl.toString(), 'http');
 
-  // 非同源跳转：剥离全部凭据头
+  // 非同源跳转：剥离全部凭据头（Cookie 在下一跳由 cookieHeaderFor 重新按域回填）
   let nextInit = init;
   if (!isSameOrigin(url, nextUrl)) {
     const nextHeaders = { ...init.headers };
@@ -152,7 +235,7 @@ async function fetchFollowingRedirects(
     nextInit = { ...nextInit, method: redirected.method, body: undefined };
   }
 
-  return fetchFollowingRedirects(nextUrl, nextInit, injectedKeys, redirectCount + 1);
+  return fetchFollowingRedirects(nextUrl, nextInit, injectedKeys, ctx, redirectCount + 1);
 }
 
 /** 流式读取响应体：最多保留 MAX_BODY_BYTES 字节，sizeBytes 报告实际读到的总字节数（读到中止为止） */
@@ -213,15 +296,34 @@ export async function sendApiRequest(data: unknown): Promise<ApiResponseResult> 
     const safeUrl = assertSafeRequestUrl(buildQueryString(request.url, request.params), 'http');
     const url = new URL(safeUrl);
     const headers = buildHeaders(request.headers);
+    // 手填 Cookie 单独取出：同源请求与 jar 合并，跨域跳转时作为凭据一并剥离
+    const manualCookie = extractHeader(headers, 'cookie');
     // 认证配置 → 注入 Authorization 头 / 查询参数（记录注入的凭据头，跨域跳转时剥离）
     const injectedKeys = applyAuth(url, headers, request.auth);
     const body = buildBody(request.body);
 
+    // Cookie jar：按域存储、发送前回填、收到 Set-Cookie 后写回（含所有重定向跳）
+    const ctx: CookieContext = {
+      manual: manualCookie,
+      origin: url.origin,
+      jar: await loadCookieStore(),
+      dirty: false
+    };
     const { response, redirectCount } = await fetchFollowingRedirects(
       url,
       { method: request.method, headers, body, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
-      injectedKeys
+      injectedKeys,
+      ctx
     );
+    // 仅有 Set-Cookie 变更时才落盘（避免每次请求都触发一次磁盘写入）
+    if (ctx.dirty) {
+      try {
+        await saveCookieStore(ctx.jar);
+      } catch (error) {
+        // cookie 落盘失败不影响本次请求结果，仅记录日志
+        console.error('[api] Cookie jar 落盘失败:', messageOf(error));
+      }
+    }
 
     const { text, sizeBytes, truncated } = await readBodyStream(response);
     let bodyText = truncated ? `${text}\n\n[响应体超过 10MB，已截断显示]\n` : text;
@@ -362,5 +464,44 @@ export async function importApiRequest(): Promise<ApiImportResult> {
     return { ok: true, data };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** 文本文件大小上限：5MB（OpenAPI 描述文件远小于此；防误选大文件撑爆渲染层） */
+const MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024;
+
+/**
+ * 选择文本文件并返回其内容（OpenAPI / Swagger 导入）。
+ * 解析在渲染层完成（YAML 用 js-yaml、JSON 用 JSON.parse），主进程只负责读文件文本；
+ * 这里做大小上限与结构化错误返回，避免渲染层直接读磁盘。
+ */
+export async function pickApiTextFile(): Promise<{
+  ok: boolean;
+  name?: string;
+  text?: string;
+  error?: string;
+}> {
+  const win = hostWindow();
+  if (!win) return { ok: false, error: '无窗口' };
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: '导入 OpenAPI / Swagger 文件',
+    filters: [
+      { name: 'OpenAPI / Swagger', extensions: ['json', 'yaml', 'yml'] },
+      { name: '全部文件', extensions: ['*'] }
+    ],
+    properties: ['openFile']
+  });
+  if (canceled || !filePaths[0]) return { ok: false };
+  const filePath = filePaths[0];
+  try {
+    const stat = await fs.stat(filePath);
+    if (stat.size > MAX_TEXT_FILE_BYTES) {
+      return { ok: false, error: `文件过大（上限 ${MAX_TEXT_FILE_BYTES / 1024 / 1024}MB）` };
+    }
+    const text = await fs.readFile(filePath, 'utf-8');
+    const name = filePath.split(/[\\/]/).pop() ?? '';
+    return { ok: true, name, text };
+  } catch (error) {
+    return { ok: false, error: messageOf(error) };
   }
 }

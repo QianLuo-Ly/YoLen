@@ -8,11 +8,17 @@ import {
   LinkIcon,
   PlusIcon,
   RefreshIcon,
-  TrashIcon
+  StopIcon,
+  TrashIcon,
+  UploadIcon
 } from '@/components/icons/index';
 
 interface Props {
   refreshing: boolean;
+  /** 任一查询进行中（首屏加载 / 刷新 / 加载更多）：据此展示中断入口 */
+  running: boolean;
+  /** 该连接类型是否支持中断查询（SQLite 同步执行 / Redis 无单命令撤销时不展示） */
+  canCancel: boolean;
   ready: boolean;
   committing: boolean;
   pendingCount: number;
@@ -22,19 +28,23 @@ interface Props {
   /** 是否支持生成 API 请求（SQLite 文件型数据库无 host/port，禁用） */
   canApi: boolean;
   onRefresh: () => void;
+  onCancel: () => void;
   onInsert: () => void;
   onToggleDelete: () => void;
   onCommit: () => void;
   onRollback: () => void;
   onOpenDdl: () => void;
   onExport: () => void;
+  onImport: () => void;
   onCopySql: () => void;
   onToApi: () => void;
 }
 
-/** 表数据视图工具栏：刷新 / 新增 / 删除 / 提交 / 回滚 / DDL / 导出 / 复制 SQL / 生成 API */
+/** 表数据视图工具栏：刷新 / 中断 / 新增 / 删除 / 提交 / 回滚 / DDL / 导出 / 复制 SQL / 生成 API */
 export function TableDataViewToolbar({
   refreshing,
+  running,
+  canCancel,
   ready,
   committing,
   pendingCount,
@@ -43,12 +53,14 @@ export function TableDataViewToolbar({
   hasResult,
   canApi,
   onRefresh,
+  onCancel,
   onInsert,
   onToggleDelete,
   onCommit,
   onRollback,
   onOpenDdl,
   onExport,
+  onImport,
   onCopySql,
   onToApi
 }: Props) {
@@ -61,6 +73,9 @@ export function TableDataViewToolbar({
           disabled={refreshing || !ready}
           onClick={onRefresh}
         />
+        {running && canCancel && (
+          <ToolbarButton icon={StopIcon} variant="danger" title="中断查询" onClick={onCancel} />
+        )}
         <ToolbarButton
           icon={PlusIcon}
           title="新增数据（提交后生效）"
@@ -105,6 +120,12 @@ export function TableDataViewToolbar({
           title="导出数据"
           disabled={!ready || !hasResult}
           onClick={onExport}
+        />
+        <ToolbarButton
+          icon={UploadIcon}
+          title="导入数据（CSV / Excel）"
+          disabled={!ready}
+          onClick={onImport}
         />
         <ToolbarButton
           icon={CopyIcon}

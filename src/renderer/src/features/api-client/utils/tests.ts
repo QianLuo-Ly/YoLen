@@ -20,7 +20,7 @@ function checkSafeRegexPattern(pattern: string): { ok: true } | { ok: false; rea
 }
 
 /** 按点号路径从解析后的 JSON 取值（data.user.id；支持数组下标 data.items.0.name） */
-function getByPath(obj: unknown, path: string): unknown {
+export function getByPath(obj: unknown, path: string): unknown {
   return path.split('.').reduce<unknown>((cur, key) => {
     if (cur == null) return undefined;
     if (Array.isArray(cur) && /^\d+$/.test(key)) return cur[Number(key)];

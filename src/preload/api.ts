@@ -1,11 +1,14 @@
 import { ipcRenderer, webUtils } from 'electron';
 import {
   IpcChannels,
+  type ApiCookie,
   type ApiFileResult,
   type ApiImportResult,
   type ApiRequestData,
   type ApiRequestItem,
   type ApiResponseResult,
+  type ApiScriptInput,
+  type ApiScriptResult,
   type AppChangelogResult,
   type AppInfo,
   type DbConnectionConfig,
@@ -13,6 +16,8 @@ import {
   type DbCreateResult,
   type DbDdlResult,
   type DbFieldsResult,
+  type DbImportRequest,
+  type DbImportResult,
   type DbKind,
   type DbListResult,
   type DbQueryOptions,
@@ -27,12 +32,16 @@ import {
   type MqBinding,
   type MqConnectResult,
   type MqConnectionConfig,
+  type MqConsumerGroup,
+  type MqConsumerGroupDetail,
   type MqDeleteResult,
   type MqDestination,
   type MqEvent,
   type MqExchangeType,
   type MqKind,
+  type MqOffsetResetMode,
   type MqPublishResult,
+  type MqResetOffsetsResult,
   type MqTailResult,
   type ProxyTestInput,
   type ProxyTestResult,
@@ -42,9 +51,14 @@ import {
   type K8sDeploymentSummary,
   type K8sPodSummary,
   type K8sServiceSummary,
+  type ConfigExportBundle,
+  type ConfigExportResult,
   type SshConnectResult,
   type SshConnectionConfig,
   type SshEvent,
+  type SshForwardResult,
+  type SshForwardRule,
+  type SshForwardStatus,
   type SftpItem,
   type SftpResult,
   type SseEvent,
@@ -144,6 +158,18 @@ export const api = {
     invoke(IpcChannels.API_EXPORT_REQUEST, data),
   /** 从 JSON 文件导入请求（打开对话框） */
   importApiRequest: (): Promise<ApiImportResult> => invoke(IpcChannels.API_IMPORT_REQUEST),
+  /** 列出 Cookie jar（主进程维护，值已脱敏） */
+  listApiCookies: (): Promise<{ ok: boolean; cookies: ApiCookie[]; error?: string }> =>
+    invoke(IpcChannels.API_LIST_COOKIES),
+  /** 清空 Cookie jar（传 domain 只清该域名） */
+  clearApiCookies: (domain?: string): Promise<{ ok: boolean; error?: string }> =>
+    invoke(IpcChannels.API_CLEAR_COOKIES, domain),
+  /** 执行前置/后置脚本（主进程 node:vm 沙箱，带超时） */
+  runApiScript: (input: ApiScriptInput): Promise<ApiScriptResult> =>
+    invoke(IpcChannels.API_RUN_SCRIPT, input),
+  /** 选择文本文件并返回内容（OpenAPI 导入；解析在渲染层完成） */
+  pickApiTextFile: (): Promise<{ ok: boolean; name?: string; text?: string; error?: string }> =>
+    invoke(IpcChannels.API_PICK_TEXT_FILE),
   /** 建立 WebSocket 连接（connectionId 供多面板独立连接） */
   connectWebSocket: (url: string, connectionId: string): Promise<void> =>
     invoke(IpcChannels.WS_CONNECT, url, connectionId),
@@ -258,6 +284,11 @@ export const api = {
     context?: string,
     options?: DbQueryOptions
   ): Promise<DbQueryResult> => invoke(IpcChannels.DB_QUERY, id, sql, context, options),
+  cancelDbQuery: (id: string, owner?: string): Promise<{ ok: boolean; error?: string }> =>
+    invoke(IpcChannels.DB_CANCEL_QUERY, id, owner),
+  /** 批量导入行数据到表（主进程分批写入 + 事务） */
+  importDbRows: (request: DbImportRequest): Promise<DbImportResult> =>
+    invoke(IpcChannels.DB_IMPORT_ROWS, request),
   /** 测试 SSH 连接 */
   testSsh: (config: SshConnectionConfig): Promise<SshConnectResult> =>
     invoke(IpcChannels.SSH_TEST, config),
@@ -340,6 +371,15 @@ export const api = {
   /** SFTP 保存文本内容到远程文件 */
   sftpWriteText: (connId: string, path: string, content: string): Promise<SftpResult<null>> =>
     invoke(IpcChannels.SFTP_WRITE_TEXT, connId, path, content),
+  /** 启动端口转发（bindPort=0 时返回系统分配端口） */
+  startSshForward: (connId: string, rule: SshForwardRule): Promise<SshForwardResult> =>
+    invoke(IpcChannels.SSH_FORWARD_START, connId, rule),
+  /** 停止端口转发（幂等：规则不存在也返回 ok） */
+  stopSshForward: (connId: string, ruleId: string): Promise<{ ok: boolean; error?: string }> =>
+    invoke(IpcChannels.SSH_FORWARD_STOP, connId, ruleId),
+  /** 列出活跃的端口转发（省略 connId 返回全部） */
+  listSshForwards: (connId?: string): Promise<SshForwardStatus[]> =>
+    invoke(IpcChannels.SSH_FORWARD_LIST, connId),
   /** 下载消息队列驱动（用户点击触发；从官方 npm registry 下载） */
   ensureMqDriver: (kind: MqKind): Promise<{ ok: boolean; error?: string }> =>
     invoke(IpcChannels.MQ_ENSURE_DRIVER, kind),
@@ -432,6 +472,26 @@ export const api = {
   /** 删除交换机（仅 RabbitMQ 支持） */
   deleteMqExchange: (id: string, name: string): Promise<{ ok: boolean; error?: string }> =>
     invoke(IpcChannels.MQ_DELETE_EXCHANGE, id, name),
+  /** 列出消费组（仅 Kafka） */
+  listMqConsumerGroups: (
+    id: string
+  ): Promise<{ ok: boolean; groups?: MqConsumerGroup[]; truncated?: boolean; error?: string }> =>
+    invoke(IpcChannels.MQ_LIST_CONSUMER_GROUPS, id),
+  /** 查看消费组详情（成员 / 分区位点 / 堆积） */
+  describeMqConsumerGroup: (
+    id: string,
+    groupId: string
+  ): Promise<{ ok: boolean; detail?: MqConsumerGroupDetail; error?: string }> =>
+    invoke(IpcChannels.MQ_DESCRIBE_CONSUMER_GROUP, id, groupId),
+  /** 重置消费组位点（危险操作） */
+  resetMqOffsets: (
+    id: string,
+    groupId: string,
+    topic: string,
+    mode: MqOffsetResetMode,
+    offset?: number
+  ): Promise<MqResetOffsetsResult> =>
+    invoke(IpcChannels.MQ_RESET_OFFSETS, id, groupId, topic, mode, offset),
   /** 订阅 MQ 事件推送（连接被服务端断开等，按 connectionId 区分），返回取消订阅函数 */
   onMqEvent: (listener: (event: MqEvent) => void): (() => void) => {
     const handler = (_event: unknown, payload: MqEvent) => listener(payload);
@@ -471,5 +531,11 @@ export const api = {
     invoke(IpcChannels.K8S_POD_LOGS, namespace, pod, tailLines),
   /** 删除 Pod */
   deleteK8sPod: (namespace: string, pod: string): Promise<K8sActionResult> =>
-    invoke(IpcChannels.K8S_DELETE_POD, namespace, pod)
+    invoke(IpcChannels.K8S_DELETE_POD, namespace, pod),
+  /** 导出全部配置为单个 JSON 文件（凭据按密文导出） */
+  exportAllConfig: (bundle: ConfigExportBundle): Promise<ConfigExportResult> =>
+    invoke(IpcChannels.CONFIG_EXPORT_ALL, bundle),
+  /** 选择配置文件并返回内容（导入；格式识别与写入在渲染层） */
+  pickConfigFile: (): Promise<{ ok: boolean; name?: string; text?: string; error?: string }> =>
+    invoke(IpcChannels.CONFIG_IMPORT_FILE)
 } as const satisfies YolenApi;

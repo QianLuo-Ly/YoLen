@@ -1,10 +1,14 @@
 import { dialog, ipcMain, type WebContents } from 'electron';
 import { basename } from 'path';
 import { StringDecoder } from 'string_decoder';
+import type { Duplex } from 'node:stream';
 // ssh2 仅在建立连接/测试连接时按需加载（lazyRequire），避免主进程启动时急切 require 重依赖；
 // 类型仍静态导入（编译期擦除，无运行时代价）
 import type { Client, ClientChannel, ConnectConfig, SFTPWrapper } from 'ssh2';
 import { lazyRequire } from '../../../lazyRequire';
+import { DEFAULT_BACKOFF, totalWaitMs } from '../../../net/backoff';
+import { createReconnector, type ReconnectController } from '../../../net/reconnectScheduler';
+import { registerSshTunnelProvider } from '../../../net/forwardRegistry';
 import { joinRemotePath, messageOf } from '@shared/utils';
 import { isTrustedSender } from '../../trust';
 import { onRendererContextLost, registerQuitCleanup, broadcastToAll } from '../../lifecycle';
@@ -18,6 +22,13 @@ import {
   type SshEndpoint
 } from './validate';
 import { friendlySftpError, friendlySshError } from './errors';
+import {
+  closeForwardsOf,
+  listForwards,
+  startForward,
+  stopForward,
+  validateForwardRule
+} from './forward';
 import { fingerprintOf, hostKeyId } from '../../sshFingerprint';
 import { forgetHostKey, listKnownHosts, loadKnownHosts, rememberHostKey } from './knownHosts';
 import {
@@ -26,9 +37,13 @@ import {
   type SshConnectResult,
   type SshConnectionConfig,
   type SshEvent,
+  type SshForwardResult,
+  type SshForwardRule,
+  type SshForwardStatus,
   type SshHostKeyMismatch,
   type SshHostKeyPolicy,
   type SshKnownHosts,
+  type SshReconnectState,
   type SftpItem,
   type SftpResult
 } from '@shared/types';
@@ -42,11 +57,37 @@ interface ActiveSsh {
   sftp?: SFTPWrapper;
   /** SFTP 通道建立中（并发操作共用同一次建立，避免重复开通道） */
   sftpPromise?: Promise<SFTPWrapper>;
-  /** 发起该连接的窗口（窗口销毁时清理连接） */
-  target?: WebContents;
+  /** 发起该连接的窗口（窗口销毁时清理连接，断线时也据此推送事件） */
+  target: WebContents;
+  /** 建立本连接所用的原始配置：自动重连需以同一份配置重新握手（含跳板机与凭据密文） */
+  config: SshConnectionConfig;
+  /**
+   * 用户主动断开标志。destroyConnection 会同步摘除连接表条目，因此 close 回调本身
+   * 已能区分「谁断的」；这里额外留一个显式标志，让「不重连」的判定不依赖
+   * 「条目是否恰好还在表里」这一偶然事实，后续重构不会被误伤。
+   */
+  userClosed: boolean;
 }
 
+/**
+ * 自动重连状态（连接断开后存在，重连成功或放弃时移除）。
+ *
+ * 刻意与该连接在 connections 中的条目分离：「在 connections 里 = 真的连着」是
+ * 全模块依赖的不变量——数据库隧道注册表正是用 connections.has() 判断某 SSH 连接
+ * 可否承载隧道。若重连等待期仍把死连接留在表里，数据库会在死连接上开隧道并永久挂起。
+ */
+type SshReconnector = ReconnectController;
+
 const connections = new Map<string, ActiveSsh>();
+/** connId → 进行中的自动重连控制器（与 connections 互补，二者不会同时存在同一条目） */
+const reconnectors = new Map<string, SshReconnector>();
+/**
+ * connId → 等待重连的连接所归属的窗口。
+ * 单独记一份的原因：断线等待重连的连接**不在 connections 里**，因此窗口销毁与退出清理这两个
+ * 按 connections 遍历的钩子都会漏掉它——定时器会在窗口早已销毁后继续重试，一旦成功就挂上
+ * 一个无人接管的 SSH 连接（keepalive 常驻，且没有任何入口能关掉它）。
+ */
+const reconnectTargets = new Map<string, WebContents>();
 
 /** 连接代际计数：并发同 id 的 SSH_CONNECT 后发者覆盖先发者（先发者显式关闭防孤儿连接/keepalive 泄漏） */
 const connectGenerations = new Map<string, number>();
@@ -240,10 +281,11 @@ function connectEndpoint(
 }
 
 /** 经跳板机打开到目标主机的隧道（forwardOut 的双向流直接作为目标连接的 socket） */
-function openJumpTunnel(jump: Client, host: string, port: number): Promise<unknown> {
+/** 在已建立的 SSH 连接上打开到 host:port 的隧道流（跳板机与数据库隧道共用同一原语） */
+function openJumpTunnel(jump: Client, host: string, port: number): Promise<Duplex> {
   return withTimeout(
     () =>
-      new Promise<unknown>((resolve, reject) => {
+      new Promise<Duplex>((resolve, reject) => {
         // srcIP/srcPort 是 SSH 协议要求的形式参数（跳板机据此向目标建直连通道），0 = 任意端口
         jump.forwardOut('127.0.0.1', 0, host, port, (err, stream) => {
           if (err) return reject(err);
@@ -324,8 +366,13 @@ function connectFailure(connId: string, error: unknown): SshConnectResult {
 
 /** 销毁连接（含 shell / sftp / client / 跳板机连接） */
 function destroyConnection(connId: string): void {
+  // 转发独立于连接条目存在（连接可能已从表中移除），因此先无条件回收，避免残留监听端口
+  void closeForwardsOf(connId);
+  // 等待重连的连接也要一并取消：否则「用户点了断开」之后定时器仍会把它重新拉起来
+  cancelAutoReconnect(connId);
   const active = connections.get(connId);
   if (!active) return;
+  active.userClosed = true;
   // 先摘除 shell 监听再销毁：避免销毁瞬间旧 shell 的 close/error 事件误推「已断开」/错误
   active.shell?.removeAllListeners();
   try {
@@ -353,6 +400,127 @@ function destroyConnection(connId: string): void {
   connections.delete(connId);
   progressLastEmitAt.delete(connId);
   connectGenerations.delete(connId);
+}
+
+/**
+ * 取消进行中的自动重连（幂等）：用户主动断开、窗口销毁、应用退出、被新连接取代时调用。
+ * 控制器自身的 cancel 已幂等（成功/放弃后内部已停止），因此成功与放弃的回调里也直接复用它，
+ * 保证「控制器」与「归属窗口」两张表始终同生同灭。
+ */
+function cancelAutoReconnect(connId: string): void {
+  reconnectors.get(connId)?.cancel();
+  reconnectors.delete(connId);
+  reconnectTargets.delete(connId);
+}
+
+/**
+ * 连接意外断开后启动自动重连：指数退避 2s→4s→8s→16s→30s（封顶），连续 5 次失败放弃。
+ *
+ * 退避曲线、竞态守卫、取消语义都交给 net/reconnectScheduler（有独立单测）；
+ * 这里只负责把它的回调翻译成 SSH 会话事件与连接表变更。
+ */
+function startAutoReconnect(
+  connId: string,
+  config: SshConnectionConfig,
+  target: WebContents
+): void {
+  cancelAutoReconnect(connId);
+  const controller = createReconnector<{ client: Client; jumpClient?: Client }>({
+    // 用同一份配置重新握手（含跳板机与凭据密文，密文解密仍在 connectClient 内统一完成）
+    connect: () => connectClient(config),
+    // 竞态守卫：等待/握手期间用户可能已手动连上，此时本次重连作废，不得顶掉用户的连接
+    hasLiveConnection: () => connections.has(connId),
+    discard: ({ client, jumpClient }) => {
+      client.end();
+      jumpClient?.end();
+    },
+    events: {
+      scheduled: (attempt, delayMs) => {
+        // 先告知再等待：用户看到「第 N 次重连尝试，X 秒后重试」而不是无声假死。
+        // 放弃重连不用本事件的字段表达，而是下面独立的 'reconnect-failed'
+        // —— 同一件事只用一种事件表达，渲染层无需在两个事件之间做二选一
+        emit(
+          target,
+          connId,
+          'reconnecting',
+          JSON.stringify({ attempt, delayMs } satisfies SshReconnectState)
+        );
+      },
+      succeeded: ({ client, jumpClient }) => {
+        cancelAutoReconnect(connId);
+        // 与首次连接共用同一份收尾实现（挂监听 + 登记连接表）
+        attachConnection(connId, client, jumpClient, config, target);
+        broadcastConnectedIds();
+        // shell / sftp / 转发都随旧连接失效；这里只报「链路已恢复」，
+        // 由渲染层按需重启 shell（转发不自动重启，避免在用户不知情时重新占用监听端口）
+        emit(target, connId, 'reconnected', '连接已自动恢复，正在重启终端会话');
+      },
+      gaveUp: () => {
+        cancelAutoReconnect(connId);
+        const waited = Math.round(totalWaitMs(DEFAULT_BACKOFF) / 1000);
+        emit(
+          target,
+          connId,
+          'reconnect-failed',
+          `自动重连已连续失败 ${DEFAULT_BACKOFF.maxAttempts} 次（约 ${waited} 秒），已停止重试，请手动重连`
+        );
+      }
+    }
+  });
+  reconnectors.set(connId, controller);
+  reconnectTargets.set(connId, target);
+  controller.start();
+}
+
+/**
+ * 把已握手成功的 client 挂上生命周期监听并登记到连接表。
+ * 首次连接与自动重连成功后都走这里——两者的收尾逻辑（清理 shell/sftp、回收转发、
+ * 广播在线列表、推送事件）必须完全一致，各写一份必然漂移（AGENTS.md §5.6）。
+ */
+function attachConnection(
+  connId: string,
+  client: Client,
+  jumpClient: Client | undefined,
+  config: SshConnectionConfig,
+  target: WebContents
+): ActiveSsh {
+  const entry: ActiveSsh = { client, jumpClient, target, config, userClosed: false };
+
+  client.on('close', () => {
+    // 已被更新的同名连接替换（旧 client 的 close 迟到）时不得收尾，否则会误删新连接条目
+    if (connections.get(connId)?.client !== client) return;
+    connections.delete(connId);
+    progressLastEmitAt.delete(connId);
+    // shell / sftp 随底层连接一起失效：摘除引用，避免后续操作写到已死通道上
+    entry.shell?.removeAllListeners();
+    entry.shell = undefined;
+    entry.sftp = undefined;
+    entry.sftpPromise = undefined;
+    // 转发依附于这条连接，端口监听必须随之回收，否则会留下「指向死连接的监听端口」
+    void closeForwardsOf(connId);
+    // 跳板机连接不随目标连接自动关闭（隧道流依附其上），必须显式释放
+    try {
+      entry.jumpClient?.end();
+    } catch {
+      /* 忽略关闭异常 */
+    }
+    broadcastConnectedIds();
+
+    // 用户主动断开 / 显式关闭了自动重连：按「已断开」收尾，推送事件让会话视图给出手动重连入口
+    if (entry.userClosed || entry.config.autoReconnect === false) {
+      emit(target, connId, 'exit', '连接已断开');
+      return;
+    }
+    startAutoReconnect(connId, config, target);
+  });
+
+  // ready 之后的运行时错误（如网络断开）由 close 收尾清理
+  client.on('error', () => {
+    /* 忽略，close 事件负责清理 */
+  });
+
+  connections.set(connId, entry);
+  return entry;
 }
 
 /** 获取（惰性建立）SFTP 通道；并发操作共用同一次建立（缓存 in-flight promise，
@@ -463,9 +631,26 @@ async function uploadLocalPaths(
 export function registerSshHandlers(): void {
   // 渲染上下文失效（关窗 / 整页刷新 / 渲染进程崩溃）时回收该上下文发起的 SSH 连接：
   // client/shell/sftp/keepalive 常驻主进程，反复刷新窗口不回收会线性累积
+  // 向隧道注册表暴露「在指定连接上打开隧道流」的能力（依赖倒置）：
+  // 数据库模块据此复用用户已建立的 SSH 连接做隧道，而无需 import 本模块的连接表，
+  // 双方都只依赖 net/forwardRegistry 这层抽象，避免 ssh 内部重构连带打挂数据库模块
+  registerSshTunnelProvider({
+    isConnected: (connId) => connections.has(connId),
+    openStream: (connId, host, port) => {
+      const active = connections.get(connId);
+      if (!active) throw new Error('所选 SSH 连接未建立，请先在终端模块连接该主机');
+      return openJumpTunnel(active.client, host, port);
+    }
+  });
+
   onRendererContextLost((contents) => {
     for (const [id, active] of connections) {
       if (active.target === contents) destroyConnection(id);
+    }
+    // 等待重连的连接不在 connections 里，必须单独回收（见 reconnectTargets 的注释）；
+    // 先快照再遍历：cancelAutoReconnect 会在遍历过程中删除条目
+    for (const [id, target] of [...reconnectTargets]) {
+      if (target === contents) cancelAutoReconnect(id);
     }
   });
 
@@ -505,24 +690,8 @@ export function registerSshHandlers(): void {
           jumpClient?.end();
           return { ok: false, error: '连接请求已被更新的请求取代' };
         }
-        client.on('close', () => {
-          const entry = connections.get(config.id);
-          if (entry?.client === client) {
-            connections.delete(config.id);
-            progressLastEmitAt.delete(config.id);
-            // 跳板机连接不随目标连接自动关闭（隧道流依附其上），必须显式释放
-            entry.jumpClient?.end();
-            broadcastConnectedIds();
-            // 通知渲染层连接已断开（含网络中断等未开 shell 的场景），
-            // 让会话视图同步「已断开」并提供手动重连入口
-            if (entry.target) emit(entry.target, config.id, 'exit', '连接已断开');
-          }
-        });
-        // ready 之后的运行时错误（如网络断开）由 close 收尾清理
-        client.on('error', () => {
-          /* 忽略，close 事件负责清理 */
-        });
-        connections.set(config.id, { client, jumpClient, target: event.sender });
+        // 生命周期监听与登记统一走 attachConnection：与自动重连成功后的收尾逻辑共用一份实现
+        attachConnection(config.id, client, jumpClient, config, event.sender);
         hostKeyMismatches.delete(config.id);
         broadcastConnectedIds();
         return { ok: true };
@@ -1025,8 +1194,53 @@ export function registerSshHandlers(): void {
     }
   );
 
+  // ── 端口转发（-L / -R / -D） ──
+  ipcMain.handle(
+    IpcChannels.SSH_FORWARD_START,
+    async (event, connId: string, rule: SshForwardRule): Promise<SshForwardResult> => {
+      if (!isTrustedSender(event)) return { ok: false, error: 'IPC 调用来源不可信' };
+      if (!isValidConnId(connId)) return { ok: false, error: '连接 id 不合法' };
+      const invalid = validateForwardRule(rule);
+      if (invalid) return { ok: false, error: invalid };
+      const active = connections.get(connId);
+      if (!active) return { ok: false, error: 'SSH 连接未建立，请先连接该主机' };
+      try {
+        const status = await startForward(connId, active.client, rule);
+        return { ok: true, status };
+      } catch (error) {
+        return { ok: false, error: friendlySshError(error) };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IpcChannels.SSH_FORWARD_STOP,
+    async (event, connId: string, ruleId: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!isTrustedSender(event)) return { ok: false, error: 'IPC 调用来源不可信' };
+      if (!isValidConnId(connId)) return { ok: false, error: '连接 id 不合法' };
+      if (typeof ruleId !== 'string' || !ruleId.trim() || ruleId.length > 128) {
+        return { ok: false, error: '规则 id 不合法' };
+      }
+      // 幂等：规则不存在时也返回成功（用户重复点击停止不应报错）
+      await stopForward(connId, ruleId);
+      return { ok: true };
+    }
+  );
+
+  ipcMain.handle(
+    IpcChannels.SSH_FORWARD_LIST,
+    (event, connId?: string): SshForwardStatus[] => {
+      if (!isTrustedSender(event)) return [];
+      if (connId !== undefined && !isValidConnId(connId)) return [];
+      return listForwards(connId);
+    }
+  );
+
   // 应用退出时统一关闭全部 SSH 连接（client/shell/sftp 常驻主进程）
   registerQuitCleanup(() => {
+    // 重连中的条目不在 connections 里：退出时若不清掉定时器，退出流程会在
+    // 「等待重连」上白等一个退避周期，甚至在下一次重试里拉起一条没人会关的连接
+    for (const id of [...reconnectors.keys()]) cancelAutoReconnect(id);
     for (const id of [...connections.keys()]) {
       destroyConnection(id);
     }

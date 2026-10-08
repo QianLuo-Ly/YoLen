@@ -25,6 +25,24 @@ const FILE_PATH_MAX = 4096;
 /** 分页 offset 上限（防异常大值打爆主进程内存） */
 const OFFSET_MAX = 10_000_000;
 
+/** 单次导入行数上限（渲染层已解析，主进程只做写入；防一次请求打爆内存/事务） */
+export const IMPORT_ROWS_MAX = 50_000;
+/** 单次导入单元格总字节上限（粗略按字符数计；防超大字符串经 IPC 灌入主进程） */
+export const IMPORT_BYTES_MAX = 32 * 1024 * 1024;
+/** 导入列数上限（映射条数） */
+export const IMPORT_COLUMNS_MAX = 500;
+/** 单个单元格长度上限（对齐 §5.2 普通字符串 1MB） */
+export const IMPORT_CELL_MAX = 1024 * 1024;
+/**
+ * SQLite 单次导入行数上限（显著低于其余类型）：
+ * sql.js 为同步 WASM 执行且全内存运行，写操作后还要把整个库 export 并原子落盘，
+ * 大批量写入会长时间独占主进程事件循环并反复整库导出——故收紧上限，必要时分批导入。
+ */
+export const SQLITE_IMPORT_ROWS_MAX = 5_000;
+
+/** 导入模式白名单 */
+const IMPORT_MODES = new Set(['append', 'truncate']);
+
 /** 名称类参数校验（非空 + 长度上限） */
 export function checkName(value: unknown, field: string, max = NAME_MAX): string | null {
   if (typeof value !== 'string') return `${field}类型不合法`;
@@ -120,10 +138,74 @@ export function checkConnectConfig(config: unknown): string | null {
     }
   }
   if (c['ssl'] !== undefined && typeof c['ssl'] !== 'boolean') return 'SSL 配置类型不合法';
+  // SSH 隧道选择（可选；存 SSH 连接 id，不内联凭据）：类型 + 长度校验
+  const sshError = checkOptionalString(c['sshConnId'], 'SSH 连接 id', ID_MAX);
+  if (sshError) return sshError;
   // TLS 扩展字段（校验策略 + CA / 客户端证书 / 客户端私钥）：与 MQ 侧共用同一份判定实现。
   // 对所有类型统一校验（而非仅 ssl 支持的类型）：结构与长度问题应在入口拦截，与是否生效无关
   const tlsError = checkTlsFields(c);
   if (tlsError) return tlsError;
+  return null;
+}
+
+/**
+ * DB_IMPORT_ROWS 入参校验（§5.2 五项：类型 / 长度 / 数值范围 / 白名单 / 结构）。
+ * 行数据量上限见上方常量；batchSize 不在此拒绝（由 handler clamp 到安全范围）。
+ */
+export function checkImportRequest(request: unknown): string | null {
+  if (!isPlainObject(request)) return '导入请求不合法';
+  const r = request as Record<string, unknown>;
+  const base =
+    checkId(r['connectionId']) ??
+    checkOptionalString(r['database'], '数据库名') ??
+    checkOptionalString(r['schema'], 'schema 名') ??
+    checkName(r['table'], '表名');
+  if (base) return base;
+  // 白名单：mode
+  if (typeof r['mode'] !== 'string' || !IMPORT_MODES.has(r['mode'])) {
+    return `不支持的导入模式：${String(r['mode'])}`;
+  }
+  // 结构：mappings 数组
+  const mappings = r['mappings'];
+  if (!Array.isArray(mappings)) return '列映射不合法';
+  if (mappings.length === 0) return '列映射不能为空';
+  if (mappings.length > IMPORT_COLUMNS_MAX) return `列映射过多（上限 ${IMPORT_COLUMNS_MAX} 列）`;
+  const targets = new Set<string>();
+  let hasTarget = false;
+  for (const m of mappings) {
+    if (!isPlainObject(m)) return '列映射项不合法';
+    if (typeof m['source'] !== 'string' || m['source'].length > NAME_MAX) {
+      return '列映射源列名不合法';
+    }
+    if (typeof m['target'] !== 'string' || m['target'].length > NAME_MAX) {
+      return '列映射目标列名不合法';
+    }
+    const target = m['target'].trim();
+    if (target) {
+      hasTarget = true;
+      if (targets.has(target)) return `目标列重复：${target}`;
+      targets.add(target);
+    }
+  }
+  if (!hasTarget) return '至少需要映射一列';
+  // 结构 + 长度：rows 数组、单元格为字符串（可空）
+  const rows = r['rows'];
+  if (!Array.isArray(rows)) return '行数据不合法';
+  if (rows.length > IMPORT_ROWS_MAX) {
+    return `单次导入行数超限（上限 ${IMPORT_ROWS_MAX} 行，请分批导入）`;
+  }
+  let bytes = 0;
+  for (const row of rows) {
+    if (!Array.isArray(row)) return '行数据不合法（每行必须是数组）';
+    if (row.length > mappings.length) return '行数据的列数超过映射数量';
+    for (const cell of row) {
+      if (cell === null || cell === undefined) continue;
+      if (typeof cell !== 'string') return '单元格值类型不合法';
+      if (cell.length > IMPORT_CELL_MAX) return '存在超长单元格（上限 1MB）';
+      bytes += cell.length;
+      if (bytes > IMPORT_BYTES_MAX) return '导入数据总大小超限，请分批导入';
+    }
+  }
   return null;
 }
 

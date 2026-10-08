@@ -7,7 +7,8 @@ import {
   TextIcon,
   InfoIcon,
   ClockIcon,
-  TrashIcon
+  TrashIcon,
+  DownloadIcon
 } from '@/components/icons';
 import { ViewSuspense } from '@/components/ui/ViewSuspense';
 
@@ -23,6 +24,9 @@ const FontSettings = lazy(() =>
 );
 const DataCleanupSettings = lazy(() =>
   import('./components/DataCleanupSettings').then((m) => ({ default: m.DataCleanupSettings }))
+);
+const ConfigTransferSettings = lazy(() =>
+  import('./components/ConfigTransferSettings').then((m) => ({ default: m.ConfigTransferSettings }))
 );
 const AboutSettings = lazy(() =>
   import('./components/AboutSettings').then((m) => ({ default: m.AboutSettings }))
@@ -51,6 +55,8 @@ export const settingsModule: ModuleMeta = {
         return <TextIcon size={22} />;
       case 's-data':
         return <TrashIcon size={22} />;
+      case 's-config-transfer':
+        return <DownloadIcon size={22} />;
       case 's-about':
         return <InfoIcon size={22} />;
       case 's-changelog':
@@ -83,6 +89,12 @@ export const settingsModule: ModuleMeta = {
         return (
           <ViewSuspense>
             <DataCleanupSettings />
+          </ViewSuspense>
+        );
+      case 's-config-transfer':
+        return (
+          <ViewSuspense>
+            <ConfigTransferSettings />
           </ViewSuspense>
         );
       case 's-about':
@@ -125,6 +137,12 @@ export const settingsModule: ModuleMeta = {
       name: '数据清理',
       subtitle: '清除本地缓存与数据',
       description: '清理本地保存的连接、历史与缓存数据（数据库 / API 等），清空后恢复初始状态。'
+    },
+    {
+      id: 's-config-transfer',
+      name: '配置迁移',
+      subtitle: '导出 / 导入配置',
+      description: '把连接、API 请求与界面偏好导出为文件，或从 YoLen 配置 / ssh_config / Postman 集合导入。'
     },
     {
       id: 's-about',

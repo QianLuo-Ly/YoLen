@@ -42,4 +42,11 @@ export const STORE_ALLOWED_KEYS = [
 ] as const;
 
 /** 动态 key 前缀白名单（如列宽/列顺序记忆 db.colwidths.<connId>） */
-export const STORE_ALLOWED_KEY_PREFIXES = ['db.colwidths.', 'db.colorder.'] as const;
+export const STORE_ALLOWED_KEY_PREFIXES = [
+  'db.colwidths.',
+  'db.colorder.',
+  // 端口转发规则按连接隔离（ssh.forwards.<connId>）：前缀在此登记后，
+  // 渲染层 persistLocal 的双写路径才会把它镜像到 userData 文件，
+  // 否则仅存 localStorage —— 换开发端口或打包后 origin 变化即读不到（丢规则）
+  'ssh.forwards.'
+] as const;

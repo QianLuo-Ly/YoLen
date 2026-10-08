@@ -31,6 +31,8 @@ interface OracleConnection {
     binds?: unknown[],
     options?: { outFormat?: number }
   ) => Promise<OracleExecuteResult>;
+  /** 打断当前服务端调用（oracledb 原生 break，连接保持可用） */
+  break: () => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -87,6 +89,10 @@ export async function createOracleConnection(
       }
       // DML/DDL：rowsAffected 为受影响行数
       return { fields: [], rows: [], rowCount: res.rowsAffected ?? 0 };
+    },
+    /** 取消当前查询：Oracle 原生 break，打断当前服务端调用且连接保持可用 */
+    cancelQuery: async () => {
+      await conn.break();
     },
     listDatabases: async () => {
       // schema 列表（ALL_USERS 对所有用户可见）；系统用户过滤，与 mysql/pg 系统对象一致

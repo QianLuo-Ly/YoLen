@@ -21,7 +21,9 @@ import {
 } from '../../store';
 import { useTheme } from '@/providers/ThemeProvider';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSep } from '@/components/ui/Toolbar';
-import { CloseIcon, SendIcon } from '@/components/icons/index';
+import { CloseIcon, SendIcon, StopIcon } from '@/components/icons/index';
+import { useQueryCancel } from '../../hooks/useQueryCancel';
+import { showToast } from '@/utils/toast';
 
 interface Props {
   /** 控制台固定服务的连接 id（创建后不可切换，库/schema 可在工具栏切换） */
@@ -32,12 +34,16 @@ interface Props {
   schema?: string;
   /** 控制台标签 id：作为 ClickHouse 会话标识（同一标签内会话稳定，USE 切库在该会话内生效） */
   consoleId?: string;
+  /** 创建时预填进编辑器的 SQL（如终端日志「用该值查库」联动带入）；仅 seed 一次 */
+  initialSql?: string;
 }
 
 interface ConsoleResult {
   sql: string;
   result: DbQueryResult | null;
   error?: string;
+  /** 该语句被用户中断：与执行失败区分开，用中性提示展示而非红色错误 */
+  cancelled?: boolean;
 }
 
 /**
@@ -59,6 +65,14 @@ function enqueueConnectionRun(connId: string, task: () => Promise<void>): Promis
 }
 
 /**
+ * 控制台执行的中断标记（按控制台维度）：串行队列内尚未派发的后续语句据此停止执行。
+ *
+ * 与 connRunQueues 同置于模块级而非组件 state：这是执行期控制标记，不是渲染状态——
+ * 放进 state 会被闭包捕获，在串行队列的异步循环里读到旧值而失效。
+ */
+const consoleCancelFlags = new Map<string, boolean>();
+
+/**
  * SQL 控制台：对齐 DataGrip Console 的独立大窗口——
  * 大编辑区写复杂 SQL（连表查询等）+ 连接/库/schema 切换 + 多语句逐条执行调试。
  * 右键库/schema 节点打开时自动绑定该库/schema，执行前自动切换会话上下文：
@@ -67,13 +81,15 @@ function enqueueConnectionRun(connId: string, task: () => Promise<void>): Promis
  * - PostgreSQL：SET search_path 切 schema（连接固定单库，跨库仅提示）。
  * 回车执行，Ctrl+Enter / Shift+Enter 换行（补全弹窗打开时回车为接受补全）。
  */
-export function SqlConsoleView({ connectionId, database, schema, consoleId }: Props) {
+export function SqlConsoleView({ connectionId, database, schema, consoleId, initialSql }: Props) {
   const { resolved } = useTheme();
   const [dbSel, setDbSel] = useState(
     () => database ?? loadConnection(connectionId)?.databases?.[0] ?? ''
   );
   const [schemaSel, setSchemaSel] = useState(() => schema ?? '');
-  const [sqlDraft, setSqlDraft] = useState('');
+  // initialSql 只在挂载时 seed 一次：ModuleContent 用 key={activeTab.id} 渲染控制台，
+  // 每个标签独立挂载 → 惰性初始化恰好执行一次/标签。请勿改成 useEffect（会覆盖用户编辑内容）。
+  const [sqlDraft, setSqlDraft] = useState(() => initialSql ?? '');
   const [results, setResults] = useState<ConsoleResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -84,6 +100,13 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
   const conn = loadConnection(connectionId);
   const kind: DbKind | undefined = conn?.kind;
   const isRelational = kind !== undefined && dbKindCapabilities(kind).canSqlConsole;
+
+  // 查询中断（可中断性由连接类型决定：SQLite 同步执行 / Redis 无单命令撤销，不展示入口）。
+  // owner 用控制台标识：同一连接可能同时跑着多个控制台或表视图的查询，取消必须对准自己发起的那条
+  const queryOwner = `console:${consoleId ?? connectionId}`;
+  const { canCancel, cancel: cancelQuery } = useQueryCancel(connectionId, kind, queryOwner);
+  /** 本控制台的中断标记键（同连接多控制台互不干扰） */
+  const consoleKey = `${connectionId}|${consoleId ?? ''}`;
 
   // 打开即自动连接（对齐 DataGrip：建控制台即连库；ensureConnected 统一处理已连/未连与 markConnected）；
   // 失败不阻断，执行时 run() 会再尝试
@@ -118,9 +141,11 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
       if (changedId !== connectionId) return;
       if (!isDbConnectedLocal(connectionId)) {
         connRunQueues.delete(connectionId);
+        // 中断标记同属模块级执行态，随连接失效一并清理，避免被重建后的控制台继承
+        consoleCancelFlags.delete(consoleKey);
       }
     });
-  }, [connectionId]);
+  }, [connectionId, consoleKey]);
 
   // 库下拉：连接配置已选库 ∪ 树缓存库（右键打开未配置的库也能显示与执行）
   const dbOptions = useMemo(() => {
@@ -219,6 +244,8 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
     if (loading) return;
     const statements = splitSqlStatements(sqlDraft);
     if (statements.length === 0) return;
+    // 新一次执行：清掉上一轮可能残留的中断标记
+    consoleCancelFlags.set(consoleKey, false);
     setLoading(true);
     setError(null);
     try {
@@ -257,14 +284,13 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
         // 先静默切换会话上下文（mysql/pg/clickhouse）；mssql 因连接池逐请求换连接，与语句同批发送
         if (ctx.sql && !isMssql) {
           try {
-            const res = await window.yolen.queryDb(
-              connectionId,
-              ctx.sql,
-              undefined,
-              sessionId ? { sessionId } : undefined
-            );
+            const res = await window.yolen.queryDb(connectionId, ctx.sql, undefined, {
+              ...(sessionId ? { sessionId } : {}),
+              cancelKey: queryOwner
+            });
+            // 被用户中断时不算「切换失败」：本次执行已作废，不再重复报错
             if (!res.ok) {
-              setError(`切换数据库失败：${res.error ?? '未知错误'}`);
+              if (!res.cancelled) setError(`切换数据库失败：${res.error ?? '未知错误'}`);
               return;
             }
           } catch (e) {
@@ -275,6 +301,8 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
 
         const next: ConsoleResult[] = [];
         for (const stmt of statements) {
+          // 用户已点中断：不再派发后续语句（正在执行的那条已由主进程中断）
+          if (consoleCancelFlags.get(consoleKey)) break;
           try {
             // mssql：USE 与语句同一请求（T-SQL 批内生效），规避连接池换连接导致切库丢失
             const exec = isMssql && ctx.sql ? `${ctx.sql};\n${stmt}` : stmt;
@@ -282,12 +310,14 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
               connectionId,
               exec,
               currentKind === 'redis' ? (conn?.databases?.[0] ?? '0') : undefined,
-              sessionId ? { sessionId } : undefined
+              { ...(sessionId ? { sessionId } : {}), cancelKey: queryOwner }
             );
             next.push({
               sql: stmt,
               result: res,
-              error: res.ok ? undefined : (res.error ?? '执行失败')
+              // 中断结果与失败分开：cancelled 走中性提示，不占 error 通道（否则显示成红色报错）
+              cancelled: res.cancelled === true,
+              error: res.ok || res.cancelled ? undefined : (res.error ?? '执行失败')
             });
           } catch (e) {
             next.push({ sql: stmt, result: null, error: String(e) });
@@ -298,7 +328,16 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
     } finally {
       // 队列任务内部已 try/catch 兜底，此处 finally 防意外抛出导致 loading 卡死
       setLoading(false);
+      consoleCancelFlags.delete(consoleKey);
     }
+  };
+
+  /** 中断本次执行：主进程中断服务端当前语句，队列内后续语句由 run() 的标记检查停止派发 */
+  const handleCancel = async () => {
+    if (!loading) return;
+    consoleCancelFlags.set(consoleKey, true);
+    const res = await cancelQuery();
+    if (!res.ok) showToast(res.error ?? '取消失败', 'error');
   };
 
   const okCount = results.filter((r) => r.result?.ok ?? !r.error).length;
@@ -367,6 +406,14 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
             disabled={loading || connecting || !sqlDraft.trim()}
             onClick={() => void run()}
           />
+          {loading && canCancel && (
+            <ToolbarButton
+              icon={StopIcon}
+              variant="danger"
+              title="中断执行"
+              onClick={() => void handleCancel()}
+            />
+          )}
           <ToolbarButton
             icon={CloseIcon}
             title="清空"
@@ -441,7 +488,15 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId }: Pr
           </div>
           {results.map((item, idx) => (
             <div key={idx} className={`sql-result-item${results.length === 1 ? ' fill' : ''}`}>
-              {item.error ? (
+              {item.cancelled ? (
+                <div className="sql-console-note">
+                  <span className="sql-result-stmt">
+                    语句 {idx + 1}：{item.sql.length > 80 ? `${item.sql.slice(0, 80)}…` : item.sql}
+                  </span>
+                  <br />
+                  已中断执行（服务端查询已取消）
+                </div>
+              ) : item.error ? (
                 <div className="db-error">
                   <span className="sql-result-stmt">
                     语句 {idx + 1}：{item.sql.length > 80 ? `${item.sql.slice(0, 80)}…` : item.sql}

@@ -9,11 +9,14 @@ import type {
 } from './ipc';
 import type { TitleBarThemeColors } from './theme';
 import type {
+  ApiCookie,
   ApiFileResult,
   ApiImportResult,
   ApiRequestData,
   ApiRequestItem,
   ApiResponseResult,
+  ApiScriptInput,
+  ApiScriptResult,
   KeyValuePair,
   SseEvent,
   WebSocketEvent
@@ -24,6 +27,8 @@ import type {
   DbCreateResult,
   DbDdlResult,
   DbFieldsResult,
+  DbImportRequest,
+  DbImportResult,
   DbKind,
   DbListResult,
   DbQueryOptions,
@@ -40,18 +45,25 @@ import type {
   SftpResult,
   SshConnectResult,
   SshConnectionConfig,
-  SshEvent
+  SshEvent,
+  SshForwardResult,
+  SshForwardRule,
+  SshForwardStatus
 } from './terminal';
 import type {
   MqBinding,
   MqConnectResult,
   MqConnectionConfig,
+  MqConsumerGroup,
+  MqConsumerGroupDetail,
   MqDeleteResult,
   MqDestination,
   MqEvent,
   MqExchangeType,
   MqKind,
+  MqOffsetResetMode,
   MqPublishResult,
+  MqResetOffsetsResult,
   MqTailResult
 } from './mq';
 import type {
@@ -62,6 +74,7 @@ import type {
   K8sPodSummary,
   K8sServiceSummary
 } from './k8s';
+import type { ConfigExportBundle, ConfigExportResult } from './config-transfer';
 
 /**
  * preload 通过 contextBridge 暴露的全局 API（window.yolen）类型，**单一事实源**：
@@ -98,6 +111,17 @@ export interface YolenApi {
   sendApiRequest: (request: ApiRequestData) => Promise<ApiResponseResult>;
   exportApiRequest: (data: ApiRequestItem) => Promise<ApiFileResult>;
   importApiRequest: () => Promise<ApiImportResult>;
+  /** 列出主进程维护的 Cookie jar（按域名分组；值已脱敏，不回显明文） */
+  listApiCookies: () => Promise<{ ok: boolean; cookies: ApiCookie[]; error?: string }>;
+  /** 清空 Cookie jar；传 domain 只清该域名（含其子域） */
+  clearApiCookies: (domain?: string) => Promise<{ ok: boolean; error?: string }>;
+  /**
+   * 执行前置/后置脚本（主进程 node:vm 沙箱，带超时；脚本可用 pm.variables / pm.request / pm.response）。
+   * 返回执行后的变量集合与（前置脚本可能改写的）请求。
+   */
+  runApiScript: (input: ApiScriptInput) => Promise<ApiScriptResult>;
+  /** 选择文本文件并返回内容（OpenAPI YAML/JSON 导入用；解析在渲染层完成） */
+  pickApiTextFile: () => Promise<{ ok: boolean; name?: string; text?: string; error?: string }>;
   connectWebSocket: (url: string, connectionId: string) => Promise<void>;
   sendWebSocket: (connectionId: string, data: string) => Promise<void>;
   closeWebSocket: (connectionId: string) => Promise<void>;
@@ -158,6 +182,18 @@ export interface YolenApi {
     context?: string,
     options?: DbQueryOptions
   ) => Promise<DbQueryResult>;
+  /**
+   * 中断该连接上正在执行的查询。
+   * owner 为发起方标识（与 queryDb 的 options.cancelKey 一致）：
+   * 传入则精确取消该视图的查询，省略则回退队首（服务端当前语句）。
+   * 不支持中断的类型（见 shared 的 CANCELABLE_DB_KINDS）与「无查询在执行」均返回 ok:false + 原因，不抛异常。
+   */
+  cancelDbQuery: (id: string, owner?: string) => Promise<{ ok: boolean; error?: string }>;
+  /**
+   * 批量导入行数据到表（CSV/Excel 导入向导）。
+   * 行数据已在渲染层解析，主进程按 batchSize 分批写入并在一个事务内提交。
+   */
+  importDbRows: (request: DbImportRequest) => Promise<DbImportResult>;
   testSsh: (config: SshConnectionConfig) => Promise<SshConnectResult>;
   connectSsh: (config: SshConnectionConfig) => Promise<SshConnectResult>;
   isSshConnected: (connId: string) => Promise<boolean>;
@@ -194,6 +230,12 @@ export interface YolenApi {
   sftpRename: (connId: string, oldPath: string, newPath: string) => Promise<SftpResult<null>>;
   sftpReadText: (connId: string, path: string) => Promise<SftpResult<string>>;
   sftpWriteText: (connId: string, path: string, content: string) => Promise<SftpResult<null>>;
+  /** 启动一条端口转发（本地 -L / 远程 -R / 动态 -D）；bindPort 为 0 时返回系统分配端口 */
+  startSshForward: (connId: string, rule: SshForwardRule) => Promise<SshForwardResult>;
+  /** 停止端口转发（按规则 id）；不存在时也返回 ok:true（幂等） */
+  stopSshForward: (connId: string, ruleId: string) => Promise<{ ok: boolean; error?: string }>;
+  /** 列出活跃的端口转发；省略 connId 则返回全部连接上的转发 */
+  listSshForwards: (connId?: string) => Promise<SshForwardStatus[]>;
   ensureMqDriver: (kind: MqKind) => Promise<{ ok: boolean; error?: string }>;
   listMqDrivers: () => Promise<Array<{ kind: MqKind; installed: boolean }>>;
   testMq: (config: MqConnectionConfig) => Promise<MqConnectResult>;
@@ -253,6 +295,26 @@ export interface YolenApi {
     opts?: { durable?: boolean }
   ) => Promise<{ ok: boolean; error?: string }>;
   deleteMqExchange: (id: string, name: string) => Promise<{ ok: boolean; error?: string }>;
+  /**
+   * 列出消费组（仅 Kafka 支持；其他类型返回 ok:false + 明确原因）。
+   * `truncated` 为 true 表示组数超过上限、只返回了前 N 个——UI 必须提示，不可当作全集。
+   */
+  listMqConsumerGroups: (
+    id: string
+  ) => Promise<{ ok: boolean; groups?: MqConsumerGroup[]; truncated?: boolean; error?: string }>;
+  /** 查看消费组详情：成员、各分区已提交位点与堆积量（仅 Kafka） */
+  describeMqConsumerGroup: (
+    id: string,
+    groupId: string
+  ) => Promise<{ ok: boolean; detail?: MqConsumerGroupDetail; error?: string }>;
+  /** 重置消费组位点（仅 Kafka；危险操作，调用方须二次确认） */
+  resetMqOffsets: (
+    id: string,
+    groupId: string,
+    topic: string,
+    mode: MqOffsetResetMode,
+    offset?: number
+  ) => Promise<MqResetOffsetsResult>;
   onMqEvent: (listener: (event: MqEvent) => void) => () => void;
   ensureK8sDriver: () => Promise<{ ok: boolean; error?: string }>;
   isK8sDriverReady: () => Promise<boolean>;
@@ -269,4 +331,8 @@ export interface YolenApi {
     tailLines: number
   ) => Promise<{ ok: boolean; logs?: string; error?: string }>;
   deleteK8sPod: (namespace: string, pod: string) => Promise<K8sActionResult>;
+  /** 导出全部配置为单个 JSON 文件（保存对话框；凭据按 `enc:` 密文导出，不导出明文） */
+  exportAllConfig: (bundle: ConfigExportBundle) => Promise<ConfigExportResult>;
+  /** 选择配置文件并返回内容（导入用；格式识别与写入在渲染层完成） */
+  pickConfigFile: () => Promise<{ ok: boolean; name?: string; text?: string; error?: string }>;
 }

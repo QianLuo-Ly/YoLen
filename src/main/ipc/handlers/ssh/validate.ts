@@ -76,6 +76,8 @@ export function isValidSshConfig(config: SshConnectionConfig): boolean {
   if (!isValidEndpoint(config)) return false;
   const policy = config.hostKeyPolicy;
   if (policy !== undefined && policy !== null && !HOST_KEY_POLICIES.has(policy)) return false;
+  // 自动重连开关：未设置合法（等价开启），设置则必须是布尔（防 'false' 这类字符串被当成真值）
+  if (config.autoReconnect !== undefined && typeof config.autoReconnect !== 'boolean') return false;
   if (config.jump !== undefined && config.jump !== null) {
     if (typeof config.jump !== 'object' || Array.isArray(config.jump)) return false;
     if (!isValidEndpoint(config.jump)) return false;

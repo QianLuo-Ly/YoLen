@@ -3,6 +3,7 @@ import type {
   ApiAssertion,
   ApiAssertionResult,
   ApiAuth,
+  ApiExtractRule,
   ApiRequestBody,
   ApiRequestData,
   ApiRequestItem,
@@ -16,14 +17,19 @@ import { KeyValueTable } from './KeyValueTable';
 import { BodyEditor } from './BodyEditor';
 import { AuthPanel } from './AuthPanel';
 import { TestsEditor } from './TestsEditor';
+import { ScriptsEditor } from './ScriptsEditor';
+import { ExtractEditor } from './ExtractEditor';
 import { LoadTestModal } from '../modals/LoadTestModal';
+import { CookieJarModal } from '../modals/CookieJarModal';
 import { ResponseView } from '../views/ResponseView';
 import { CodeGenModal } from '../modals/CodeGenModal';
 import {
   CodeIcon,
+  CookieIcon,
   CopyIcon,
   DownloadIcon,
   GaugeIcon,
+  OpenApiIcon,
   TrashIcon,
   UploadIcon
 } from '@/components/icons';
@@ -33,10 +39,14 @@ import {
   deleteRequest,
   loadEnvVars,
   resolveEnvText,
+  saveEnvVars,
   saveRequest,
+  saveRequests,
   addHistory
 } from '../../utils/store';
 import { runAssertions } from '../../utils/tests';
+import { mergeEnvVars, resolveExtractValues } from '../../utils/extract';
+import { parseOpenApiText } from '../../utils/openapi';
 import { showToast } from '@/utils/toast';
 import { genCurl } from '../../utils/genCode';
 import { OPEN_API_REQUEST_EVENT } from '@/features/types';
@@ -45,14 +55,16 @@ interface Props {
   request: ApiRequestItem;
 }
 
-type EditorTab = 'params' | 'headers' | 'body' | 'auth' | 'tests';
+type EditorTab = 'params' | 'headers' | 'body' | 'auth' | 'tests' | 'scripts' | 'extract';
 
 const TABS: { key: EditorTab; label: string }[] = [
   { key: 'params', label: 'Params' },
   { key: 'headers', label: 'Headers' },
   { key: 'body', label: 'Body' },
   { key: 'auth', label: 'Auth' },
-  { key: 'tests', label: 'Tests' }
+  { key: 'tests', label: 'Tests' },
+  { key: 'scripts', label: '脚本' },
+  { key: 'extract', label: '提取' }
 ];
 
 /** 断言的人类可读描述（结果展示用） */
@@ -83,12 +95,16 @@ export function RequestEditor({ request }: Props) {
   const [body, setBody] = useState<ApiRequestBody>(request.body);
   const [auth, setAuth] = useState<ApiAuth>(request.auth ?? { type: 'none' });
   const [tests, setTests] = useState<ApiAssertion[]>(request.tests ?? []);
+  const [preScript, setPreScript] = useState(request.preScript ?? '');
+  const [postScript, setPostScript] = useState(request.postScript ?? '');
+  const [extract, setExtract] = useState<ApiExtractRule[]>(request.extract ?? []);
   const [assertionResults, setAssertionResults] = useState<ApiAssertionResult[]>([]);
   const [tab, setTab] = useState<EditorTab>('params');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<ApiResponseResult | null>(null);
   const [codeOpen, setCodeOpen] = useState(false);
   const [loadTestOpen, setLoadTestOpen] = useState(false);
+  const [cookieOpen, setCookieOpen] = useState(false);
 
   // 切换请求时同步本地状态（从历史记录/侧栏选中不同请求后编辑器需刷新）。
   // 采用 React 官方推荐的「render 期间调整状态」模式：比较 prop 引用，仅在变化时重置一次
@@ -104,11 +120,14 @@ export function RequestEditor({ request }: Props) {
     setBody(request.body);
     setAuth(request.auth ?? { type: 'none' });
     setTests(request.tests ?? []);
+    setPreScript(request.preScript ?? '');
+    setPostScript(request.postScript ?? '');
+    setExtract(request.extract ?? []);
     setResult(null);
     setAssertionResults([]);
   }
 
-  // 当前请求快照（供生成代码 / 导出用）
+  // 当前请求快照（供生成代码 / 导出 / 发送记录用）
   const currentRequest: ApiRequestItem = {
     id: request.id,
     name: name.trim() || '未命名请求',
@@ -119,7 +138,10 @@ export function RequestEditor({ request }: Props) {
     headers,
     body,
     auth,
-    tests
+    tests,
+    preScript,
+    postScript,
+    extract
   };
 
   const copyAsCurl = async () => {
@@ -163,6 +185,40 @@ export function RequestEditor({ request }: Props) {
       saveRequest(req);
       window.dispatchEvent(new CustomEvent(OPEN_API_REQUEST_EVENT, { detail: req.id }));
       showToast(`已导入「${res.data.name || '未命名请求'}」`);
+    } catch (err) {
+      showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  };
+
+  /** 从 OpenAPI / Swagger 文件批量导入接口（解析在渲染层，主进程只读文件文本） */
+  const handleImportOpenApi = async () => {
+    try {
+      const file = await window.yolen.pickApiTextFile();
+      if (!file.ok) {
+        if (file.error) showToast(file.error, 'error');
+        return;
+      }
+      const parsed = parseOpenApiText(file.text ?? '');
+      if (!parsed.ok || !parsed.operations) {
+        showToast(parsed.error ?? '导入失败', 'error');
+        return;
+      }
+      const items: ApiRequestItem[] = parsed.operations.map((op) => ({
+        id: createRequestId(),
+        name: op.name || '未命名请求',
+        kind: 'http',
+        method: op.method,
+        url: op.url,
+        params: op.params,
+        headers: op.headers,
+        body: op.body,
+        auth: op.auth ?? { type: 'none' },
+        tests: []
+      }));
+      // 一次批量写入（避免逐条写盘放大，§5.5）
+      saveRequests(items);
+      const suffix = parsed.truncated ? '（接口数超上限，已截断）' : '';
+      showToast(`已从「${file.name ?? 'OpenAPI'}」导入 ${items.length} 个接口${suffix}`);
     } catch (err) {
       showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`, 'error');
     }
@@ -222,10 +278,64 @@ export function RequestEditor({ request }: Props) {
     if (!url) return;
     setLoading(true);
     try {
-      const res = await window.yolen.sendApiRequest(buildResolvedRequest());
+      let resolved = buildResolvedRequest();
+
+      // 前置脚本（主进程 node:vm 沙箱）：可读写变量、改写请求
+      if (preScript.trim()) {
+        try {
+          const pre = await window.yolen.runApiScript({
+            phase: 'pre',
+            code: preScript,
+            variables: loadEnvVars(),
+            request: resolved
+          });
+          // 无论成功与否都回写变量（脚本可能已 set 了一部分）
+          saveEnvVars(pre.variables);
+          if (pre.request) resolved = pre.request;
+          if (!pre.ok) showToast(`前置脚本出错：${pre.error ?? '未知错误'}`, 'error');
+        } catch (err) {
+          showToast(`前置脚本执行失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        }
+      }
+
+      const res = await window.yolen.sendApiRequest(resolved);
       setResult(res);
       // 发送完成后执行断言校验
       setAssertionResults(runAssertions(tests, res));
+
+      // 成功后：后置脚本 + 声明式提取（均写回环境变量，供后续请求 {{变量名}} 引用）
+      if (res.ok) {
+        if (postScript.trim()) {
+          try {
+            const post = await window.yolen.runApiScript({
+              phase: 'post',
+              code: postScript,
+              variables: loadEnvVars(),
+              response: {
+                status: res.status,
+                statusText: res.statusText,
+                headers: res.headers,
+                bodyText: res.bodyText
+              }
+            });
+            saveEnvVars(post.variables);
+            if (!post.ok) showToast(`后置脚本出错：${post.error ?? '未知错误'}`, 'error');
+          } catch (err) {
+            showToast(
+              `后置脚本执行失败：${err instanceof Error ? err.message : String(err)}`,
+              'error'
+            );
+          }
+        }
+        if (extract.length > 0) {
+          const values = resolveExtractValues(extract, res);
+          if (values.length > 0) {
+            saveEnvVars(mergeEnvVars(loadEnvVars(), values));
+            showToast(`已提取 ${values.length} 个变量`);
+          }
+        }
+      }
+
       // 成功响应记录历史；失败重试不受 5 秒去重窗口限制
       addHistory(currentRequest, res.ok);
     } catch (e) {
@@ -258,7 +368,10 @@ export function RequestEditor({ request }: Props) {
       headers,
       body,
       auth,
-      tests
+      tests,
+      preScript,
+      postScript,
+      extract
     });
   };
 
@@ -328,6 +441,16 @@ export function RequestEditor({ request }: Props) {
           导出
         </ToolButton>
         <ToolButton
+          icon={OpenApiIcon}
+          title="从 OpenAPI / Swagger 文件批量导入接口"
+          onClick={() => void handleImportOpenApi()}
+        >
+          导入 OpenAPI
+        </ToolButton>
+        <ToolButton icon={CookieIcon} title="查看 / 清空 Cookie jar" onClick={() => setCookieOpen(true)}>
+          Cookie
+        </ToolButton>
+        <ToolButton
           icon={TrashIcon}
           title="清空响应结果"
           onClick={() => {
@@ -378,6 +501,15 @@ export function RequestEditor({ request }: Props) {
         {tab === 'body' && <BodyEditor body={body} onChange={setBody} />}
         {tab === 'auth' && <AuthPanel auth={auth} onChange={setAuth} />}
         {tab === 'tests' && <TestsEditor tests={tests} onChange={setTests} />}
+        {tab === 'scripts' && (
+          <ScriptsEditor
+            preScript={preScript}
+            postScript={postScript}
+            onPreChange={setPreScript}
+            onPostChange={setPostScript}
+          />
+        )}
+        {tab === 'extract' && <ExtractEditor rules={extract} onChange={setExtract} />}
       </div>
 
       <ResponseView result={result} loading={loading} />
@@ -399,6 +531,7 @@ export function RequestEditor({ request }: Props) {
       {loadTestOpen && (
         <LoadTestModal request={buildResolvedRequest()} onClose={() => setLoadTestOpen(false)} />
       )}
+      <CookieJarModal open={cookieOpen} onClose={() => setCookieOpen(false)} />
     </div>
   );
 }

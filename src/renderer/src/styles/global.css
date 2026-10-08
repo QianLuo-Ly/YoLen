@@ -18,3 +18,5 @@
 @import './terminal.css';
 @import './editors.css';
 @import './error-boundary.css';
+/* 追加于末尾：选择器统一 .cmdk-* 前缀，与既有分片无覆盖关系，不影响上面的源顺序 */
+@import './command-palette.css';

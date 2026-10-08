@@ -18,6 +18,8 @@ export async function createPostgresConnection(
     Client: new (opts: Record<string, unknown>) => {
       connect: () => Promise<void>;
       end: () => Promise<void>;
+      /** 后端会话进程号（取消查询时作为 pg_cancel_backend 的入参） */
+      processID?: number;
       query: (
         sql: string,
         values?: unknown[]
@@ -30,12 +32,14 @@ export async function createPostgresConnection(
   };
   // TLS 校验策略统一解析（未配置 = 放行自签名；配置 CA 后严格校验，避免 CA 形同虚设）
   const tlsOptions = resolveTlsOptions(config, config.ssl);
-  const client = new driver.Client({
+  // 连接参数留一份：取消查询要另开一条临时连接下发 pg_cancel_backend，需复用同一套凭据与 TLS 配置
+  const clientOptions = {
     ...buildConnectOptions(config),
     connectionTimeoutMillis: 10_000,
     // SSL：配置开启后启用（服务端要求 SSL 时否则连不上）
     ...(tlsOptions ? { ssl: tlsOptions } : {})
-  });
+  };
+  const client = new driver.Client(clientOptions);
   // 查询串行队列：pg Client 单连接并发 query 会触发弃用警告（pg@9 起抛错），
   // 前一个查询失败不阻断队列（错误由调用方捕获），保证后续任务照常执行
   let queryChain: Promise<unknown> = Promise.resolve();
@@ -66,6 +70,26 @@ export async function createPostgresConnection(
         res.rows,
         res.fields.map((f) => f.name)
       );
+    },
+    /**
+     * 取消当前查询：pg 没有客户端侧的取消 API，只能另开一条临时连接向服务端下发
+     * `pg_cancel_backend(pid)`。代价是一次握手（几十毫秒），仅在用户主动取消时发生。
+     *
+     * 不采用「销毁主连接 socket」的野路子：那样会把连接一起报废，
+     * 用户取消后还得重连才能继续用——取消查询不该以牺牲连接为代价。
+     */
+    cancelQuery: async () => {
+      const backendPid = client.processID;
+      if (!Number.isFinite(backendPid)) {
+        throw new Error('未能获取后端会话 ID，无法中断（请稍后重试）');
+      }
+      const canceller = new driver.Client(clientOptions);
+      try {
+        await canceller.connect();
+        await canceller.query('SELECT pg_cancel_backend($1)', [backendPid]);
+      } finally {
+        await canceller.end().catch(() => undefined);
+      }
     }
   };
   // PG 服务器断连/会话被终止时若无 error 监听会抛 uncaughtException 崩溃主进程；

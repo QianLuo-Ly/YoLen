@@ -37,6 +37,12 @@ export interface SshConnectionConfig {
   hostKeyPolicy?: SshHostKeyPolicy;
   /** 跳板机配置（未设置 = 直连目标主机） */
   jump?: SshJumpConfig;
+  /**
+   * 断线自动重连（未设置 = 开启）。
+   * 默认开启的理由：SSH 断线多为网络抖动/服务端重启，用户期望的是「自己好起来」；
+   * 显式设为 false 用于「我要自己判断何时重连」的运维场景（如正在排查服务端故障）。
+   */
+  autoReconnect?: boolean;
 }
 
 /** 已知主机公钥记录（按 host:port 索引；值是 SHA256 指纹，形如 SHA256:xxxx） */
@@ -96,8 +102,70 @@ export interface SftpProgress {
 export interface SshEvent {
   /** 事件所属连接 id */
   connId: string;
-  /** data=终端输出；error=错误信息；exit=会话退出；sftp-progress=SFTP 传输进度 */
-  type: 'data' | 'error' | 'exit' | 'sftp-progress';
+  /**
+   * data=终端输出；error=错误信息；exit=会话退出；sftp-progress=SFTP 传输进度；
+   * reconnecting=自动重连进行中（data 为 SshReconnectState 的 JSON 串）；
+   * reconnected=自动重连成功（终端输出已重新挂载）；
+   * reconnect-failed=达到重试上限已放弃（data 为失败原因）
+   */
+  type:
+    | 'data'
+    | 'error'
+    | 'exit'
+    | 'sftp-progress'
+    | 'reconnecting'
+    | 'reconnected'
+    | 'reconnect-failed';
   data?: string;
   time: number;
+}
+
+/**
+ * 端口转发类型（对齐 ssh 的 -L / -R / -D）：
+ * - local：本机监听，流量经 SSH 送到远端目标（最常用——访问跳板机后面的内网服务）
+ * - remote：远端监听，流量回传到本机目标（把本地服务反向暴露给远端）
+ * - dynamic：本机监听为 SOCKS5 代理，目标地址由客户端请求动态指定
+ */
+export type SshForwardType = 'local' | 'remote' | 'dynamic';
+
+/** 端口转发规则（可保存，并随连接自动建立） */
+export interface SshForwardRule {
+  id: string;
+  /** 规则名（面板展示） */
+  name: string;
+  type: SshForwardType;
+  /** 监听地址（local/dynamic 指本机，remote 指远端）；默认 127.0.0.1 */
+  bindHost: string;
+  /** 监听端口；0 = 由系统分配空闲端口（仅 local / dynamic 支持） */
+  bindPort: number;
+  /** 目标地址（local 为远端目标，remote 为本机目标；dynamic 留空由请求指定） */
+  targetHost: string;
+  targetPort: number;
+}
+
+/** 转发运行状态（面板展示） */
+export interface SshForwardStatus {
+  rule: SshForwardRule;
+  /** active=运行中；error=启动失败或已中断 */
+  state: 'active' | 'error';
+  /** 实际监听端口（bindPort 为 0 时为系统分配值） */
+  boundPort: number;
+  /** 累计接受的连接数 */
+  connections: number;
+  error?: string;
+}
+
+/** 端口转发启动结果 */
+export interface SshForwardResult {
+  ok: boolean;
+  status?: SshForwardStatus;
+  error?: string;
+}
+
+/** 自动重连状态（SshEvent.type='reconnecting' 时 data 为该结构的 JSON 串） */
+export interface SshReconnectState {
+  /** 第几次重试（从 1 开始） */
+  attempt: number;
+  /** 距下次重试的毫秒数 */
+  delayMs: number;
 }

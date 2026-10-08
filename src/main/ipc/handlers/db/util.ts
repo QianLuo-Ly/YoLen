@@ -40,6 +40,13 @@ export interface ActiveConnection {
   user?: string;
   /** 实际绑定的默认库（PostgreSQL 连接固定单库，用于多库校验） */
   database?: string;
+  /**
+   * 建连所用 SSH 隧道连接 id（未走隧道时为空）。
+   * 幂等重连比较用：用户改了隧道选择后必须重建连接，否则会继续复用旧隧道地址。
+   * 注意 host/port 快照存的是**用户配置的真实值**（非改写后的 127.0.0.1/转发端口），
+   * 由 conn.ts 在应用隧道后还原，保证 DB_CONNECT 比较语义一致。
+   */
+  sshConnId?: string;
   /** 是否启用 SSL（PostgreSQL 建连时生效；编辑连接后幂等比较用） */
   ssl?: boolean;
   /**
@@ -51,6 +58,14 @@ export interface ActiveConnection {
   close: () => Promise<void>;
   /** 活性探测：重连/复用前验证连接真实可用（未实现则视为可用） */
   ping?: () => Promise<void>;
+  /**
+   * 中断该连接上正在执行的查询。
+   *
+   * 未实现 = 该类型不支持中断（SQLite 同步执行、Redis 无单命令撤销，见 shared 的
+   * CANCELABLE_DB_KINDS）；调用方（ops.ts）在登记运行中查询时读取本方法，
+   * 缺失则在取消请求时返回明确提示，而不是静默失败。
+   */
+  cancelQuery?: () => void | Promise<void>;
   query: (
     sql: string,
     params?: unknown[],
@@ -90,6 +105,19 @@ export interface ActiveConnection {
 export const connections = new Map<string, ActiveConnection>();
 /** 连接建立中（id → in-flight promise）：并发 connectDb 复用同一建立过程，避免重复建连接泄漏 */
 export const connecting = new Map<string, Promise<void>>();
+
+/**
+ * 运行中查询注册表（`DB_QUERY` 登记 / `DB_CANCEL_QUERY` 取消）：
+ * 实现拆在 queryRegistry.ts（纯逻辑、无 electron 依赖，可单测），此处仅转发，保持调用方路径不变。
+ */
+export {
+  activeRunningQuery,
+  findRunningQuery,
+  registerRunningQuery,
+  runningQueries,
+  unregisterRunningQuery,
+  type RunningQuery
+} from './queryRegistry';
 
 /**
  * 连接归属：连接 id → 发起该连接的渲染上下文。

@@ -71,9 +71,10 @@ export function useTableTabs() {
 
   /** 新建 SQL 控制台标签并激活（调用方负责切换到数据库模块）。
    *  opts.database / opts.schema 为打开时绑定的库 / schema（右键库/schema 节点进入时携带），
-   *  控制台内执行前会自动切换会话上下文到该库。 */
+   *  控制台内执行前会自动切换会话上下文到该库；
+   *  opts.initialSql 为创建时预填进编辑器的 SQL（如终端日志「用该值查库」联动带入，seed 一次）。 */
   const openConsoleTab = useCallback(
-    (connId: string, opts?: { database?: string; schema?: string }) => {
+    (connId: string, opts?: { database?: string; schema?: string; initialSql?: string }) => {
       const id = `console|${crypto.randomUUID()}`;
       const database = opts?.database ?? '';
       const schema = opts?.schema ?? '';
@@ -87,7 +88,8 @@ export function useTableTabs() {
           schema,
           table: '',
           label: bound ? `SQL 控制台 · ${bound}` : 'SQL 控制台',
-          type: 'console'
+          type: 'console',
+          initialSql: opts?.initialSql
         }
       ]);
       setActiveTabId(id);

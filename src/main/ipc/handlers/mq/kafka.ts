@@ -3,10 +3,23 @@ import {
   normalizeKafkaSaslMechanism,
   type KafkaSaslMechanism,
   type MqConnectionConfig,
+  type MqConsumerGroup,
+  type MqConsumerGroupDetail,
+  type MqConsumerGroupMember,
   type MqMessage
 } from '@shared/types';
 import { detectJsonFormat } from '@shared/utils';
 import { resolveTlsOptions } from '../../tls';
+import {
+  aggregatePartitionLags,
+  assignmentLabels,
+  computeResetOffsets,
+  decodeMemberAssignment,
+  DESCRIBE_GROUP_BATCH,
+  normalizeOffset,
+  uniqueTopics
+} from './consumerGroup';
+import { checkKafkaTopicName } from './validate';
 import {
   loadMqDriver,
   resolveSecret,
@@ -18,9 +31,30 @@ import {
 
 // ── Kafka（kafkajs） ─────────────────────────────────────────────────
 
-/** Kafka 主题名约束（broker 侧规定）：仅字母/数字/点/下划线/连字符，且不能是 "." 或 ".."，长度 ≤ 249 */
-const KAFKA_TOPIC_RE = /^[a-zA-Z0-9._-]+$/;
-const KAFKA_TOPIC_MAX = 249;
+/**
+ * 主题名校验：复用 IPC 参数校验层的同一份规则（validate.ts），避免驱动层与入口层规则漂移。
+ * 非法名直接拒绝（防误操作与注入）。
+ */
+function validateKafkaTopic(name: string): string | null {
+  return checkKafkaTopicName(name);
+}
+
+/**
+ * 分批调用 describeGroups：kafkajs 内部会按 group coordinator 归组并行发送，但一次请求携带过多
+ * 组 id 仍可能超出 broker 请求体积限制。按 DESCRIBE_GROUP_BATCH 分批，在批量（不逐组串行）的
+ * 前提下降低单请求体积。
+ */
+async function describeGroupsBatched(
+  admin: Kafkajs.Admin,
+  groupIds: string[]
+): Promise<Kafkajs.GroupDescription[]> {
+  const out: Kafkajs.GroupDescription[] = [];
+  for (let i = 0; i < groupIds.length; i += DESCRIBE_GROUP_BATCH) {
+    const { groups } = await admin.describeGroups(groupIds.slice(i, i + DESCRIBE_GROUP_BATCH));
+    out.push(...groups);
+  }
+  return out;
+}
 
 /**
  * 构造 kafkajs 的 SASL 选项。
@@ -54,17 +88,6 @@ function buildSaslOptions(
  * withMqTimeout 的 10s 兜底，否则外层超时先触发。
  */
 const KAFKA_JOIN_TIMEOUT_MS = 6_000;
-
-/** 主题名校验：非空 / 长度 / 字符集，非法名直接拒绝（防误操作与注入） */
-function validateKafkaTopic(name: string): string | null {
-  const n = name.trim();
-  if (!n) return '名称不能为空';
-  if (n.length > KAFKA_TOPIC_MAX) return `名称长度不能超过 ${KAFKA_TOPIC_MAX} 个字符`;
-  if (!KAFKA_TOPIC_RE.test(n) || n === '.' || n === '..') {
-    return '主题名仅允许字母、数字、点、下划线、连字符（且不能为 . 或 ..）';
-  }
-  return null;
-}
 
 /** 分区末端偏移（admin.fetchTopicOffsets 返回，offset/high 为日志末端、low 为日志起点） */
 interface KafkaPartitionOffsets {
@@ -379,6 +402,129 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
       await a.connect();
       try {
         await a.deleteTopics({ topics: [name] });
+      } finally {
+        await a.disconnect();
+      }
+    },
+    /**
+     * 列出消费组：listGroups 取全部组 id，再分批 describeGroups 补齐状态 / 协议 / 成员数 / 订阅主题。
+     * 超过 max 截断到前 max 个（防单次响应过大，见 consumerGroup.MAX_CONSUMER_GROUPS）。
+     * 订阅主题由成员分配解码得出（Empty 组无成员 → 主题为空，属正常）。
+     */
+    async listConsumerGroups(max) {
+      const a = kafka.admin();
+      await a.connect();
+      try {
+      const { groups } = await a.listGroups();
+      const overviews = new Map(groups.map((g) => [g.groupId, g]));
+      const limit = Math.max(max, 0);
+      const ids = groups.slice(0, limit).map((g) => g.groupId);
+      // 截断如实上报：被截掉的部分 UI 必须能提示用户，否则会把它当成消费组全集
+      const truncated = groups.length > limit;
+      if (ids.length === 0) return { groups: [], truncated: false };
+        const byId = new Map((await describeGroupsBatched(a, ids)).map((d) => [d.groupId, d]));
+        const result: MqConsumerGroup[] = ids.map((groupId) => {
+          const desc = byId.get(groupId);
+          const overview = overviews.get(groupId);
+          const decoded = desc
+            ? desc.members.flatMap((m) => decodeMemberAssignment(m.memberAssignment))
+            : [];
+          return {
+            groupId,
+            state: desc?.state ?? 'Unknown',
+            protocolType: desc?.protocolType ?? overview?.protocolType ?? '',
+            members: desc?.members.length ?? 0,
+            topics: uniqueTopics(decoded)
+          };
+        });
+        return { groups: result, truncated };
+      } finally {
+        await a.disconnect();
+      }
+    },
+    /**
+     * 消费组详情：成员（含分配解码）+ 各分区已提交位点与堆积。
+     * 位点来源 fetchOffsets（不带 topics = 该组全部已提交位点），末端位点来源 fetchTopicOffsets；
+     * 末端位点与提交位点相减得 lag（纯函数 aggregatePartitionLags 处理归一 / 钳制 / 汇总）。
+     * 组不存在 / 无提交时返回空分区表（不报错），便于 UI 展示「无堆积」。
+     */
+    async describeConsumerGroup(groupId) {
+      const a = kafka.admin();
+      await a.connect();
+      try {
+        const { groups } = await a.describeGroups([groupId]);
+        const desc = groups.find((g) => g.groupId === groupId);
+        const members: MqConsumerGroupMember[] = (desc?.members ?? []).map((m) => ({
+          memberId: m.memberId,
+          clientId: m.clientId,
+          clientHost: m.clientHost,
+          assignments: assignmentLabels(decodeMemberAssignment(m.memberAssignment))
+        }));
+        // 该组全部已提交位点（topics 省略 = 所有已提交主题）
+        const committed = await a.fetchOffsets({ groupId });
+        const topics = committed.map((c) => c.topic);
+        // 末端位点：逐主题拉取；主题已被删除 / 无权访问时跳过（不阻断其余主题展示）
+        const endOffsets = await Promise.allSettled(topics.map((t) => a.fetchTopicOffsets(t)));
+        const endByTopic = new Map<string, Map<number, number>>();
+        endOffsets.forEach((r, i) => {
+          if (r.status !== 'fulfilled') return;
+          const map = new Map<number, number>();
+          for (const p of r.value) {
+            const high = Number(p.high);
+            map.set(p.partition, Number.isFinite(high) ? high : 0);
+          }
+          endByTopic.set(topics[i], map);
+        });
+        const entries = [];
+        for (const { topic, partitions } of committed) {
+          const endForTopic = endByTopic.get(topic);
+          if (!endForTopic) continue; // 主题不可访问：跳过该主题的分区
+          for (const p of partitions) {
+            entries.push({
+              topic,
+              partition: p.partition,
+              currentOffset: normalizeOffset(p.offset),
+              logEndOffset: endForTopic.get(p.partition) ?? 0
+            });
+          }
+        }
+        const { partitions, totalLag } = aggregatePartitionLags(entries);
+        return {
+          groupId,
+          state: desc?.state ?? 'Unknown',
+          members,
+          partitions,
+          totalLag
+        } satisfies MqConsumerGroupDetail;
+      } finally {
+        await a.disconnect();
+      }
+    },
+    /**
+     * 重置消费组位点（危险操作）：先取各分区日志边界，按模式算出目标位点，再 setOffsets 提交。
+     * 组必须处于非活跃状态（kafkajs 会在组运行时报错，由 handler 映射为可操作中文提示）。
+     * 返回受影响分区数。
+     */
+    async resetOffsets(groupId, topic, mode, offset) {
+      const nameErr = validateKafkaTopic(topic);
+      if (nameErr) throw new Error(nameErr);
+      const a = kafka.admin();
+      await a.connect();
+      try {
+        const raw = await a.fetchTopicOffsets(topic);
+        if (raw.length === 0) throw new Error('该主题没有可用分区');
+        const bounds = raw.map((p) => {
+          const low = Number(p.low);
+          const high = Number(p.high);
+          return {
+            partition: p.partition,
+            low: Number.isFinite(low) ? low : 0,
+            high: Number.isFinite(high) ? high : 0
+          };
+        });
+        const partitions = computeResetOffsets(bounds, mode, offset);
+        await a.setOffsets({ groupId, topic, partitions });
+        return partitions.length;
       } finally {
         await a.disconnect();
       }

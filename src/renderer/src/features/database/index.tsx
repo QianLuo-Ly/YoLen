@@ -66,8 +66,13 @@ void refreshDbDriverStatus();
 void refreshConnectedIds();
 
 /** 打开 SQL 控制台并绑定库/schema（头部按钮与右键菜单共用，payload 见 OpenSqlConsolePayload） */
-function openSqlConsole(connId: string, database?: string, schema?: string): void {
-  const payload: OpenSqlConsolePayload = { connId, database, schema };
+function openSqlConsole(
+  connId: string,
+  database?: string,
+  schema?: string,
+  initialSql?: string
+): void {
+  const payload: OpenSqlConsolePayload = { connId, database, schema, initialSql };
   window.dispatchEvent(
     new CustomEvent<OpenSqlConsolePayload>(OPEN_SQL_CONSOLE_EVENT, { detail: payload })
   );

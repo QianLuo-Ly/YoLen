@@ -3,8 +3,14 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { stripAnsi } from '@shared/utils';
-import { REPRODUCE_API_EVENT, type ReproduceApiPayload } from '@/features/types';
-import { extractTraceId, parseLogRequest } from '../parseLog';
+import {
+  QUERY_DB_FROM_LOG_EVENT,
+  REPRODUCE_API_EVENT,
+  type QueryDbFromLogPayload,
+  type ReproduceApiPayload
+} from '@/features/types';
+import { extractLogValues, extractTraceId, parseLogRequest } from '../parseLog';
+import { loadSshConnection } from '../store';
 
 interface Props {
   connId: string;
@@ -19,7 +25,7 @@ interface CtxMenuState {
 
 /**
  * xterm.js 终端组件：渲染 SSH shell 输出 + 键盘输入转发 + 日志行右键菜单。
- * 右键日志行可：复制该行 / 复制 traceID / 复现为 API 请求（跨模块联动）。
+ * 右键日志行可：复制该行 / 复制 traceID / 复现为 API 请求 / 用该值查库（跨模块联动）。
  * 会话生命周期由主进程管理；组件卸载只清理本地终端实例。
  * 注意：父组件切换视图时用 CSS 隐藏（display:none）而非卸载，
  * 保持 xterm 实例常驻，切回时 ResizeObserver 自动恢复尺寸。
@@ -202,9 +208,22 @@ export function TerminalView({ connId }: Props) {
     setMenu(null);
   };
 
+  /** 「用该值查库」：派发联动事件（数据库模块消费），带上所在 SSH 主机便于选中同机连接 */
+  const queryDbFromLog = (value: string) => {
+    const conn = loadSshConnection(connId);
+    const payload: QueryDbFromLogPayload = { value, source: menu?.text, sshHost: conn?.host };
+    window.dispatchEvent(
+      new CustomEvent<QueryDbFromLogPayload>(QUERY_DB_FROM_LOG_EVENT, { detail: payload })
+    );
+    setMenu(null);
+  };
+
   // 菜单打开时解析一次（行内容固定）
   const traceId = menu ? extractTraceId(menu.text) : null;
   const logRequest = menu ? parseLogRequest(menu.text) : null;
+  const logValues = menu ? extractLogValues(menu.text) : [];
+  // 多个候选时截断显示，保证菜单可读（完整值仍会随事件派发）
+  const shortValue = (v: string) => (v.length > 24 ? `${v.slice(0, 24)}…` : v);
 
   return (
     <>
@@ -227,6 +246,11 @@ export function TerminalView({ connId }: Props) {
               复现为 API 请求
             </button>
           )}
+          {logValues.map((value) => (
+            <button key={value} className="ctx-menu-item" onClick={() => queryDbFromLog(value)}>
+              用该值查库：{shortValue(value)}
+            </button>
+          ))}
         </div>
       )}
     </>

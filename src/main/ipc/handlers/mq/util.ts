@@ -7,11 +7,14 @@ import {
   IpcChannels,
   MQ_KINDS,
   type MqBinding,
+  type MqConsumerGroup,
+  type MqConsumerGroupDetail,
   type MqDestination,
   type MqEvent,
   type MqExchangeType,
   type MqKind,
-  type MqMessage
+  type MqMessage,
+  type MqOffsetResetMode
 } from '@shared/types';
 
 /**
@@ -71,6 +74,22 @@ export interface MqDriver {
   ) => Promise<void>;
   /** 删除交换机（仅 RabbitMQ 实现，其余类型提示不支持） */
   deleteExchange?: (name: string) => Promise<void>;
+  /**
+   * 列出消费组（仅 Kafka 实现；max 为组数上限，超出截断）。
+   * `truncated` 必须如实上报：消费组数量是运维用来判断「有没有组被漏看」的依据，
+   * 若只返回前 max 条而不说明，UI 会把截断列表当成全集（漏掉的组永远看不见）。
+   * 未实现 = 该类型不支持消费组。
+   */
+  listConsumerGroups?: (max: number) => Promise<{ groups: MqConsumerGroup[]; truncated: boolean }>;
+  /** 消费组详情：成员 + 各分区位点与堆积（仅 Kafka 实现） */
+  describeConsumerGroup?: (groupId: string) => Promise<MqConsumerGroupDetail>;
+  /** 重置消费组位点（仅 Kafka 实现，危险操作）；返回受影响分区数 */
+  resetOffsets?: (
+    groupId: string,
+    topic: string,
+    mode: MqOffsetResetMode,
+    offset?: number
+  ) => Promise<number>;
 }
 
 /** 活跃连接池：id → 连接（主进程常驻，按配置 id 管理） */
