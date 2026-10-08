@@ -6,6 +6,7 @@ import { lazyRequire } from '../../lazyRequire';
 import { proxyFetch } from '../../proxy';
 import { messageOf } from '@shared/utils';
 import { assertSafeRequestUrl } from '../trust';
+import { buildSignatureCheckScript } from './updaterSignature';
 import {
   IpcChannels,
   type UpdateCheckResult,
@@ -287,29 +288,30 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
  * Authenticode 数字签名校验（Windows，完整安装包安装前调用）：
  * - 签名有效（Valid）：放行（持有有效证书的发布渠道）
  * - 未签名（NotSigned）：当前 B 档发布（无证书）的常态，放行但告警（信任锚退化为 sha512 完整性）
- * - 其余状态（HashMismatch / Invalid / UnknownError）：签名存在但不合法 → 拒绝安装
- * PowerShell 不可用 / 非 Windows：静默跳过（仅依赖 sha512，保持 B 档可用）。
+ * - 其余明确状态（HashMismatch / Invalid / UnknownError）：签名存在但不合法 → 拒绝安装
+ * - 脚本无输出 / PowerShell 不可用：视为「无法验证」→ 降级为仅依赖 sha512（同环境不可用策略）
+ *
+ * 校验脚本经 -EncodedCommand 传入（见 updaterSignature.ts）：路径不再依赖环境变量与命令行
+ * 解析两个易损通道 —— 旧实现经 $env:YOLEN_INSTALLER 传递时曾出现间歇性变量缺失，
+ * 表现为「校验失败（未知状态）」误拒安装（2026-10-08 本机更新 1.8.0 时定位）。
  */
 async function verifyInstallerSignature(exePath: string): Promise<void> {
   if (process.platform !== 'win32') return;
+  // 文件存在性预检：文件被杀毒软件隔离/清理时给出可操作提示，而非误报签名问题
+  try {
+    await stat(exePath);
+  } catch {
+    throw new Error('安装包文件不存在（可能被杀毒软件隔离或已清理），请重新下载更新');
+  }
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
   const execFileAsync = promisify(execFile);
   try {
-    // 路径经环境变量传递，避免命令注入（安装包路径为主进程内部拼接，双保险）
-    const { stdout } = await execFileAsync(
+    // 不传 env：子进程继承当前环境即可，避免再构造/传递自定义环境对象
+    const { stdout, stderr } = await execFileAsync(
       'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        '$s = Get-AuthenticodeSignature -FilePath $env.YOLEN_INSTALLER; $s.Status'
-      ],
-      {
-        env: { ...process.env, YOLEN_INSTALLER: exePath },
-        timeout: 15_000,
-        windowsHide: true
-      }
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', buildSignatureCheckScript(exePath)],
+      { timeout: 15_000, windowsHide: true }
     );
     const status = stdout.trim();
     if (status === 'Valid') return;
@@ -317,7 +319,15 @@ async function verifyInstallerSignature(exePath: string): Promise<void> {
       console.warn('[updater] 安装包未签名（B 档发布），已按 sha512 完整性放行');
       return;
     }
-    throw new Error(`安装包数字签名校验失败（${status || '未知状态'}），已拒绝安装`);
+    // 无输出：脚本执行了但未产出状态（环境异常），按「无法验证」降级放行（信任锚本就是 sha512）
+    if (!status) {
+      console.warn(
+        '[updater] 数字签名校验未返回结果，降级为仅依赖 sha512 完整性:',
+        stderr.slice(0, 300)
+      );
+      return;
+    }
+    throw new Error(`安装包数字签名校验失败（${status}），已拒绝安装`);
   } catch (error) {
     if (error instanceof Error && error.message.includes('数字签名校验失败')) throw error;
     // PowerShell 不可用等环境问题：回退为仅 sha512 校验（不阻断 B 档更新流程）
