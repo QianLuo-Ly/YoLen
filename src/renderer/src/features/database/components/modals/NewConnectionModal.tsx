@@ -212,24 +212,24 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       open
       title={isEdit ? '编辑数据库连接' : '新建数据库连接'}
       width={680}
+      className="db-conn-modal"
       onClose={() => onClose()}
     >
-      {/* 类型选择 + 驱动下载：同一行紧凑展示 */}
+      {/* 类型选择：一行 4 个的卡片网格；驱动状态靠右与「类型」标签同一行 */}
       <div className="kind-select-row">
         <span className="setting-field-label">类型</span>
-        <KindSelect value={kind} onChange={selectKind} />
         <DriverStatusRow
           ready={driverReady}
           downloading={driver.downloading}
           onDownload={() => void driver.handleDownload(kind)}
         />
       </div>
+      <KindSelect value={kind} onChange={selectKind} />
       {driver.downloadError && <div className="modal-error">{driver.downloadError}</div>}
 
       <div className="modal-form">
-        {/* 连接串导入：与输入框同一行，粘贴后自动解析回填（无按钮） */}
-        <div className="conn-str-row">
-          <span className="setting-field-label">连接串导入</span>
+        {/* 连接串导入：标签在上、输入框在下（与其他字段一致，粘贴后自动解析回填） */}
+        <FormField label="连接串导入">
           <input
             className="text-input conn-str-input"
             value={connStr}
@@ -237,7 +237,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
             spellCheck={false}
             onChange={(e) => handleConnStrChange(e.target.value)}
           />
-        </div>
+        </FormField>
         <FormField label="名称">
           <input
             className="text-input"
@@ -279,8 +279,9 @@ export function NewConnectionModal({ onClose, initial }: Props) {
           </>
         ) : (
           <>
-            {/* 主机 | 端口 */}
-            <div className="setting-fields">
+            {/* 短字段两两一行（主机|端口、用户名|密码、数据库|SSH 隧道）：
+                这些值都很短，各占一整行会把弹窗撑得很长 */}
+            <div className="modal-field-pair">
               <FormField label="主机">
                 <input
                   className="text-input"
@@ -301,8 +302,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 />
               </FormField>
             </div>
-            {/* 用户名 | 密码 */}
-            <div className="setting-fields">
+            <div className="modal-field-pair">
               {meta.needsUser && (
                 <FormField label="用户名">
                   <input
@@ -330,35 +330,57 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                   onChange={(e) => update({ password: e.target.value })}
                 />
               </FormField>
-              {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
-              <EncryptionWarning />
             </div>
-            {/* 数据库字段（形态由能力矩阵决定：redis=DB 编号 / oracle=Service Name / es 无库概念） */}
-            {caps.databaseField !== 'none' && (
-              <FormField
-                label={
-                  caps.databaseField === 'db-number'
-                    ? 'DB 编号'
-                    : caps.databaseField === 'service-name'
-                      ? 'Service Name'
-                      : '数据库'
-                }
-              >
-                <input
-                  className="text-input"
-                  value={config.databases[0] ?? ''}
-                  placeholder={
+            {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
+            <EncryptionWarning />
+            {/* 数据库字段 + SSH 隧道成对（库字段形态由能力矩阵决定：redis=DB 编号 /
+                oracle=Service Name / es 无库概念）；隧道说明移到行外整行展示，免得挤在半列里折行 */}
+            <div className="modal-field-pair">
+              {caps.databaseField !== 'none' && (
+                <FormField
+                  label={
                     caps.databaseField === 'db-number'
-                      ? 'db 编号（0-15，留空默认 0）'
+                      ? 'DB 编号'
                       : caps.databaseField === 'service-name'
-                        ? '如 XE / ORCLPDB1（连接实例服务名）'
-                        : '数据库名（可选，可稍后多选）'
+                        ? 'Service Name'
+                        : '数据库'
                   }
-                  spellCheck={false}
-                  onChange={(e) => update({ databases: e.target.value ? [e.target.value] : [] })}
+                >
+                  <input
+                    className="text-input"
+                    value={config.databases[0] ?? ''}
+                    placeholder={
+                      caps.databaseField === 'db-number'
+                        ? 'db 编号（0-15，留空默认 0）'
+                        : caps.databaseField === 'service-name'
+                          ? '如 XE / ORCLPDB1（连接实例服务名）'
+                          : '数据库名（可选，可稍后多选）'
+                    }
+                    spellCheck={false}
+                    onChange={(e) => update({ databases: e.target.value ? [e.target.value] : [] })}
+                  />
+                </FormField>
+              )}
+              {/* SSH 隧道：经已保存的 SSH 连接转发到数据库主机（跳板机访问内网库）。
+                  仅非文件型类型展示；连接需先在终端模块建立，否则连接时会给出明确提示 */}
+              <FormField label="SSH 隧道（可选）">
+                <Select
+                  value={config.sshConnId ?? ''}
+                  ariaLabel="SSH 隧道"
+                  onChange={(v) => update({ sshConnId: v || undefined })}
+                  options={[
+                    {
+                      value: '',
+                      label: sshConnections.length ? '不使用' : '不使用（暂无已保存的 SSH 连接）'
+                    },
+                    ...sshConnections.map((c) => ({ value: c.id, label: c.name }))
+                  ]}
                 />
               </FormField>
-            )}
+            </div>
+            <span className="settings-hint">
+              经该 SSH 连接转发到数据库主机，用于跳板机访问内网库（需先在终端模块连接该主机）。
+            </span>
             {/* SSL 开关（能力矩阵 supportsSsl：PostgreSQL / MySQL / MariaDB / Doris / ClickHouse / Oracle；
                 云端实例常强制 SSL，开启后自签名证书也放行（ClickHouse 走 HTTPS 8443；Oracle thin 走 ?ssl=true）；
                 mssql 的 SSL 由连接串导入设置，不展示开关） */}
@@ -406,53 +428,32 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                     onChange={(e) => update({ tlsCa: e.target.value })}
                   />
                 </FormField>
-                <div className="setting-fields">
-                  <FormField label="客户端证书（PEM，可选）">
-                    <textarea
-                      className="text-input ssh-key-area"
-                      value={config.tlsClientCert ?? ''}
-                      placeholder={
-                        initial?.tlsClientCert
-                          ? '已保存（留空保持不变）'
-                          : '服务端要求双向认证时填写'
-                      }
-                      spellCheck={false}
-                      onChange={(e) => update({ tlsClientCert: e.target.value })}
-                    />
-                  </FormField>
-                  <FormField label="客户端私钥（PEM，可选）">
-                    <textarea
-                      className="text-input ssh-key-area"
-                      value={config.tlsClientKey ?? ''}
-                      placeholder={
-                        initial?.tlsClientKey ? '已保存（留空保持不变）' : '与客户端证书配对'
-                      }
-                      spellCheck={false}
-                      onChange={(e) => update({ tlsClientKey: e.target.value })}
-                    />
-                  </FormField>
-                </div>
+                <FormField label="客户端证书（PEM，可选）">
+                  <textarea
+                    className="text-input ssh-key-area"
+                    value={config.tlsClientCert ?? ''}
+                    placeholder={
+                      initial?.tlsClientCert
+                        ? '已保存（留空保持不变）'
+                        : '服务端要求双向认证时填写'
+                    }
+                    spellCheck={false}
+                    onChange={(e) => update({ tlsClientCert: e.target.value })}
+                  />
+                </FormField>
+                <FormField label="客户端私钥（PEM，可选）">
+                  <textarea
+                    className="text-input ssh-key-area"
+                    value={config.tlsClientKey ?? ''}
+                    placeholder={
+                      initial?.tlsClientKey ? '已保存（留空保持不变）' : '与客户端证书配对'
+                    }
+                    spellCheck={false}
+                    onChange={(e) => update({ tlsClientKey: e.target.value })}
+                  />
+                </FormField>
               </>
             )}
-            {/* SSH 隧道：经已保存的 SSH 连接转发到数据库主机（跳板机访问内网库）。
-                仅非文件型类型展示；连接需先在终端模块建立，否则连接时会给出明确提示 */}
-            <FormField label="SSH 隧道（可选）">
-              <Select
-                value={config.sshConnId ?? ''}
-                ariaLabel="SSH 隧道"
-                onChange={(v) => update({ sshConnId: v || undefined })}
-                options={[
-                  {
-                    value: '',
-                    label: sshConnections.length ? '不使用' : '不使用（暂无已保存的 SSH 连接）'
-                  },
-                  ...sshConnections.map((c) => ({ value: c.id, label: c.name }))
-                ]}
-              />
-              <span className="settings-hint">
-                经该 SSH 连接转发到数据库主机，用于跳板机访问内网库（需先在终端模块连接该主机）。
-              </span>
-            </FormField>
           </>
         )}
 

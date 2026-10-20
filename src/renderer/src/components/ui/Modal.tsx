@@ -9,6 +9,8 @@ interface ModalProps {
   children: ReactNode;
   /** 点击遮罩是否关闭（默认 false，防止误触丢失已填写内容） */
   closeOnOverlayClick?: boolean;
+  /** 追加到 .modal 的额外类名（用于单个弹窗的尺寸定制，如固定高度） */
+  className?: string;
 }
 
 /** 可聚焦元素选择器（Tab 焦点循环用） */
@@ -24,7 +26,8 @@ export function Modal({
   width = 520,
   onClose,
   children,
-  closeOnOverlayClick = false
+  closeOnOverlayClick = false,
+  className
 }: ModalProps) {
   // ref 稳定化 onClose：调用方传内联箭头时避免 Esc 监听每次渲染重绑。
   // 渲染后同步（effect 内更新 ref，符合 react-hooks/refs 规则）
@@ -85,7 +88,7 @@ export function Modal({
     >
       <div
         ref={dialogRef}
-        className="modal"
+        className={`modal${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={title ? titleId : undefined}

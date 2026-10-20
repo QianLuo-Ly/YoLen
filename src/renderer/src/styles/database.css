@@ -160,6 +160,18 @@
   white-space: nowrap;
 }
 
+/* 行内输入框吃满剩余宽度（SQLite 文件路径：输入框 + 浏览按钮，
+   之前输入框没设 flex，被压成默认 20 字符宽，长路径展示不全） */
+.conn-str-row > .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 行内按钮不参与压缩，宽度稳定 */
+.conn-str-row > .btn-save {
+  flex-shrink: 0;
+}
+
 .conn-str-input {
   flex: 1;
   min-width: 0;
@@ -170,8 +182,127 @@
 .kind-select-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
+}
+
+/* 数据库类型网格选择（新建/编辑连接弹窗）：一行 4 个，11 种类型 → 3 行 */
+.kind-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.kind-grid-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.kind-grid-item:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--fg-bright);
+}
+
+.kind-grid-item.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 名称超长省略（如 Elasticsearch），不撑破 4 列栅格 */
+.kind-grid-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ===== 数据库连接弹窗：固定尺寸 =====
+   切换类型时表单字段会增减（SQLite 换文件路径、SSL 展开证书区、Oracle 换 Service Name、
+   是否展示 SSH 隧道…），若高度随内容变化，弹窗会一跳一跳。
+   因此给弹窗定死高度，底部按钮吸附常驻。
+
+   高度取值依据实测（680px 宽、短字段两两一行时）：MySQL 整窗自然高度 651px，
+   带 SSL 开关的类型（MySQL/PG/ClickHouse 等）再多一行约 46px → 697px，
+   取 760 保证「未勾选 SSL」的常见类型整窗放下、SSL 行不被按钮栏截断；
+   勾选 SSL 展开证书区后（自然高度约 912px）靠内部滚动兜底，
+   滚动条本身隐藏（见下），由按钮栏上方的投影提示下方还有内容。 */
+.db-conn-modal {
+  height: min(760px, calc(100vh - 96px));
+}
+
+.db-conn-modal .modal-body {
+  /* 固定高度下由 body 承担滚动：flex:1 + min-height:0 才不会被内容顶开 */
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* 底部留白交给吸底操作栏自己处理，避免滚动到底时按钮位置跳 18px */
+  padding-bottom: 0;
+  /* 隐藏滚动条（内容仍可滚轮滚动）：不占槽位，内容宽度也不会因出现/消失而抖动 */
+  scrollbar-width: none;
+}
+
+.db-conn-modal .modal-body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* 弹窗内短字段两两一行（主机|端口 / 用户名|密码 / 数据库|SSH 隧道）：
+   这些值都很短，各占一整行会把弹窗撑长。只剩一个字段时自动占满整行
+   （如 ES 无库概念、Redis 无用户名、SQLite 不走这里）。 */
+.modal-field-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.modal-field-pair > :only-child {
+  grid-column: 1 / -1;
+}
+
+/* 成对行下方的整行说明：比默认 settings-hint 的上边距更贴近字段 */
+.db-conn-modal .modal-form > .settings-hint {
+  margin-top: -4px;
+}
+
+/* 滚动容器内的 flex 子项默认会被压缩，固定高度后必须禁止 */
+.db-conn-modal .modal-body > * {
+  flex-shrink: 0;
+}
+
+.db-conn-modal .modal-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  /* 内容不足一屏时贴住底部，不悬在表单末尾留一片空白 */
+  margin-top: auto;
+  /* 横向拉满，盖住滚动内容，避免两侧内边距透出文字 */
+  margin-left: -18px;
+  margin-right: -18px;
+  padding: 14px 18px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
+  /* 滚动条隐藏后缺少「下面还有内容」的线索，用上方投影补一个层次提示 */
+  box-shadow: 0 -12px 14px -12px rgb(0 0 0 / 55%);
 }
 
 /* 驱动状态文字 + 下载按钮（与类型下拉同行，紧凑） */
