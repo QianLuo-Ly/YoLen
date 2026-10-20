@@ -20,7 +20,12 @@ import type {
   ConfigImportResult
 } from '@shared/types/config-transfer';
 import type { ImportPlan } from './providers';
-import type { ApiRequestItem, DbConnectionConfig, MqConnectionConfig, SshConnectionConfig } from '@shared/types';
+import type {
+  ApiRequestItem,
+  DbConnectionConfig,
+  MqConnectionConfig,
+  SshConnectionConfig
+} from '@shared/types';
 import {
   createConnectionId as createDbConnectionId,
   loadConnections as loadDbConnections,
@@ -31,11 +36,7 @@ import {
   loadConnections as loadMqConnections,
   saveConnection as saveMqConnection
 } from '@/features/mq/store';
-import {
-  createSshId,
-  loadSshConnections,
-  saveSshConnection
-} from '@/features/terminal/store';
+import { createSshId, loadSshConnections, saveSshConnection } from '@/features/terminal/store';
 import {
   createCollectionId,
   createRequestId,
@@ -57,6 +58,16 @@ import {
 } from '@/providers/theme';
 import { persistLocal } from '@/utils/persist';
 import { mergeEntries, mergeValue, type MergeHooks } from './merge';
+import {
+  describeRejected,
+  isApiCollection,
+  isApiEnvironment,
+  isApiRequestItem,
+  isDbConnectionConfig,
+  isMqConnectionConfig,
+  isSettingsRecord,
+  isSshConnectionConfig
+} from './validate';
 
 /** 单个模块切片 */
 export interface ConfigSlice {
@@ -73,12 +84,15 @@ export interface ConfigSlice {
   /**
    * 写回导入数据。`dryRun` 为 true 时只计算将导入/跳过的条数、不落盘（供确认步骤预览）。
    * 未提供 = 该切片不参与导入。
+   *
+   * `warnings`：本切片在写回过程中发现的非致命问题（如某条记录字段不合法被跳过），
+   * 由 runImport 汇总后一并返回给 UI —— 静默丢数据比报错更糟。
    */
   write?: (
     value: unknown,
     strategy: ConfigConflictStrategy,
     dryRun?: boolean
-  ) => { imported: number; skipped: number };
+  ) => { imported: number; skipped: number; warnings?: string[] };
   /** 不导出/不导入的理由（exportable=false 时必填，便于评审逐条核对） */
   note?: string;
 }
@@ -87,14 +101,22 @@ export interface ConfigSlice {
 interface MergeCount {
   imported: number;
   skipped: number;
+  warnings?: string[];
 }
 
-/** 列表切片工厂：把「按 id upsert 的数组 store」收敛为统一的 read/write 形态 */
+/**
+ * 列表切片工厂：把「按 id upsert 的数组 store」收敛为统一的 read/write 形态。
+ *
+ * `isValid` 是必填项而非可选项：新增模块时若忘了写校验，坏数据就会直接进 store
+ * （详见 validate.ts 头注释的崩溃链路），因此宁可让类型系统在该处报错。
+ */
 function listSlice<T extends { id: string }>(opts: {
   key: string;
   label: string;
   secret: boolean;
   read: () => T[];
+  /** 逐条字段级校验（未知输入 → 类型收窄） */
+  isValid: (item: unknown) => item is T;
   /** 逐条 upsert 落盘（调用方传入的 toSave 已含正确 id） */
   persist: (items: T[]) => void;
   hooks: Omit<MergeHooks<T>, 'suffix'>;
@@ -107,13 +129,28 @@ function listSlice<T extends { id: string }>(opts: {
     read: () => opts.read(),
     write: (value, strategy, dryRun): MergeCount => {
       const raw = Array.isArray(value) ? value : [];
-      // 只接受对象条目（手工编辑的文件可能混入脏数据，避免 mergeEntries 访问 item.id 崩溃）
-      const incoming = raw.filter(
-        (item): item is T => !!item && typeof item === 'object'
-      );
+      const incoming: T[] = [];
+      const rejected: unknown[] = [];
+      for (const item of raw) {
+        if (opts.isValid(item)) incoming.push(item);
+        else rejected.push(item);
+      }
+      const warnings: string[] = [];
+      if (rejected.length > 0) {
+        const sample = rejected.slice(0, 3).map(describeRejected).join('、');
+        warnings.push(
+          `「${opts.label}」中有 ${rejected.length} 条记录字段不合法，已跳过（${sample}${
+            rejected.length > 3 ? ' 等' : ''
+          }）`
+        );
+      }
       const merged = mergeEntries(opts.read(), incoming, strategy, opts.hooks);
       if (!dryRun && merged.toSave.length > 0) opts.persist(merged.toSave);
-      return { imported: merged.imported, skipped: merged.skipped };
+      return {
+        imported: merged.imported,
+        skipped: merged.skipped + rejected.length,
+        warnings
+      };
     }
   };
 }
@@ -126,6 +163,8 @@ function valueSlice<T>(opts: {
   read: () => T;
   /** 目标是否已有存储值（用于 skip 判定；避免把「默认值」误判为已存在） */
   hasStored: () => boolean;
+  /** 字段级校验：不合法时整块跳过，不能用错误形状覆盖掉可用配置 */
+  isValid: (value: unknown) => value is T;
   persist: (value: T) => void;
 }): ConfigSlice {
   return {
@@ -136,8 +175,15 @@ function valueSlice<T>(opts: {
     read: () => opts.read(),
     write: (value, strategy, dryRun): MergeCount => {
       if (value === undefined) return { imported: 0, skipped: 0 };
+      if (!opts.isValid(value)) {
+        return {
+          imported: 0,
+          skipped: 1,
+          warnings: [`「${opts.label}」的数据格式不合法，已跳过（保留本机现值）`]
+        };
+      }
       const existing = opts.hasStored() ? opts.read() : null;
-      const merged = mergeValue(existing, value as T, strategy);
+      const merged = mergeValue(existing, value, strategy);
       if (!dryRun && merged.value !== undefined) opts.persist(merged.value);
       return { imported: merged.imported, skipped: merged.skipped };
     }
@@ -168,6 +214,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
     label: '数据库连接',
     secret: false,
     read: loadDbConnections,
+    isValid: isDbConnectionConfig,
     // createConnectionStore 未暴露批量写：逐条 upsert（导入为一次性动作，条目量级小）
     persist: (items) => items.forEach((item) => saveDbConnection(item)),
     hooks: {
@@ -197,6 +244,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
     label: '消息队列连接',
     secret: false,
     read: loadMqConnections,
+    isValid: isMqConnectionConfig,
     persist: (items) => items.forEach((item) => saveMqConnection(item)),
     hooks: {
       makeId: createMqConnectionId,
@@ -209,6 +257,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
     label: 'SSH 连接',
     secret: false,
     read: loadSshConnections,
+    isValid: isSshConnectionConfig,
     persist: (items) => items.forEach((item) => saveSshConnection(item)),
     hooks: {
       makeId: createSshId,
@@ -229,6 +278,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
     label: 'API 请求',
     secret: true,
     read: loadRequests,
+    isValid: isApiRequestItem,
     // saveRequests 为批量 upsert（一次读改写，避免逐条加密写盘放大）
     persist: (items) => saveRequests(items),
     hooks: {
@@ -250,6 +300,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
     label: 'API 环境变量',
     secret: true,
     read: loadEnvironments,
+    isValid: isApiEnvironment,
     persist: (items) => items.forEach((item) => saveEnvironment(item)),
     hooks: {
       makeId: makeEnvId,
@@ -262,6 +313,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
     label: 'API 集合',
     secret: true,
     read: loadCollections,
+    isValid: isApiCollection,
     persist: (items) => items.forEach((item) => saveCollection(item)),
     hooks: {
       makeId: createCollectionId,
@@ -290,6 +342,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
     label: '应用设置',
     secret: false,
     read: () => getStoredSettings(),
+    isValid: isSettingsRecord,
     hasStored: () => Object.keys(getStoredSettings()).length > 0,
     // 键名与 providers/SettingsProvider.tsx 的 SETTINGS_STORAGE_KEY 一致（该常量未导出，此处按字面引用）
     persist: (value) => persistLocal('yolen.settings', JSON.stringify(value))
@@ -299,6 +352,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
     label: '主题',
     secret: false,
     read: getStoredTheme,
+    isValid: (value): value is string => typeof value === 'string',
     hasStored: () => hasLocal(THEME_STORAGE_KEY),
     persist: (value) => persistLocal(THEME_STORAGE_KEY, value)
   }),
@@ -307,6 +361,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
     label: '强调色',
     secret: false,
     read: getStoredAccent,
+    isValid: (value): value is string => typeof value === 'string',
     hasStored: () => hasLocal(ACCENT_STORAGE_KEY),
     persist: (value) => persistLocal(ACCENT_STORAGE_KEY, value)
   }),
@@ -362,6 +417,7 @@ export function createExportPlan(includeSecrets: boolean, appVersion: string): E
       version: 1,
       exportedAt: Date.now(),
       appVersion,
+      // 这里只是「预计含凭据」的初值；落盘前主进程会按实际内容重新判定并覆盖（见 handlers/config.ts）
       containsSecrets: includeSecrets || undefined,
       data
     },
@@ -400,6 +456,7 @@ export function runImport(
     }
     known += 1;
     const result = slice.write(value, strategy, dryRun);
+    if (result.warnings && result.warnings.length > 0) warnings.push(...result.warnings);
     if (result.imported > 0 || result.skipped > 0) recognized += 1;
     if (result.imported > 0) {
       imported[slice.label] = (imported[slice.label] ?? 0) + result.imported;
@@ -424,11 +481,17 @@ export function runImport(
 }
 
 /** 预览：只统计不落盘（供导入确认步骤展示「将导入多少条」） */
-export function summarizeImport(plan: ImportPlan, strategy: ConfigConflictStrategy): ConfigImportResult {
+export function summarizeImport(
+  plan: ImportPlan,
+  strategy: ConfigConflictStrategy
+): ConfigImportResult {
   return runImport(plan, strategy, true);
 }
 
 /** 应用导入：写回各模块 store（危险操作，调用方需先经用户确认） */
-export function applyImport(plan: ImportPlan, strategy: ConfigConflictStrategy): ConfigImportResult {
+export function applyImport(
+  plan: ImportPlan,
+  strategy: ConfigConflictStrategy
+): ConfigImportResult {
   return runImport(plan, strategy, false);
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DbQueryResult } from '@shared/types';
+import { messageOf } from '@shared/utils';
 
 interface QueryViewState {
   result: DbQueryResult | null;
@@ -47,7 +48,7 @@ export function useQueryView(fetcher: (offset: number) => Promise<DbQueryResult>
     void fetcher(0)
       .then((res) => applyResult(res, id))
       .catch((e) => {
-        if (isCurrent(id)) setError(String(e));
+        if (isCurrent(id)) setError(messageOf(e));
       });
     return () => {
       if (requestSeq.current === id) requestSeq.current += 1;
@@ -60,7 +61,7 @@ export function useQueryView(fetcher: (offset: number) => Promise<DbQueryResult>
     void fetcher(0)
       .then((res) => applyResult(res, id))
       .catch((e) => {
-        if (isCurrent(id)) setError(String(e));
+        if (isCurrent(id)) setError(messageOf(e));
       })
       .finally(() => {
         if (isCurrent(id)) setLoading(false);
@@ -89,7 +90,7 @@ export function useQueryView(fetcher: (offset: number) => Promise<DbQueryResult>
         });
       })
       .catch((e) => {
-        if (isCurrent(id)) setError(String(e));
+        if (isCurrent(id)) setError(messageOf(e));
       })
       .finally(() => {
         if (isCurrent(id)) setLoadingMore(false);

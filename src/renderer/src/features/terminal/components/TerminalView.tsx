@@ -11,6 +11,7 @@ import {
 } from '@/features/types';
 import { extractLogValues, extractTraceId, parseLogRequest } from '../parseLog';
 import { loadSshConnection } from '../store';
+import { copyText } from '@/utils/clipboard';
 
 interface Props {
   connId: string;
@@ -198,7 +199,7 @@ export function TerminalView({ connId }: Props) {
   };
 
   const copy = (text: string) => {
-    void navigator.clipboard.writeText(text);
+    void copyText(text);
     setMenu(null);
   };
 

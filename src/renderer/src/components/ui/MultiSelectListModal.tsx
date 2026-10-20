@@ -65,6 +65,19 @@ export function MultiSelectListModal({
     onSelectedChange(next);
   };
 
+  /**
+   * 全选 / 清空。
+   * 必须与 toggle 走同一条上限规则：此前直接 `[...items]` 一把覆盖，`maxSelected` 形同虚设——
+   * 明明限制「最多 5 个」，点一下全选就塞进去 40 个，保存时才在别处报错。
+   */
+  const toggleAll = () => {
+    if (allChecked) {
+      onSelectedChange([]);
+      return;
+    }
+    onSelectedChange(maxSelected ? items.slice(0, maxSelected) : [...items]);
+  };
+
   return (
     <Modal open title={title} width={440} onClose={onClose}>
       <div className="pick-db">
@@ -101,13 +114,11 @@ export function MultiSelectListModal({
             </ul>
             <div className="pick-db-footer">
               <span className="pick-db-count">
-                已选 {selected.length} 个{countHint ? `（${countHint}）` : ''}
+                已选 {selected.length} 个{maxSelected ? `（上限 ${maxSelected} 个）` : ''}
+                {countHint ? `（${countHint}）` : ''}
               </span>
               {maxSelected !== 1 && (
-                <button
-                  className="pick-db-select-all"
-                  onClick={() => onSelectedChange(allChecked ? [] : [...items])}
-                >
+                <button className="pick-db-select-all" onClick={toggleAll}>
                   {allChecked ? '清空' : '全选'}
                 </button>
               )}

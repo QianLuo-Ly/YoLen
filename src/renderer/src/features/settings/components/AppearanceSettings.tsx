@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { SettingsHeader } from './SettingsHeader';
 import { BG_CHANGED_EVENT } from '@/features/types';
 import { showToast } from '@/utils/toast';
+import { messageOf } from '@shared/utils';
 
 interface ThemeOption {
   mode: ThemeMode;
@@ -69,7 +70,7 @@ export function AppearanceSettings() {
           showToast('背景已更新');
           window.dispatchEvent(new CustomEvent(BG_CHANGED_EVENT));
         })
-        .catch((err) => showToast(String(err), 'error'));
+        .catch((err) => showToast(messageOf(err), 'error'));
     };
     reader.readAsDataURL(file);
   };
@@ -82,7 +83,7 @@ export function AppearanceSettings() {
       showToast('已移除背景');
       window.dispatchEvent(new CustomEvent(BG_CHANGED_EVENT));
     } catch (err) {
-      showToast(String(err), 'error');
+      showToast(messageOf(err), 'error');
     }
   };
 

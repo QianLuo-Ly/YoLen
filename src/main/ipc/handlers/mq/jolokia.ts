@@ -1,8 +1,7 @@
-import * as http from 'node:http';
-import * as https from 'node:https';
 import type { MqDestination } from '@shared/types';
-import { mapWithLimit } from '@shared/utils';
-import type { ResolvedTlsOptions } from '../../tls';
+import { mapWithLimit, messageOf } from '@shared/utils';
+import { proxyFetch } from '../../../proxy';
+import { tlsDispatcher, type ResolvedTlsOptions } from '../../tls';
 
 /** Artemis 临时 topic 订阅队列名（UUID）：订阅断开即删，列表无意义，须过滤 */
 const AMQ_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,77 +26,66 @@ export interface JolokiaAuth {
 // （Jolokia），这里按候选端点 + 候选 mbean 顺序探测并解析队列/主题列表。
 // 探测失败不阻断收发：降级为手工输入队列名（附失败原因便于排查）。
 
-/** Jolokia 请求：POST JSON body（避免 mbean 名 URL 编码问题）+ Basic 认证，返回解析后的 JSON 对象 */
-function jolokiaRequest(
+/** Jolokia 响应体上限：异常 broker 返回超大/恶意响应时防止内存膨胀 */
+const MAX_JOLOKIA_BYTES = 1_048_576;
+
+/**
+ * Jolokia 请求：POST JSON body（避免 mbean 名 URL 编码问题）+ Basic 认证，返回解析后的 JSON 对象。
+ *
+ * 出网统一经 proxyFetch（与 API / SSE / 驱动下载一致）。此前这里自建了一套 node:http(s) 客户端：
+ * 既绕过了用户配置的代理，又只取 `url.pathname` 而丢掉 query（自定义 Jolokia 地址带参数时静默探测失败）。
+ * TLS 装配改由 tlsDispatcher 统一提供，与 RabbitMQ Management API 共用同一份实现。
+ */
+async function jolokiaRequest(
   base: string,
   payload: unknown,
   auth: JolokiaAuth,
   timeoutMs: number
 ): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify(payload);
-    const url = new URL(base);
-    // 支持 https 管理 API（adminSsl 配置）：按 URL 协议选择模块，避免明文传输凭据
-    const transport = url.protocol === 'https:' ? https : http;
-    // 请求选项：https.RequestOptions 兼容 http（其 extends http.RequestOptions）；
-    // 校验策略由调用方按统一规则解析（未配置 = 放行自签名，对齐其余驱动；配置 CA 后转为严格校验），
-    // 避免自签名管理控制台被迫退回 HTTP 明文传输凭据；http 请求忽略这些字段
-    const options: https.RequestOptions = {
+  const body = JSON.stringify(payload);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await proxyFetch(base, {
       method: 'POST',
-      hostname: url.hostname,
-      port: url.port || (url.protocol === 'https:' ? 443 : 80),
-      path: url.pathname,
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        Authorization: `Basic ${Buffer.from(`${auth.user}:${auth.pass}`).toString('base64')}`,
-        'Content-Length': Buffer.byteLength(body)
+        Authorization: `Basic ${Buffer.from(`${auth.user}:${auth.pass}`).toString('base64')}`
       },
-      timeout: timeoutMs,
-      ...(auth.tls
-        ? {
-            rejectUnauthorized: auth.tls.rejectUnauthorized,
-            ...(auth.tls.ca ? { ca: auth.tls.ca } : {}),
-            ...(auth.tls.cert ? { cert: auth.tls.cert } : {}),
-            ...(auth.tls.key ? { key: auth.tls.key } : {})
-          }
-        : {})
-    };
-    const req = transport.request(options, (res) => {
-      const chunks: Buffer[] = [];
-      let received = 0;
-      res.on('data', (c: Buffer) => {
-        // 响应字节上限：异常 broker 返回超大/恶意响应时防止内存膨胀（O(1) 累计）
-        received += c.length;
-        if (received > 1_048_576) {
-          res.destroy();
-          reject(new Error('管理 API 响应过大（超过 1MB）'));
-          return;
-        }
-        chunks.push(c);
-      });
-      res.on('error', (err: Error) => reject(err));
-      res.on('end', () => {
-        const status = res.statusCode ?? 0;
-        if (status < 200 || status >= 300) {
-          reject(new Error(`HTTP ${status}`));
-          return;
-        }
-        try {
-          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<
-            string,
-            unknown
-          >;
-          resolve(parsed);
-        } catch {
-          reject(new Error('响应不是合法 JSON'));
-        }
-      });
+      body,
+      signal: controller.signal,
+      // https 管理端点按连接配置的 TLS 策略装配（与其它驱动同一套判定）
+      ...(auth.tls && base.startsWith('https:') ? { dispatcher: tlsDispatcher(auth.tls) } : {})
     });
-    req.on('timeout', () => req.destroy(new Error('请求超时')));
-    req.on('error', reject);
-    req.end(body);
-  });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const reader = res.body?.getReader();
+    if (!reader) return {};
+    // 流式累计读取：不先整包缓冲再判断大小，超限立刻中止
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.length;
+      if (received > MAX_JOLOKIA_BYTES) {
+        void reader.cancel();
+        throw new Error('管理 API 响应过大（超过 1MB）');
+      }
+      chunks.push(value);
+    }
+    const text = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+    try {
+      return JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      throw new Error('响应不是合法 JSON');
+    }
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('Jolokia 请求超时', { cause: error });
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Jolokia read 查询 */
@@ -377,7 +365,7 @@ async function doProbe(
       try {
         payload = await jolokiaRead(endpoint, mbean, auth, 800);
       } catch (error) {
-        lastError = error instanceof Error ? error.message : String(error);
+        lastError = messageOf(error);
         results.push(`${endpoint.replace(base, '')}=${lastError}`);
         continue; // 端点/mbean 不可达或不匹配，换下一个候选
       }
@@ -493,7 +481,7 @@ export async function jolokiaSearch(
     }
     return { names: value.filter((v): v is string => typeof v === 'string') };
   } catch (error) {
-    return { names: [], error: error instanceof Error ? error.message : String(error) };
+    return { names: [], error: messageOf(error) };
   }
 }
 
@@ -513,7 +501,7 @@ export async function jolokiaExecOnce(
   try {
     payload = await jolokiaExec(endpoint, mbean, operation, args, auth, 1_500);
   } catch (error) {
-    const err = error instanceof Error ? error.message : String(error);
+    const err = messageOf(error);
     results.push(`${label}:${opLabel}=${err}`);
     return false;
   }

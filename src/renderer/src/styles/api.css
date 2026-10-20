@@ -829,3 +829,246 @@
   border-radius: 3px;
   color: var(--fg-dim);
 }
+
+/* ===== API 客户端 · 请求历史 / 移动到集合 / 压测 / 断言（原误写在 database.css，归位） ===== */
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.history-item:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.history-item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.history-item-name {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-item-url {
+  font-size: 11px;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-item-time {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.move-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.move-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.move-option:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.move-option.active {
+  background: var(--bg-active, var(--bg-hover));
+  border-color: var(--accent);
+}
+
+.load-test-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.load-test-progress-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.load-test-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s;
+}
+
+.load-test-progress-text {
+  font-size: 12px;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.load-test-result {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft, transparent);
+}
+
+.load-test-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.load-test-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.load-test-value {
+  font-size: 16px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+}
+
+.load-test-value.ok {
+  color: var(--success);
+}
+
+.load-test-value.err {
+  color: var(--danger);
+}
+
+.load-test-value.accent {
+  color: var(--accent);
+}
+
+.load-test-label {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.load-test-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.load-test-status-chip {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--fg-dim);
+  background: var(--bg-hover);
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.tests-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.test-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.test-enabled {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.test-eq {
+  flex-shrink: 0;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+}
+
+.assertion-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft, transparent);
+}
+
+.assertion-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 6px;
+  border-radius: 4px;
+}
+
+.assertion-row.passed {
+  color: var(--success);
+}
+
+.assertion-row.failed {
+  color: var(--danger);
+}
+
+.assertion-mark {
+  flex-shrink: 0;
+  font-weight: 700;
+}
+
+.assertion-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assertion-actual {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.85;
+}

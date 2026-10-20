@@ -3,7 +3,13 @@
  * 行数据安全序列化（BigInt/Date/Buffer/超长文本截断）与查询结果归一化。
  */
 
-/** 查询结果行数硬上限：防大表全量拉取冻结内存/UI */
+/**
+ * 查询结果行数硬上限：防大表全量拉取冻结内存/UI。
+ *
+ * 注意它**不是**驱动侧的取数上限：mysql2 / pg / mssql 的 `query()` 都会先把结果整体
+ * 缓冲在内存里再交给我们，因此本上限只能保证「不把大结果塞进 IPC 和渲染层」。
+ * 真正的内存峰值仍取决于驱动缓冲（要根治需改流式 API，涉及四种驱动的取数语义，单独排期）。
+ */
 export const QUERY_ROW_LIMIT = 1000;
 
 /** 单元格序列化上限（字节）：超长 BLOB/文本截断为标记，防大值全量过 IPC 打爆内存 */
@@ -78,19 +84,23 @@ export function toRows(value: unknown): {
   return { fields: ['result'], rows: [{ result: value }], rowCount: 1 };
 }
 
-function limitRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+function limitRows<T>(rows: T[]): T[] {
   return rows.length > QUERY_ROW_LIMIT ? rows.slice(0, QUERY_ROW_LIMIT) : rows;
 }
 
 /**
- * 关系型查询结果归一化：sanitize 序列化 + 行数截断 + 结果组装（mysql/pg/mssql 共用）。
+ * 关系型查询结果归一化：行数截断 + sanitize 序列化 + 结果组装（mysql/pg/mssql 共用）。
  * fields 由调用方提供（驱动字段名或行键并集）；截断时置 hasMore 供渲染层提示。
+ *
+ * **先截断再序列化**：此前是「全量 sanitize → 再 slice」，等于把即将丢弃的几十万行也逐行
+ * 走一遍 BigInt/Date 转换与 Buffer→hex 编码（大 BLOB 的 hex 是翻倍体积），
+ * 内存峰值和 CPU 都白付。顺序调换后语义完全不变（被截掉的行本来就不返回）。
  */
 export function normalizeRows(
   rows: unknown[],
   fieldNames: string[]
 ): { fields: string[]; rows: Record<string, unknown>[]; rowCount: number; hasMore?: boolean } {
   const truncated = rows.length > QUERY_ROW_LIMIT;
-  const capped = limitRows(rows.map((r) => sanitize(r) as Record<string, unknown>));
+  const capped = limitRows(rows).map((r) => sanitize(r) as Record<string, unknown>);
   return { fields: fieldNames, rows: capped, rowCount: capped.length, hasMore: truncated };
 }

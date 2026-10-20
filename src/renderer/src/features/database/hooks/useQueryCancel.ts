@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { CANCELABLE_DB_KINDS, type DbKind } from '@shared/types';
+import { messageOf } from '@shared/utils';
 
 /**
  * 查询中断（SQL 控制台 / 表数据视图共用）。
@@ -29,7 +30,7 @@ export function useQueryCancel(
     try {
       return await window.yolen.cancelDbQuery(connectionId, owner);
     } catch (error) {
-      return { ok: false, error: String(error) };
+      return { ok: false, error: messageOf(error) };
     }
   }, [connectionId, owner]);
 

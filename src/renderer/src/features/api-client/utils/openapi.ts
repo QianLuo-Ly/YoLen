@@ -1,10 +1,6 @@
 import { load as loadYaml } from 'js-yaml';
-import type {
-  ApiAuth,
-  ApiRequestBody,
-  HttpMethod,
-  KeyValuePair
-} from '@shared/types';
+import type { ApiAuth, ApiRequestBody, HttpMethod, KeyValuePair } from '@shared/types';
+import { messageOf } from '@shared/utils';
 
 /**
  * OpenAPI 3.x / Swagger 2.0 导入（纯函数，无副作用，可单测）。
@@ -78,7 +74,7 @@ export function loadDocument(text: string): { ok: true; doc: Json } | { ok: fals
   try {
     return { ok: true, doc: loadYaml(text) as Json };
   } catch (error) {
-    return { ok: false, error: `解析失败：${error instanceof Error ? error.message : String(error)}` };
+    return { ok: false, error: `解析失败：${messageOf(error)}` };
   }
 }
 
@@ -144,12 +140,7 @@ function stringExample(schema: Record<string, unknown>): string {
  * 从 schema 生成示例值（用于请求体）。
  * 循环引用保护：`seen` 记录当前展开路径上的 schema 对象，重复出现即返回 undefined 截断（DAG 可重复）。
  */
-function schemaExample(
-  doc: Json,
-  rawSchema: unknown,
-  depth: number,
-  seen: Set<object>
-): unknown {
+function schemaExample(doc: Json, rawSchema: unknown, depth: number, seen: Set<object>): unknown {
   if (depth > MAX_REF_DEPTH) return undefined;
   const schema = deref(doc, rawSchema);
   if (!isObj(schema)) return undefined;
@@ -259,8 +250,7 @@ function buildBodyFromContent(doc: Json, content: unknown): BodyResult {
   const none: BodyResult = { body: { type: 'none', content: '' } };
   if (!isObj(content)) return none;
   const keys = Object.keys(content);
-  const jsonKey =
-    keys.find((k) => k === 'application/json') ?? keys.find((k) => /json/i.test(k));
+  const jsonKey = keys.find((k) => k === 'application/json') ?? keys.find((k) => /json/i.test(k));
   if (jsonKey && isObj(content[jsonKey])) {
     const schema = deref(doc, (content[jsonKey] as Record<string, unknown>).schema);
     const example = schemaExample(doc, schema, 0, new Set());
@@ -322,7 +312,8 @@ function resolveAuth(
   operation: Record<string, unknown>,
   schemes: Record<string, unknown>
 ): ApiAuth | undefined {
-  const security = (Array.isArray(operation.security) ? operation.security : undefined) ??
+  const security =
+    (Array.isArray(operation.security) ? operation.security : undefined) ??
     (Array.isArray((doc as Record<string, unknown>).security)
       ? ((doc as Record<string, unknown>).security as unknown[])
       : undefined);
@@ -352,7 +343,7 @@ function resolveBaseUrl(doc: Record<string, unknown>): string {
       // server 变量用默认值替换
       if (isObj(server.variables)) {
         for (const [name, variable] of Object.entries(server.variables)) {
-          const def = isObj(variable) ? asString(variable.default) ?? '' : '';
+          const def = isObj(variable) ? (asString(variable.default) ?? '') : '';
           url = url.replace(new RegExp(`\\{${name}\\}`, 'g'), def);
         }
       }
@@ -362,7 +353,8 @@ function resolveBaseUrl(doc: Record<string, unknown>): string {
   // Swagger 2.0
   const host = asString(doc.host);
   const basePath = asString(doc.basePath) ?? '';
-  const scheme = Array.isArray(doc.schemes) && typeof doc.schemes[0] === 'string' ? doc.schemes[0] : 'https';
+  const scheme =
+    Array.isArray(doc.schemes) && typeof doc.schemes[0] === 'string' ? doc.schemes[0] : 'https';
   if (host) return `${scheme}://${host}${basePath}`.replace(/\/+$/, '');
   return basePath.replace(/\/+$/, '');
 }
@@ -403,9 +395,9 @@ export function parseOpenApiText(text: string): OpenApiParseResult {
 
   // 安全方案表
   const schemes: Record<string, unknown> = isV3
-    ? (isObj(doc.components) && isObj((doc.components as Record<string, unknown>).securitySchemes)
-        ? ((doc.components as Record<string, unknown>).securitySchemes as Record<string, unknown>)
-        : {})
+    ? isObj(doc.components) && isObj((doc.components as Record<string, unknown>).securitySchemes)
+      ? ((doc.components as Record<string, unknown>).securitySchemes as Record<string, unknown>)
+      : {}
     : isObj(doc.securityDefinitions)
       ? (doc.securityDefinitions as Record<string, unknown>)
       : {};
@@ -498,7 +490,11 @@ function buildOperation(doc: Json, ctx: BuildContext): ParsedOperation {
 
   // Content-Type：优先请求体媒体类型，其次 2.0 consumes
   let contentType = bodyResult.contentType;
-  if (!contentType && Array.isArray(operation.consumes) && typeof operation.consumes[0] === 'string') {
+  if (
+    !contentType &&
+    Array.isArray(operation.consumes) &&
+    typeof operation.consumes[0] === 'string'
+  ) {
     contentType = operation.consumes[0];
   }
   if (contentType && !headers.some((h) => h.key.toLowerCase() === 'content-type')) {

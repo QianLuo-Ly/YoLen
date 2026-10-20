@@ -3,6 +3,7 @@ import { DORIS_SYSTEM_DBS, MONGO_SYSTEM_DBS, MYSQL_SYSTEM_DBS, PG_SYSTEM_DBS } f
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { MultiSelectListModal } from '@/components/ui/MultiSelectListModal';
 import { isDbConnectedLocal, ensureConnected, loadConnection, saveConnection } from '../../store';
+import { messageOf } from '@shared/utils';
 
 /** 数据库自带系统库（主进程过滤集合 + 展示集合，均来自 shared 单一事实源），区分展示并排在底部 */
 const SYSTEM_DBS = new Set<string>([
@@ -64,7 +65,7 @@ export function PickDatabaseModal({ connId, onClose }: Props) {
           }
         }
       } catch (e) {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError(messageOf(e));
       } finally {
         if (!cancelled) setBusy(false);
       }

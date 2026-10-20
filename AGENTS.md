@@ -76,6 +76,7 @@ src/
    npm run typecheck   # TypeScript 类型检查，零错误
    npm run lint        # ESLint 无 error（warnings 尽力清零）
    npm run build       # 构建通过
+   npm run css:audit   # 动了 styles/ 之后必跑：死选择器 / 注释吞规则 / 跨分片重复 / 乱码注释
    ```
 6. **交付前自审**：对照第 5 节「防返工编码守则」逐条自查（§5.8 清单）——
    **这是把"写完再复盘返工"变成"一次写对"的关键一步，缺一不可**

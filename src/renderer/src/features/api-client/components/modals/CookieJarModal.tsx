@@ -4,6 +4,7 @@ import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { TrashIcon } from '@/components/icons';
 import { showToast } from '@/utils/toast';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   open: boolean;
@@ -40,7 +41,7 @@ export function CookieJarModal({ open, onClose }: Props) {
       } catch (err) {
         if (!alive) return;
         setCookies([]);
-        showToast(`读取 Cookie 失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        showToast(`读取 Cookie 失败：${messageOf(err)}`, 'error');
       }
     })();
     return () => {
@@ -56,7 +57,7 @@ export function CookieJarModal({ open, onClose }: Props) {
         showToast('已清空全部 Cookie');
       } else showToast(res.error ?? '清空失败', 'error');
     } catch (err) {
-      showToast(`清空失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      showToast(`清空失败：${messageOf(err)}`, 'error');
     }
   };
 
@@ -68,7 +69,7 @@ export function CookieJarModal({ open, onClose }: Props) {
         showToast(`已清空 ${domain} 的 Cookie`);
       } else showToast(res.error ?? '清空失败', 'error');
     } catch (err) {
-      showToast(`清空失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      showToast(`清空失败：${messageOf(err)}`, 'error');
     }
   };
 
@@ -81,11 +82,7 @@ export function CookieJarModal({ open, onClose }: Props) {
           <span className="cookie-jar-count">
             {cookies === null ? '读取中…' : `共 ${list.length} 条`}
           </span>
-          <button
-            className="btn-tool"
-            disabled={list.length === 0}
-            onClick={() => void clearAll()}
-          >
+          <button className="btn-tool" disabled={list.length === 0} onClick={() => void clearAll()}>
             清空全部
           </button>
         </div>

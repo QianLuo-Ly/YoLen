@@ -10,7 +10,6 @@ import {
   resolveTlsMode,
   stripAnsi
 } from './utils';
-
 describe('quoteIdent', () => {
   it('mysql 协议族（mysql / mariadb / doris）+ clickhouse 用反引号并双写转义', () => {
     expect(quoteIdent('mysql', 'user`table')).toBe('`user``table`');
@@ -77,17 +76,15 @@ describe('messageOf / joinRemotePath', () => {
 });
 
 describe('resolveTlsMode（TLS 校验策略判定，db / mq / ssh 共用单一事实源）', () => {
-  it('显式选择优先于「是否提供 CA」', () => {
-    expect(resolveTlsMode('verify', false)).toBe('verify');
-    expect(resolveTlsMode('insecure', true)).toBe('insecure');
-    expect(resolveTlsMode('verify', true)).toBe('verify');
-    expect(resolveTlsMode('insecure', false)).toBe('insecure');
+  it('显式选择优先（含「已导入 CA 但仍选择放宽」的调试场景）', () => {
+    expect(resolveTlsMode('verify')).toBe('verify');
+    expect(resolveTlsMode('insecure')).toBe('insecure');
   });
-  it('未设置 + 提供自定义 CA → verify（对齐 curl --cacert：用户已明确指定信任锚）', () => {
-    expect(resolveTlsMode(undefined, true)).toBe('verify');
-  });
-  it('未设置 + 无 CA → insecure（保持历史「启用 TLS 即放行自签名」行为，零回归）', () => {
-    expect(resolveTlsMode(undefined, false)).toBe('insecure');
+
+  it('未设置 → verify：默认严格校验，不再静默放行自签名', () => {
+    // 历史行为是「未导入 CA 就 insecure」，等于默认关闭证书链校验（可被中间人解密窃取口令）。
+    // 自签名场景必须显式选择「放宽」或导入 CA，默认路径不允许降级。
+    expect(resolveTlsMode(undefined)).toBe('verify');
   });
 });
 

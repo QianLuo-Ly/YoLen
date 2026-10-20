@@ -28,6 +28,7 @@ import { checkUpdate, downloadUpdate, installUpdate, openUpdatePage } from './ha
 import { installIpcTrustGuard } from './trust';
 import { installQuitCleanup } from './lifecycle';
 import { initProxy, testProxyConnectivity } from '../proxy';
+import { messageOf } from '@shared/utils';
 
 /** 收集应用信息（版本 / 平台 / 运行时版本） */
 function collectAppInfo(): AppInfo {
@@ -60,7 +61,7 @@ async function readChangelog(): Promise<AppChangelogResult> {
     return {
       ok: false,
       content: '',
-      error: error instanceof Error ? error.message : String(error)
+      error: messageOf(error)
     };
   }
 }

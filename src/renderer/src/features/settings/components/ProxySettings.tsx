@@ -7,10 +7,12 @@ import { FormField } from '@/components/ui/FormField';
 import { Card } from '@/components/ui/Card';
 import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { SettingsHeader } from './SettingsHeader';
+import { showToast } from '@/utils/toast';
+import { messageOf } from '@shared/utils';
 
 /** 代理设置面板：HTTP 代理（统一配置，主进程全部出网请求经此代理） */
 export function ProxySettings() {
-  const { get, set } = useSettings();
+  const { get, set, setMany } = useSettings();
 
   const enabled = get<boolean>(SettingKeys.PROXY_ENABLED, false);
   const storedPassword = get<string>(SettingKeys.PROXY_PASSWORD, '');
@@ -23,9 +25,12 @@ export function ProxySettings() {
   const [username, setUsername] = useState(() => get<string>(SettingKeys.PROXY_USERNAME, ''));
   const persistFields = useDebouncedPersist<{ host: string; port: number; username: string }>(
     ({ host: h, port: p, username: u }) => {
-      set(SettingKeys.PROXY_HOST, h);
-      set(SettingKeys.PROXY_PORT, p);
-      set(SettingKeys.PROXY_USERNAME, u);
+      // 一次写入三个键：settings 是单键聚合存储，逐键 set() 会把整份配置写三遍
+      setMany([
+        [SettingKeys.PROXY_HOST, h],
+        [SettingKeys.PROXY_PORT, p],
+        [SettingKeys.PROXY_USERNAME, u]
+      ]);
     }
   );
 
@@ -67,11 +72,21 @@ export function ProxySettings() {
       set(SettingKeys.PROXY_PASSWORD, '');
       return;
     }
-    // safeStorage 不可用时主进程原样返回明文（与 API/连接密码策略一致，由 EncryptionWarning 提示）
     void window.yolen
       .encryptSecret(plain)
-      .then((cipher) => set(SettingKeys.PROXY_PASSWORD, cipher))
-      .catch(() => set(SettingKeys.PROXY_PASSWORD, plain));
+      .then((cipher) => {
+        // safeStorage 不可用：主进程原样返回明文。不阻断保存（否则无 keyring 的环境完全不可用），
+        // 但必须显式告知 —— 否则用户会以为密码是加密存的（与 secureStore 的告警语义一致）
+        if (cipher === plain) {
+          showToast('系统安全存储不可用：代理密码将以明文写入本机配置', 'error');
+        }
+        set(SettingKeys.PROXY_PASSWORD, cipher);
+      })
+      .catch((e) => {
+        // 加密通道失败时**绝不回退明文落盘**：宁可保留旧值并报错，
+        // 也不能因为一次 IPC 失败就把密码明文写进 userData。
+        showToast(`代理密码保存失败（已保留原值）：${messageOf(e)}`, 'error');
+      });
   });
 
   /** 密码变更：本地即时显示，停止输入后再加密落盘 */
@@ -95,10 +110,24 @@ export function ProxySettings() {
     setTesting(true);
     setTestResult(null);
     try {
-      // 与其它凭据一致：过 IPC 只传 enc: 密文（safeStorage 不可用时主进程原样返回明文）
-      const cipher = password
-        ? await window.yolen.encryptSecret(password).catch(() => password)
-        : '';
+      // 与其它凭据一致：过 IPC 只传 enc: 密文（safeStorage 不可用时主进程原样返回明文）。
+      // 加密通道本身失败时不回退明文：测试只是连通性探测，没必要为此把明文送出去。
+      let cipher = '';
+      if (password) {
+        try {
+          cipher = await window.yolen.encryptSecret(password);
+        } catch (e) {
+          setTestResult({
+            ok: false,
+            proxyEnabled: enabled,
+            proxyUrl: '',
+            target: '',
+            durationMs: 0,
+            error: `密码加密失败：${messageOf(e)}`
+          });
+          return;
+        }
+      }
       setTestResult(
         await window.yolen.testProxy({ enabled, host, port, username, password: cipher })
       );
@@ -109,7 +138,7 @@ export function ProxySettings() {
         proxyUrl: '',
         target: '',
         durationMs: 0,
-        error: error instanceof Error ? error.message : String(error)
+        error: messageOf(error)
       });
     } finally {
       setTesting(false);

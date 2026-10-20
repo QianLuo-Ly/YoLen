@@ -15,6 +15,7 @@ import {
   jolokiaDeleteQueue,
   jolokiaPurgeQueue
 } from './admin';
+import { messageOf } from '@shared/utils';
 
 /** STOMP 帧注入防护：destination / header 值含 \r \n \0 会破坏帧结构（伪造 header/命令），一律拒绝 */
 const STOMP_CTRL_RE = /[\r\n\0]/;
@@ -49,7 +50,9 @@ interface StompitModule {
       host: string;
       port: number;
       connectHeaders: Record<string, string>;
-      ssl?: unknown;
+      // 注意：这里刻意不声明 `ssl`。stompit 虽然支持该选项，但本项目没有接入 STOMP TLS，
+      // 声明了却不消费会让后来者以为「已支持」，也让 mq/validate.ts 的校验显得多余。
+      // 需要 TLS 时由校验层显式拒绝（见 checkConnectConfig 的 activemq 分支）。
       /** TCP 连接阶段超时（stompit 有效选项，默认 3000ms；网络黑洞时避免永久挂起） */
       timeout?: number;
     },
@@ -111,9 +114,7 @@ async function ensureQueueExists(
     await jolokiaCreateQueue(cfg, name, 'queue');
     return true;
   } catch (error) {
-    console.error(
-      `[mq:amq] 自动创建队列失败（${name}）：${error instanceof Error ? error.message : String(error)}`
-    );
+    console.error(`[mq:amq] 自动创建队列失败（${name}）：${messageOf(error)}`);
     return false;
   }
 }
@@ -395,9 +396,7 @@ export async function connectActiveMq(
         await jolokiaCreateQueue(cfg, name, destType);
         console.log(`[mq:amq] createQueue 成功（${name}，${destType}）`);
       } catch (error) {
-        console.error(
-          `[mq:amq] createQueue 失败（${name}）：${error instanceof Error ? error.message : String(error)}`
-        );
+        console.error(`[mq:amq] createQueue 失败（${name}）：${messageOf(error)}`);
         throw error;
       }
     },
@@ -407,9 +406,7 @@ export async function connectActiveMq(
         await jolokiaDeleteQueue(cfg, name);
         console.log(`[mq:amq] deleteQueue 成功（${name}）`);
       } catch (error) {
-        console.error(
-          `[mq:amq] deleteQueue 失败（${name}）：${error instanceof Error ? error.message : String(error)}`
-        );
+        console.error(`[mq:amq] deleteQueue 失败（${name}）：${messageOf(error)}`);
         throw error;
       }
     },
@@ -419,9 +416,7 @@ export async function connectActiveMq(
         await jolokiaPurgeQueue(cfg, name);
         console.log(`[mq:amq] purge 成功（${name}）`);
       } catch (error) {
-        console.error(
-          `[mq:amq] purge 失败（${name}）：${error instanceof Error ? error.message : String(error)}`
-        );
+        console.error(`[mq:amq] purge 失败（${name}）：${messageOf(error)}`);
         throw error;
       }
     },
@@ -438,9 +433,7 @@ export async function connectActiveMq(
         );
         return deleted;
       } catch (error) {
-        console.error(
-          `[mq:amq] deleteMessage 失败（${destination}）：${error instanceof Error ? error.message : String(error)}`
-        );
+        console.error(`[mq:amq] deleteMessage 失败（${destination}）：${messageOf(error)}`);
         throw error;
       }
     }

@@ -3,6 +3,7 @@ import type { DbFieldInfo, DbQueryResult } from '@shared/types';
 import { KeyIcon } from '@/components/icons/index';
 import { useTableColumns } from '../../hooks/useTableColumns';
 import { fieldTip, formatCell, formatText } from './cellFormat';
+import { copyText } from '@/utils/clipboard';
 
 interface Props {
   result: DbQueryResult;
@@ -168,23 +169,15 @@ export function ResultTable({
   };
 
   const copyCell = async () => {
-    try {
-      if (ctxCell && result.rows[ctxCell.row]) {
-        await navigator.clipboard.writeText(formatText(result.rows[ctxCell.row][ctxCell.field]));
-      }
-    } catch {
-      // 剪贴板不可用时忽略
+    if (ctxCell && result.rows[ctxCell.row]) {
+      await copyText(formatText(result.rows[ctxCell.row][ctxCell.field]));
     }
     setCtxCell(null);
   };
 
   const copyRow = async () => {
-    try {
-      if (ctxCell && result.rows[ctxCell.row]) {
-        await navigator.clipboard.writeText(JSON.stringify(result.rows[ctxCell.row], null, 2));
-      }
-    } catch {
-      // 剪贴板不可用时忽略
+    if (ctxCell && result.rows[ctxCell.row]) {
+      await copyText(JSON.stringify(result.rows[ctxCell.row], null, 2));
     }
     setCtxCell(null);
   };

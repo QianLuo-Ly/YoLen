@@ -180,7 +180,35 @@ export async function syncCriticalFromDisk(): Promise<void> {
   await syncKeys(Object.entries(FILE_KEYS).filter(([localKey]) => CRITICAL_KEYS.has(localKey)));
 }
 
+/**
+ * 恢复**动态键**（`ssh.forwards.<connId>` / `db.colwidths.<connId>.<table>`）。
+ *
+ * 这些键名带 id，渲染层启动时无法先验枚举，因此 static 的 FILE_KEYS 遍历永远碰不到它们——
+ * 表现为「规则/列宽写得到磁盘，换 origin 后却读不回来」。这里反向向前缀要一遍清单：
+ * 主进程扫存储目录返回 `{fileKey: value}`，再按 `yolen.<fileKey>` 还原成 localStorage 键。
+ *
+ * 单个前缀失败只跳过该前缀；旧 preload 没有该方法时整体静默跳过（行为不退化）。
+ */
+async function syncPrefixKeys(): Promise<void> {
+  const loadPrefix = window.yolen?.loadStorePrefix;
+  if (!loadPrefix) return;
+  await Promise.all(
+    FILE_KEY_PREFIXES.map(async ([localPrefix, filePrefix]) => {
+      try {
+        const diskMap = (await loadPrefix(filePrefix)) ?? {};
+        for (const [fileKey, value] of Object.entries(diskMap)) {
+          if (!fileKey.startsWith(filePrefix)) continue;
+          applySync(`${localPrefix}${fileKey.slice(filePrefix.length)}`, fileKey, value);
+        }
+      } catch {
+        // 单个前缀恢复失败不阻断其余前缀
+      }
+    })
+  );
+}
+
 /** 首帧后后台同步其余键（连接/历史/树缓存等；完成后调用方广播 STORE_SYNCED_EVENT） */
 export async function syncRestFromDisk(): Promise<void> {
   await syncKeys(Object.entries(FILE_KEYS).filter(([localKey]) => !CRITICAL_KEYS.has(localKey)));
+  await syncPrefixKeys();
 }

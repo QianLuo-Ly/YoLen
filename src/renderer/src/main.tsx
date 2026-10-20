@@ -16,11 +16,6 @@ function perfLog(tag: string): void {
   if (PERF) console.log(`[perf:renderer] ${tag}: ${Math.round(performance.now() - perfT0)}ms`);
 }
 
-// React 渲染前应用持久化的主题与字体，避免首帧闪烁
-applyInitialTheme();
-applyInitialFonts();
-perfLog('initial-theme');
-
 /** 全局错误边界：渲染崩溃时展示可恢复界面，而非白屏 */
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -60,6 +55,13 @@ window.addEventListener('unhandledrejection', (e) => {
 // 首帧后后台恢复——数据量再大也不阻塞首帧展示
 void (async () => {
   await syncCriticalFromDisk();
+  // 主题与字体必须在**同步之后、首次 render 之前**应用：两者都读 localStorage 的
+  // `yolen.settings` / `yolen.theme`，而这两个键恰是本段刚同步的关键键——dev 端口切换 /
+  // 打包后 origin 变化时 localStorage 是空的，先应用只会拿到默认值。主题有 ThemeProvider
+  // 兜底重放，字体没有：表现为字号 / 等宽字体设置一直不生效，要等用户去设置页动一下才恢复。
+  // 放在这里仍是首次 render 之前，防闪烁效果不变。
+  applyInitialTheme();
+  applyInitialFonts();
   perfLog('critical-sync-done');
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>

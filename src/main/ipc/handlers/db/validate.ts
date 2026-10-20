@@ -1,6 +1,10 @@
 import { dbKindMeta, type DbKind } from '@shared/types';
 import { DB_DRIVERS } from '../../../drivers/registry';
 import { checkTlsFields } from '../../tlsValidate';
+import { checkId, checkName, checkPort, isPlainObject, optionalString } from '../../validateCommon';
+
+// 公共原语直接转出：调用方（各 db handler）一直从本文件导入，无需跟着改
+export { checkId, checkName, checkPort };
 
 /**
  * 数据库 IPC 参数校验助手（AGENTS.md §5.2 五项：类型 / 长度 / 数值范围 / 白名单 / 结构）。
@@ -43,41 +47,15 @@ export const SQLITE_IMPORT_ROWS_MAX = 5_000;
 /** 导入模式白名单 */
 const IMPORT_MODES = new Set(['append', 'truncate']);
 
-/** 名称类参数校验（非空 + 长度上限） */
-export function checkName(value: unknown, field: string, max = NAME_MAX): string | null {
-  if (typeof value !== 'string') return `${field}类型不合法`;
-  if (!value.trim()) return `${field}不能为空`;
-  if (value.length > max) return `${field}超长（上限 ${max} 字符）`;
-  return null;
-}
-
-/** 连接 id 校验 */
-export function checkId(value: unknown): string | null {
-  return checkName(value, '连接 id', ID_MAX);
-}
-
-/** 可选字符串参数校验（undefined / null / 空串合法） */
-export function checkOptionalString(
-  value: unknown,
-  field: string,
-  max = STRING_MAX
-): string | null {
-  if (value === undefined || value === null || value === '') return null;
-  return checkName(value, field, max);
+/** 可选字符串参数校验（undefined / null / 空串合法；默认上限为本模块的普通字符串 1MB） */
+export function checkOptionalString(value: unknown, field: string, max = STRING_MAX): string | null {
+  return optionalString(value, field, max);
 }
 
 /** SQL 语句校验（类型 + 5MB 上限） */
 export function checkSql(value: unknown): string | null {
   if (typeof value !== 'string') return 'SQL 类型不合法';
   if (value.length > SQL_MAX) return `SQL 超长（上限 ${SQL_MAX / 1024 / 1024}MB）`;
-  return null;
-}
-
-/** 端口校验（1-65535；allowZero：文件型数据库（SQLite）port 恒为 0） */
-export function checkPort(value: unknown, allowZero = false): string | null {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '端口不合法';
-  if (allowZero && value === 0) return null;
-  if (value < 1 || value > 65535) return '端口超出范围（1-65535）';
   return null;
 }
 
@@ -89,11 +67,6 @@ export function checkOffset(value: unknown): string | null {
   }
   if (value > OFFSET_MAX) return '分页 offset 超出范围';
   return null;
-}
-
-/** 是否为普通对象（非 null / 非数组） */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
+import { copyText } from '@/utils/clipboard';
 import { ModalActions } from '@/components/ui/ModalActions';
 
 interface Props {
@@ -23,14 +24,10 @@ export function DdlModal({ table, sql, error, onClose }: Props) {
   );
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(sql);
-      setCopied(true);
-      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // 剪贴板不可用时忽略
-    }
+    if (!(await copyText(sql))) return;
+    setCopied(true);
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
   };
 
   return (

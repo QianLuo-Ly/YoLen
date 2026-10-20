@@ -6,6 +6,7 @@ import { PlusIcon, TrashIcon } from '@/components/icons/index';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { quoteIdent, tableRef } from '../sql/sql';
 import { ensureConnected, loadConnection } from '../../store';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connId: string;
@@ -246,7 +247,7 @@ export function CreateTableModal({ connId, database = '', schema = '', onClose }
       window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: connId }));
       onClose();
     } catch (e) {
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       setCreating(false);
     }

@@ -4,6 +4,7 @@ import { RefreshIcon } from '@/components/icons/index';
 import { showToast } from '@/utils/toast';
 import { SIDEBAR_RELOAD_EVENT } from '../../../types';
 import { markConnected, markDisconnected } from '../../store';
+import { messageOf } from '@shared/utils';
 
 /** 侧栏头部「重新连接」按钮：连接期间显示旋转动画并禁用，完成后自动恢复 */
 export function ReconnectButton({ conn }: { conn: DbConnectionConfig }) {
@@ -29,7 +30,7 @@ export function ReconnectButton({ conn }: { conn: DbConnectionConfig }) {
             }
           } catch (e) {
             // 捕获 IPC 层异常，避免 unhandled rejection
-            showToast(`连接失败：${String(e)}`, 'error');
+            showToast(`连接失败：${messageOf(e)}`, 'error');
           } finally {
             setConnecting(false);
           }

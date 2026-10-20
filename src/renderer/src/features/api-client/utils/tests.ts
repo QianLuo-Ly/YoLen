@@ -1,4 +1,5 @@
 import type { ApiAssertion, ApiAssertionResult, ApiResponseResult } from '@shared/types';
+import { messageOf } from '@shared/utils';
 
 /** 断言正则长度上限（防超长正则对 10MB body 执行造成性能问题） */
 const MAX_ASSERTION_REGEX_LENGTH = 200;
@@ -98,7 +99,7 @@ export function runAssertions(
         ...base,
         passed: false,
         actual: '',
-        error: error instanceof Error ? error.message : String(error)
+        error: messageOf(error)
       };
     }
   });

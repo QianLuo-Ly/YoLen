@@ -3,6 +3,7 @@ import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { dbNodeId } from '../../dbTree';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connId: string;
@@ -43,7 +44,7 @@ export function CreateCollectionModal({ connId, database, onClose }: Props) {
       );
       onClose();
     } catch (e) {
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       setCreating(false);
     }

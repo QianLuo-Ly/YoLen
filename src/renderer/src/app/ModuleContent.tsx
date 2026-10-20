@@ -83,6 +83,12 @@ export default function ModuleContent({
   // 多表标签页：仅在数据库模块下渲染（切到其他模块不显示表视图，但标签保留）
   const activeTab = module.key === 'database' ? tabs.find((t) => t.id === activeTabId) : undefined;
 
+  // ── 标签保活（已打开的视图常驻 DOM，仅切换可见性）──
+  // 此前各视图用 key={activeTab.id} 单实例渲染，切标签即卸载重挂：
+  // SQL 控制台丢掉未执行的草稿，表视图丢掉排序/分页/已加载行并重新建连重查。
+  // 终端会话早已用 pane 常驻解决同一个问题（见下方 ssh-tab-panes），这里对齐该做法。
+  // 直接以 tabs 为数据源：每个标签只挂载一次，关闭标签即自然卸载，无需额外的「已访问」集合。
+
   // 标签栏条目：SQL 控制台标签显示所属连接的数据库品牌 logo；表标签显示表格图标
   const toTabMeta = (t: TableTab) => {
     const kind = t.type === 'console' ? loadConnectionById(t.connId)?.kind : undefined;
@@ -145,14 +151,25 @@ export default function ModuleContent({
             onCloseOthers={onCloseOthers}
             onCloseAll={onCloseAll}
           />
-          <SqlConsoleView
-            key={activeTab.id}
-            connectionId={activeTab.connId}
-            database={activeTab.database || undefined}
-            schema={activeTab.schema || undefined}
-            consoleId={activeTab.id}
-            initialSql={activeTab.initialSql}
-          />
+          {/* 控制台同样保活：切标签不丢未执行的 SQL 草稿、已执行结果与滚动位置 */}
+          <div className="keepalive-panes">
+            {tabs
+              .filter((t) => t.type === 'console')
+              .map((tab) => (
+                <div
+                  key={tab.id}
+                  className={`keepalive-pane${tab.id === activeTab.id ? ' active' : ''}`}
+                >
+                  <SqlConsoleView
+                    connectionId={tab.connId}
+                    database={tab.database || undefined}
+                    schema={tab.schema || undefined}
+                    consoleId={tab.id}
+                    initialSql={tab.initialSql}
+                  />
+                </div>
+              ))}
+          </div>
         </section>
       </ViewSuspense>
     );
@@ -162,9 +179,39 @@ export default function ModuleContent({
     const conn = loadConnectionById(activeTab.connId);
     const connName = conn?.name ?? '';
     const kind = conn?.kind;
-    // 视图形态由能力矩阵的 family 决定（relational=表数据 / doc=文档集合 / redis=Key），
-    // 新增类型只需登记矩阵，无需改本分发
-    const family = kind ? dbKindCapabilities(kind).family : 'relational';
+
+    // 每个 pane 各自按所属连接的 family 分发：不同标签可能来自不同类型的连接，
+    // 不能沿用「全局 activeTab 的 family」一次性决定（保活后同时存在多个视图）
+    const renderTabView = (tab: TableTab) => {
+      const tabKind = loadConnectionById(tab.connId)?.kind;
+      const tabFamily = tabKind ? dbKindCapabilities(tabKind).family : 'relational';
+      if (tabFamily === 'redis') {
+        return (
+          <RedisKeyView connectionId={tab.connId} database={tab.database} keyName={tab.table} />
+        );
+      }
+      if (tabFamily === 'doc' && (tabKind === 'mongodb' || tabKind === 'es')) {
+        return (
+          <DocCollectionView
+            connectionId={tab.connId}
+            kind={tabKind}
+            database={tab.database}
+            resource={tab.table}
+          />
+        );
+      }
+      if (tabFamily === 'relational') {
+        return (
+          <TableDataView
+            connectionId={tab.connId}
+            database={tab.database}
+            schema={tab.schema}
+            table={tab.table}
+          />
+        );
+      }
+      return null;
+    };
     return (
       <ViewSuspense>
         <section className="module-page module-page--full">
@@ -189,32 +236,19 @@ export default function ModuleContent({
             onCloseOthers={onCloseOthers}
             onCloseAll={onCloseAll}
           />
-          {family === 'redis' && (
-            <RedisKeyView
-              key={activeTab.id}
-              connectionId={activeTab.connId}
-              database={activeTab.database}
-              keyName={activeTab.table}
-            />
-          )}
-          {family === 'doc' && (kind === 'mongodb' || kind === 'es') && (
-            <DocCollectionView
-              key={activeTab.id}
-              connectionId={activeTab.connId}
-              kind={kind}
-              database={activeTab.database}
-              resource={activeTab.table}
-            />
-          )}
-          {family === 'relational' && (
-            <TableDataView
-              key={activeTab.id}
-              connectionId={activeTab.connId}
-              database={activeTab.database}
-              schema={activeTab.schema}
-              table={activeTab.table}
-            />
-          )}
+          {/* 表/集合视图保活：切标签不丢排序、分页、已加载行，也不再重新建连重查 */}
+          <div className="keepalive-panes">
+            {tabs
+              .filter((t) => t.type !== 'console')
+              .map((tab) => (
+                <div
+                  key={tab.id}
+                  className={`keepalive-pane${tab.id === activeTab.id ? ' active' : ''}`}
+                >
+                  {renderTabView(tab)}
+                </div>
+              ))}
+          </div>
         </section>
       </ViewSuspense>
     );

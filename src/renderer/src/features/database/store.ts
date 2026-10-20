@@ -2,6 +2,7 @@ import { dbKindMeta, isMysqlFamily, type DbConnectionConfig, type DbKind } from 
 import { CONNECTION_DELETED_EVENT } from '@/features/types';
 import { persistLocal, removePersistedByPrefix } from '@/utils/persist';
 import { createConnectionStore, resolveSelectedConnection } from '@/utils/connectionStore';
+import { messageOf } from '@shared/utils';
 
 /** 连接配置持久化键 */
 const STORAGE_KEY = 'yolen.db.connections';
@@ -62,7 +63,7 @@ export async function ensureConnected(connId: string): Promise<EnsureConnectedRe
     markConnected(connId);
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: String(e) };
+    return { ok: false, error: messageOf(e) };
   }
 }
 

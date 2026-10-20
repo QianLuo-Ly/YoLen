@@ -7,6 +7,7 @@ import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import { Toolbar, ToolbarButton, ToolbarGroup } from '@/components/ui/Toolbar';
 import { RefreshIcon } from '@/components/icons';
 import { showToast } from '@/utils/toast';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connectionId: string;
@@ -95,7 +96,7 @@ export function MqConsumerGroups({ connectionId }: Props) {
       }
     } catch (e) {
       if (seq !== groupsSeqRef.current) return;
-      setGroupsError(String(e));
+      setGroupsError(messageOf(e));
     } finally {
       if (seq === groupsSeqRef.current) setLoadingGroups(false);
     }
@@ -118,7 +119,7 @@ export function MqConsumerGroups({ connectionId }: Props) {
         }
       } catch (e) {
         if (seq !== detailSeqRef.current) return;
-        setDetailError(String(e));
+        setDetailError(messageOf(e));
       } finally {
         if (seq === detailSeqRef.current) setLoadingDetail(false);
       }
@@ -190,7 +191,7 @@ export function MqConsumerGroups({ connectionId }: Props) {
       await loadDetail(selectedGroupId);
       await loadGroups();
     } catch (e) {
-      setResetError(String(e));
+      setResetError(messageOf(e));
       throw e; // 交由 ConfirmActionModal 展示错误
     } finally {
       setResetting(false);

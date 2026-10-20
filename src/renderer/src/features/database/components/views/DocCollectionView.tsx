@@ -20,6 +20,7 @@ import { useTheme } from '@/providers/ThemeProvider';
 import { useQueryView } from '../../hooks/useQueryView';
 import { isDbConnectedLocal, subscribeDbState } from '../../store';
 import type { EsWritePayload, MongoWritePayload } from '@shared/types';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connectionId: string;
@@ -148,7 +149,7 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
         setNotice(`已删除 ${deleted} 条文档`);
         reload();
       } catch (e) {
-        setWriteError(String(e));
+        setWriteError(messageOf(e));
       } finally {
         setWriting(false);
       }
@@ -199,7 +200,7 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
         setSelectedRows(new Set());
         reload();
       } catch (e) {
-        setWriteError(String(e));
+        setWriteError(messageOf(e));
       } finally {
         setWriting(false);
       }

@@ -1,47 +1,5 @@
 /* ===== 侧栏驱动状态区（数据库模块） ===== */
 
-.driver-section {
-  padding: 8px 14px 4px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.driver-section-title {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.8px;
-  text-transform: uppercase;
-  color: var(--fg-dim);
-}
-
-.driver-status-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  color: var(--fg);
-}
-
-.driver-status-icon {
-  display: flex;
-  align-items: center;
-}
-
-.driver-status-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.driver-status-dot {
-  font-size: 15px;
-  color: var(--fg-dim);
-}
-
 .driver-status-dot.ready {
   color: var(--success);
 }
@@ -142,8 +100,7 @@
   padding: 0 2px;
 }
 
-/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
-/* 渚ф爮鏉＄洰琛屽唴鎿嶄綔鎸夐挳锛堝銆岄€夋嫨鏁版嵁搴撱€嶏級 */
+/* 侧栏条目行内操作按钮（如「选择数据库」） */
 .sidebar-item-action {
   flex-shrink: 0;
   display: flex;

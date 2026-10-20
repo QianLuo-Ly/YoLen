@@ -12,6 +12,7 @@ import {
   notifySshReconnected,
   saveSshConnection
 } from '../store';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   onClose: (id?: string) => void;
@@ -101,7 +102,7 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
       if (result.ok) setTestResult({ ok: true, message: '连接成功' });
       else recordFailure(result.error ?? '连接失败', result.hostKeyMismatch);
     } catch (error) {
-      recordFailure(String(error));
+      recordFailure(messageOf(error));
     } finally {
       setTesting(false);
     }
@@ -162,7 +163,7 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
       markSshConnected(config.id);
       onClose(config.id);
     } catch (error) {
-      recordFailure(String(error));
+      recordFailure(messageOf(error));
     } finally {
       setCreating(false);
     }

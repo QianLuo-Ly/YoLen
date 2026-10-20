@@ -183,14 +183,16 @@ export function ImportTableModal({
       const res = await window.yolen.importDbRows(request);
       if (!res.ok) {
         setError(
-          res.done ? `${res.error ?? '导入失败'}（已写入 ${res.done} 行后回滚）` : (res.error ?? '导入失败')
+          res.done
+            ? `${res.error ?? '导入失败'}（已写入 ${res.done} 行后回滚）`
+            : (res.error ?? '导入失败')
         );
         return;
       }
       setSuccess(`导入成功：写入 ${res.inserted} 行`);
       onImported();
     } catch (e) {
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       setImporting(false);
     }
@@ -269,10 +271,9 @@ export function ImportTableModal({
                     ariaLabel="目标 schema"
                     onChange={setTargetSchema}
                     // 兜底：当前 schema 不在候选里也保证有选项
-                    options={(
-                      schemaOptions.includes(targetSchema)
-                        ? schemaOptions
-                        : [targetSchema, ...schemaOptions].filter(Boolean)
+                    options={(schemaOptions.includes(targetSchema)
+                      ? schemaOptions
+                      : [targetSchema, ...schemaOptions].filter(Boolean)
                     ).map((s) => ({ value: s, label: s }))}
                   />
                 </label>
@@ -325,7 +326,10 @@ export function ImportTableModal({
                           ]}
                         />
                       </td>
-                      <td className="import-sample-cell" title={parsed.rows.find((r) => r[i])?.[i] ?? ''}>
+                      <td
+                        className="import-sample-cell"
+                        title={parsed.rows.find((r) => r[i])?.[i] ?? ''}
+                      >
                         {parsed.rows.find((r) => r[i])?.[i] ?? ''}
                       </td>
                     </tr>
@@ -367,8 +371,8 @@ export function ImportTableModal({
           confirmLabel="清空并导入"
           message={
             <>
-              将先清空表 <strong>{targetLabel}</strong> 的全部数据，再写入 {parsed?.rows.length ?? 0}{' '}
-              行。此操作不可撤销。
+              将先清空表 <strong>{targetLabel}</strong> 的全部数据，再写入{' '}
+              {parsed?.rows.length ?? 0} 行。此操作不可撤销。
             </>
           }
           onConfirm={async () => {

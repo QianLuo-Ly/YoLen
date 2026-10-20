@@ -1,4 +1,5 @@
 import type { MqOffsetResetMode, MqPartitionLag } from '@shared/types';
+import { messageOf } from '@shared/utils';
 
 /**
  * Kafka 消费组纯函数（位点归一 / lag 计算 / 成员分配解码 / 位点重置目标 / 错误映射）。
@@ -179,7 +180,7 @@ export function friendlyConsumerGroupError(error: unknown): string {
       ? error.message
       : error === null || error === undefined
         ? ''
-        : String(error);
+        : messageOf(error);
   const msg = raw.toLowerCase();
   if (msg.includes('no running instances') || msg.includes('must have no running')) {
     return '消费组正在运行：请先停止该消费组的所有消费者实例，待其状态变为 Empty 后再重置位点';

@@ -22,6 +22,11 @@ export const IpcChannels = {
   STORE_LOAD: 'store:load',
   /** 批量读取（启动同步多键时省去逐键 IPC 往返） */
   STORE_LOAD_MANY: 'store:load-many',
+  /**
+   * 按前缀枚举读取（动态键的启动恢复：`ssh.forwards.<connId>` 这类键名事先不可知，
+   * 只能由主进程扫目录反查——否则它们写得到磁盘、换 origin 后却永远读不回来）。
+   */
+  STORE_LOAD_PREFIX: 'store:load-prefix',
   STORE_SAVE: 'store:save',
   // 网络代理（主进程统一出网出口，见 main/proxy.ts）
   /** 测试当前代理配置的连通性（走与真实请求相同的出网路径；仅测试，不改动配置） */

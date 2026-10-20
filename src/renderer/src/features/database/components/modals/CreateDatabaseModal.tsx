@@ -4,6 +4,7 @@ import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { ensureConnected, loadConnection } from '../../store';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connId: string;
@@ -59,7 +60,7 @@ export function CreateDatabaseModal({ connId, onClose }: Props) {
       window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: connId }));
       onClose();
     } catch (e) {
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       setCreating(false);
     }

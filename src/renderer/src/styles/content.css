@@ -227,53 +227,6 @@
     border-color var(--transition-fast);
 }
 
-.module-header {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-.module-header-icon {
-  width: 48px;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-active);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: var(--accent);
-}
-
-.module-header h1 {
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--fg-bright);
-  margin-bottom: 4px;
-}
-
-.module-header p {
-  color: var(--fg-dim);
-  line-height: 1.5;
-}
-
-.module-badges {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 24px;
-}
-
-.module-badge {
-  display: inline-block;
-  padding: 6px 14px;
-  border: 1px solid var(--border);
-  background: var(--bg-active);
-  color: var(--fg);
-  border-radius: 4px;
-  font-size: 14px;
-}
-
 .module-badge.online {
   border-color: color-mix(in srgb, var(--success) 45%, transparent);
   background: color-mix(in srgb, var(--success) 12%, transparent);

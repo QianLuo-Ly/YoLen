@@ -10,26 +10,6 @@
 
 /* ===== SQL 智能编辑器（CodeMirror） ===== */
 
-.sql-editor-bar {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-content);
-}
-.sql-editor-wrap {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--bg-content);
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-
-.sql-editor-wrap:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
 .sql-editor-wrap .cm-editor {
   font-size: 14px;
   font-family: var(--font-mono);

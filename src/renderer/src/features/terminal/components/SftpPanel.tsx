@@ -23,6 +23,7 @@ interface Props {
 }
 
 import { joinRemotePath } from '@shared/utils';
+import { messageOf } from '@shared/utils';
 
 /** 上级目录 */
 function parentOf(path: string): string {
@@ -83,7 +84,7 @@ export function SftpPanel({ connId }: Props) {
       setError(null);
       void fetchList(dir)
         .then((list) => applyList(dir, list))
-        .catch((e) => setError(String(e)))
+        .catch((e) => setError(messageOf(e)))
         .finally(() => setLoading(false));
     },
     [fetchList, applyList]
@@ -97,7 +98,7 @@ export function SftpPanel({ connId }: Props) {
         if (!cancelled) applyList('/', list);
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError(messageOf(e));
       });
     return () => {
       cancelled = true;
@@ -105,17 +106,26 @@ export function SftpPanel({ connId }: Props) {
   }, [fetchList, applyList]);
 
   /** 执行传输/管理操作，完成后刷新当前目录；成功提示走全局 toast（与其他功能一致，自动消失） */
-  const run = async (action: () => Promise<void>, successMsg: string) => {
-    if (busy) return;
+  /**
+   * 统一包装：action 返回 false 表示「用户取消/未发生实际操作」，此时不提示成功。
+   * 返回值表示本次操作是否真正完成（false = 取消或失败），供「失败后不要关弹窗」这类调用方使用。
+   */
+  const run = async (
+    action: () => Promise<boolean | void>,
+    successMsg: string
+  ): Promise<boolean> => {
+    if (busy) return false;
     setBusy(true);
     setError(null);
     setProgress(null);
     try {
-      await action();
-      showToast(successMsg);
+      const achieved = await action();
+      if (achieved !== false) showToast(successMsg);
       loadDir(path);
+      return achieved !== false;
     } catch (e) {
-      setError(String(e));
+      setError(messageOf(e));
+      return false;
     } finally {
       setBusy(false);
       setProgress(null);
@@ -139,12 +149,16 @@ export function SftpPanel({ connId }: Props) {
     run(async () => {
       const res = await window.yolen.sftpUpload(connId, path);
       if (!res.ok) throw new Error(res.error ?? '上传失败');
+      // uploaded=0：用户取消了文件选择，或在同名覆盖确认里选了「取消」——不提示成功
+      return (res.data?.uploaded ?? 0) > 0;
     }, '上传完成');
 
   const handleDownload = (item: SftpItem) =>
     run(async () => {
       const res = await window.yolen.sftpDownload(connId, item.path);
       if (!res.ok) throw new Error(res.error ?? '下载失败');
+      // 下载返回 null 表示用户在保存对话框取消
+      return res.data !== null;
     }, `已下载 ${item.name}`);
 
   const handleDelete = (item: SftpItem) => {
@@ -206,7 +220,7 @@ export function SftpPanel({ connId }: Props) {
       if (!res.ok) throw new Error(res.error ?? '读取失败');
       setEditorContent(res.data ?? '');
     } catch (e) {
-      showToast(String(e), 'error');
+      showToast(messageOf(e), 'error');
       setEditorOpen(false);
     } finally {
       setEditorLoading(false);
@@ -216,11 +230,12 @@ export function SftpPanel({ connId }: Props) {
   /** 保存编辑内容 */
   const saveEditor = async () => {
     if (!editorPath) return;
-    await run(async () => {
+    const saved = await run(async () => {
       const res = await window.yolen.sftpWriteText(connId, editorPath, editorContent);
       if (!res.ok) throw new Error(res.error ?? '保存失败');
     }, '文件已保存');
-    setEditorOpen(false);
+    // 保存失败时保留弹窗：关掉之后已编辑的内容无从恢复（重开编辑器会重新读远端文件）
+    if (saved) setEditorOpen(false);
   };
 
   const enterDir = (item: SftpItem) => {

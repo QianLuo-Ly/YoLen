@@ -1,5 +1,5 @@
 import { app, ipcMain } from 'electron';
-import { mkdir, open, readFile, rename, unlink } from 'fs/promises';
+import { mkdir, open, readFile, readdir, rename, unlink } from 'fs/promises';
 import { join } from 'path';
 import { IpcChannels } from '@shared/types/ipc';
 import { messageOf } from '@shared/utils';
@@ -29,6 +29,8 @@ const MAX_VALUE_BYTES = 5 * 1024 * 1024;
 const MAX_KEY_LEN = 512;
 /** 单次批量读取的键数量上限（防被攻陷渲染层用超长数组占用主进程 IO） */
 const MAX_LOAD_MANY_KEYS = 200;
+/** 前缀枚举读取的结果条数上限（同上；动态键本应是「每连接几条」的量级） */
+const MAX_PREFIX_KEYS = 500;
 
 function storeDir(): string {
   return join(app.getPath('userData'), STORE_DIR);
@@ -278,6 +280,49 @@ export async function writeStoreValue(key: string, value: unknown): Promise<void
   notifyStoreWrite(key);
 }
 
+/** 文件名 → 键（storeFileName 的逆运算；解不出来就跳过，不信任目录内容） */
+function keyFromFileName(name: string): string | null {
+  if (!name.endsWith('.json')) return null;
+  try {
+    return decodeURIComponent(name.slice(0, -'.json'.length));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 按前缀读取全部键（动态键的启动恢复）。
+ *
+ * 为什么需要它：`ssh.forwards.<connId>` 这类键名带连接 id，渲染层启动时**无法先验枚举**，
+ * 于是它们虽然被 persistLocal 双写到了 userData 文件，换开发端口 / 打包后 origin 变化
+ * 却永远读不回来 —— 表现为「端口转发规则凭空消失」，而磁盘上明明还有。
+ * 只能由主进程扫一遍存储目录反查。
+ *
+ * 安全：前缀本身必须是白名单前缀的后代（否则 `db.` 这种过宽前缀能一把拉走全部连接配置），
+ * 且每个键仍走 isAllowedKey + readKey（readKey 会核对文件内记录的键名，防文件名伪造）。
+ */
+async function readKeysByPrefix(prefix: string): Promise<Record<string, unknown>> {
+  const result: Record<string, unknown> = {};
+  if (prefix.length > MAX_KEY_LEN) return result;
+  if (!STORE_ALLOWED_KEY_PREFIXES.some((allowed) => prefix.startsWith(allowed))) return result;
+  await ensureMigrated();
+  let names: string[];
+  try {
+    names = await readdir(storeDir());
+  } catch {
+    // 目录尚不存在 = 全新安装，没有可恢复的键
+    return result;
+  }
+  for (const name of names) {
+    if (Object.keys(result).length >= MAX_PREFIX_KEYS) break;
+    const key = keyFromFileName(name);
+    if (!key || !key.startsWith(prefix) || !isAllowedKey(key)) continue;
+    const entry = await readKey(key);
+    if (entry.found) result[key] = entry.value;
+  }
+  return result;
+}
+
 export function registerStoreHandlers(): void {
   ipcMain.handle(IpcChannels.STORE_LOAD, (_event, key: string): Promise<unknown> =>
     readStoreValue(key)
@@ -303,6 +348,16 @@ export function registerStoreHandlers(): void {
       }
       return result;
     }
+  );
+
+  /**
+   * 前缀枚举读取：动态键（`ssh.forwards.<connId>` / `db.colwidths.<connId>.<table>`）
+   * 的启动恢复入口。前缀合法性在 readKeysByPrefix 内部校验。
+   */
+  ipcMain.handle(
+    IpcChannels.STORE_LOAD_PREFIX,
+    (_event, prefix: unknown): Promise<Record<string, unknown>> =>
+      typeof prefix === 'string' && prefix !== '' ? readKeysByPrefix(prefix) : Promise.resolve({})
   );
 
   ipcMain.handle(IpcChannels.STORE_SAVE, (_event, key: string, value: unknown): Promise<void> =>

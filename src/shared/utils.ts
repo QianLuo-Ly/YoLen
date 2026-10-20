@@ -128,16 +128,16 @@ export async function mapWithLimit<T, R>(
 /**
  * TLS 校验策略判定（纯函数，主进程主/渲染侧共用，便于单测覆盖）。
  *
- * 规则（顺序即优先级）：
- * 1. 显式设置 tlsMode → 以其为准（用户显式意图最高，包括"有 CA 但仍放宽"的调试场景）；
- * 2. 未设置 且 提供了自定义 CA → verify：用户指定了信任锚，即要求"只信任它"，
- *    此时若继续放宽会让 CA 形同虚设（对齐 curl --cacert 会启用校验的语义）；
- * 3. 其余（未设置且无 CA）→ insecure：保持本项目历史行为（启用 TLS 即放行自签名），零回归。
+ * 规则：
+ * 1. 显式设置 tlsMode → 以其为准（用户显式意图最高，包括「有 CA 但仍放宽」的调试场景）；
+ * 2. 未设置 → **verify（默认严格校验）**。
+ *
+ * 为什么改掉「未导入 CA 就放行自签名」：那等于默认关闭证书链校验，中间人可解密全部流量
+ * 并窃取数据库/MQ 口令 —— 与「企业级工具」的定位直接冲突，且用户从界面上看不出自己没受保护。
+ * 自签名场景改为**显式**选择「放宽」，或导入该证书的 CA；默认路径不再有静默降级。
+ * 原 `hasCustomCa` 参数随默认值变更失去意义，已从签名移除（有 CA 与否都校验）。
  */
-export function resolveTlsMode(
-  mode: TlsVerifyMode | undefined,
-  hasCustomCa: boolean
-): TlsVerifyMode {
+export function resolveTlsMode(mode: TlsVerifyMode | undefined): TlsVerifyMode {
   if (mode === 'verify' || mode === 'insecure') return mode;
-  return hasCustomCa ? 'verify' : 'insecure';
+  return 'verify';
 }

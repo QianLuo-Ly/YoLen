@@ -198,6 +198,10 @@ export interface ProxyFetchInit extends RequestInit {
 export async function proxyFetch(input: string | URL, init?: ProxyFetchInit): Promise<Response> {
   const { bypassProxy = false, ...rest } = init ?? {};
   if (bypassProxy) return fetch(input, rest);
+  // 调用方自带 dispatcher（如 MQ 管理 API 的 TLS 定制）：保留它的证书校验语义，不再叠加代理。
+  // undici 不支持组合两个 dispatcher；「悄悄丢掉证书校验」比「这一条没走代理」危险得多，
+  // 而 MQ 管理台通常就在内网、本就不该经代理绕路。
+  if (rest.dispatcher) return fetch(input, rest);
   const dispatcher = await getProxyDispatcher();
   if (!dispatcher) return fetch(input, rest);
   // 仅在启用代理时附加 dispatcher：显式传 undefined 会覆盖 undici 的默认全局 dispatcher

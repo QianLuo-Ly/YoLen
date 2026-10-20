@@ -162,6 +162,8 @@ export default function App() {
     return width === 240 ? DEFAULT_SIDEBAR_W : width;
   });
   const sidebarWidthRef = useRef(sidebarWidth);
+  /** 根节点 ref：拖拽期间直接写 CSS 变量，绕开 React 重渲染 */
+  const appRef = useRef<HTMLDivElement | null>(null);
   // 渲染后同步 ref（供拖拽期间读取最新宽度；渲染期直接赋值会被 react-compiler 禁止）
   useEffect(() => {
     sidebarWidthRef.current = sidebarWidth;
@@ -176,12 +178,17 @@ export default function App() {
       const next = Math.min(560, Math.max(160, startW + (ev.clientX - startX)));
       // 同步写 ref：mouseup 立即保存时能读到最新值（useEffect 同步有渲染时序滞后）
       sidebarWidthRef.current = next;
-      setSidebarWidth(next);
+      // 拖拽期间直接改 CSS 变量，**不触发 setState**：
+      // 每帧 setState 会让整棵 App（侧栏 + 当前模块内容）重渲染，长列表下拖拽明显掉帧；
+      // 而这里需要的只是「一条 CSS 变量的值」，没有 React 需要知道的东西。
+      appRef.current?.style.setProperty('--sidebar-w', `${next}px`);
     };
     const onUp = () => {
       document.body.classList.remove('resizing');
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      // 松手时才提交一次状态：把内联样式与 state 对齐（否则下次渲染会用旧宽度覆盖）
+      setSidebarWidth(sidebarWidthRef.current);
       persistLocal(SIDEBAR_W_KEY, String(sidebarWidthRef.current));
     };
     window.addEventListener('mousemove', onMove);
@@ -259,7 +266,11 @@ export default function App() {
   };
 
   return (
-    <div className="app" style={{ '--sidebar-w': `${sidebarWidth}px` } as CSSProperties}>
+    <div
+      ref={appRef}
+      className="app"
+      style={{ '--sidebar-w': `${sidebarWidth}px` } as CSSProperties}
+    >
       {/* 自定义标题栏：拖拽移动窗口，右侧为系统窗口按钮 overlay */}
       <div className="titlebar">
         <div className="titlebar-brand">

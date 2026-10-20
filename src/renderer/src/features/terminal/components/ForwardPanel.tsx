@@ -7,6 +7,16 @@ import { PlusIcon } from '@/components/icons';
 import { useDebouncedPersist } from '@/hooks/useDebouncedPersist';
 import { persistLocal } from '@/utils/persist';
 import { createSshId } from '../store';
+import {
+  blankForm,
+  formatMapping,
+  isForwardRule,
+  mergeRules,
+  parseForm,
+  validateForwardInput,
+  type ForwardFormState
+} from '../forwardRules';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connId: string;
@@ -23,6 +33,23 @@ const MAX_FORWARD_RULES = 1000;
  * 变化即读不到，规则丢失）。勿改键名，改键名会与已落盘数据脱节。
  */
 const FORWARD_STORAGE_PREFIX = 'yolen.ssh.forwards.';
+
+function forwardStorageKey(connId: string): string {
+  return `${FORWARD_STORAGE_PREFIX}${connId}`;
+}
+
+/** 读取某连接已保存的转发规则（重启后恢复为「未启动」规则，不自动建立） */
+function loadForwardRules(connId: string): SshForwardRule[] {
+  try {
+    const raw = localStorage.getItem(forwardStorageKey(connId));
+    if (!raw) return [];
+    const list: unknown = JSON.parse(raw);
+    if (!Array.isArray(list)) return [];
+    return list.filter(isForwardRule).slice(-MAX_FORWARD_RULES);
+  } catch {
+    return [];
+  }
+}
 
 /** 类型元信息：徽标 + 教科书语义提示（帮用户选对 -L / -R / -D） */
 const TYPE_META: Record<SshForwardType, { badge: string; hint: string }> = {
@@ -45,131 +72,6 @@ const TYPE_OPTIONS = [
   { value: 'remote', label: '远程转发 (-R)' },
   { value: 'dynamic', label: '动态 SOCKS5 (-D)' }
 ];
-
-/** 表单状态（端口保存为字符串以保留「空」语义，提交时再解析） */
-interface ForwardFormState {
-  name: string;
-  type: SshForwardType;
-  bindHost: string;
-  bindPort: string;
-  targetHost: string;
-  targetPort: string;
-}
-
-/** 解析后的表单（端口为数值，非法输入为 NaN） */
-interface ParsedForwardForm {
-  name: string;
-  type: SshForwardType;
-  bindHost: string;
-  bindPort: number;
-  targetHost: string;
-  targetPort: number;
-}
-
-function blankForm(): ForwardFormState {
-  return {
-    name: '',
-    type: 'local',
-    bindHost: '127.0.0.1',
-    bindPort: '',
-    targetHost: '',
-    targetPort: ''
-  };
-}
-
-function forwardStorageKey(connId: string): string {
-  return `${FORWARD_STORAGE_PREFIX}${connId}`;
-}
-
-function parsePort(raw: string): number {
-  const s = raw.trim();
-  if (!s) return NaN;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : NaN;
-}
-
-function parseForm(form: ForwardFormState): ParsedForwardForm {
-  return {
-    name: form.name,
-    type: form.type,
-    bindHost: form.bindHost,
-    bindPort: parsePort(form.bindPort),
-    targetHost: form.targetHost,
-    targetPort: parsePort(form.targetPort)
-  };
-}
-
-/**
- * 校验表单输入——镜像主进程 validateForwardRule 的规则给出即时反馈，
- * 不软化也不与之矛盾（bindPort 0 仅 local/dynamic 允许；remote 必须给端口）。
- */
-function validateForwardInput(input: ParsedForwardForm): string | null {
-  const name = input.name.trim();
-  if (!name) return '请填写规则名';
-  if (name.length > 64) return '规则名不得超过 64 个字符';
-  if (input.bindHost.length > 255) return '监听地址不得超过 255 个字符';
-  if (!Number.isInteger(input.bindPort) || input.bindPort < 0 || input.bindPort > 65535) {
-    return '监听端口须为 0-65535 的整数（0 表示由系统分配）';
-  }
-  if (input.type === 'remote' && input.bindPort === 0) return '远程转发必须指定监听端口';
-  if (input.type === 'dynamic') return null;
-  if (!input.targetHost.trim()) return '目标地址不能为空';
-  if (input.targetHost.length > 255) return '目标地址不得超过 255 个字符';
-  if (!Number.isInteger(input.targetPort) || input.targetPort < 1 || input.targetPort > 65535) {
-    return '目标端口须为 1-65535 的整数';
-  }
-  return null;
-}
-
-/** 校验持久化数据形状（防脏数据导致渲染崩溃） */
-function isForwardRule(value: unknown): value is SshForwardRule {
-  if (!value || typeof value !== 'object') return false;
-  const r = value as Partial<SshForwardRule>;
-  return (
-    typeof r.id === 'string' &&
-    r.id.length > 0 &&
-    typeof r.name === 'string' &&
-    (r.type === 'local' || r.type === 'remote' || r.type === 'dynamic') &&
-    typeof r.bindHost === 'string' &&
-    typeof r.bindPort === 'number' &&
-    typeof r.targetHost === 'string' &&
-    typeof r.targetPort === 'number'
-  );
-}
-
-/** 读取某连接已保存的转发规则（重启后恢复为「未启动」规则，不自动建立） */
-function loadForwardRules(connId: string): SshForwardRule[] {
-  try {
-    const raw = localStorage.getItem(forwardStorageKey(connId));
-    if (!raw) return [];
-    const list: unknown = JSON.parse(raw);
-    if (!Array.isArray(list)) return [];
-    return list.filter(isForwardRule).slice(-MAX_FORWARD_RULES);
-  } catch {
-    return [];
-  }
-}
-
-/** 合并「已保存规则」与「主进程活跃转发」：活跃规则也在列表展示，按 id 去重 */
-function mergeRules(persisted: SshForwardRule[], statuses: SshForwardStatus[]): SshForwardRule[] {
-  const seen = new Set(persisted.map((r) => r.id));
-  const merged = [...persisted];
-  for (const s of statuses) {
-    if (!seen.has(s.rule.id)) {
-      seen.add(s.rule.id);
-      merged.push(s.rule);
-    }
-  }
-  return merged;
-}
-
-/** 映射展示文案：bindPort 为 0 时展示主进程返回的真实监听端口，绝不显示 0 */
-function formatMapping(rule: SshForwardRule, status?: SshForwardStatus): string {
-  const bindPort = status?.boundPort ?? (rule.bindPort === 0 ? '自动分配' : String(rule.bindPort));
-  const bind = `${rule.bindHost || '127.0.0.1'}:${bindPort}`;
-  if (rule.type === 'dynamic') return `SOCKS5 ${bind}`;
-  return `${bind} → ${rule.targetHost}:${rule.targetPort}`;
-}
 
 /**
  * SSH 端口转发面板（-L / -R / -D）：规则列表 + 每条启停 + 新增表单。
@@ -203,7 +105,7 @@ export function ForwardPanel({ connId }: Props) {
       setStatuses(list);
       setListError(null);
     } catch (e) {
-      setListError(String(e));
+      setListError(messageOf(e));
     }
   }, [connId]);
 
@@ -223,7 +125,7 @@ export function ForwardPanel({ connId }: Props) {
         setListError(null);
       } catch (e) {
         if (cancelled) return;
-        setListError(String(e));
+        setListError(messageOf(e));
       }
     })();
     return () => {
@@ -263,7 +165,7 @@ export function ForwardPanel({ connId }: Props) {
         setRowErrors((prev) => ({ ...prev, [rule.id]: res.error ?? '启动失败' }));
       }
     } catch (e) {
-      setRowErrors((prev) => ({ ...prev, [rule.id]: String(e) }));
+      setRowErrors((prev) => ({ ...prev, [rule.id]: messageOf(e) }));
     } finally {
       setBusy((b) => {
         const next = { ...b };
@@ -283,7 +185,7 @@ export function ForwardPanel({ connId }: Props) {
         setRowErrors((prev) => ({ ...prev, [rule.id]: res.error ?? '停止失败' }));
       }
     } catch (e) {
-      setRowErrors((prev) => ({ ...prev, [rule.id]: String(e) }));
+      setRowErrors((prev) => ({ ...prev, [rule.id]: messageOf(e) }));
     } finally {
       setBusy((b) => {
         const next = { ...b };
@@ -318,7 +220,7 @@ export function ForwardPanel({ connId }: Props) {
           return;
         }
       } catch (e) {
-        setRowErrors((prev) => ({ ...prev, [rule.id]: String(e) }));
+        setRowErrors((prev) => ({ ...prev, [rule.id]: messageOf(e) }));
         await refresh();
         return;
       } finally {

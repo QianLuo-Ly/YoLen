@@ -1,6 +1,6 @@
 {
-  "version": "1.8.1",
-  "notes": "交互卡顿修复 + 存储与连接底座加固 + 网络代理真正生效 + 连接安全加固（SSH 跳板机 / 主机公钥校验 / TLS 证书导入 / Kafka SASL）+ 更新回归完整安装包",
+  "version": "1.8.3",
+  "notes": "交互优化 + 修复bug等",
   "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.8.1/YoLen-1.8.1-setup.exe",
   "sha512": "cBiqmFsjwdVgYCXlJN0qsqncqnkioBFlK/3/Er8IXBtAK5IKSvjyYmHpydVwyAZBT7MKmXviVNakRekXYC5SXw=="
 }

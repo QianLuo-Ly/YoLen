@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { FormField } from '@/components/ui/FormField';
 import { ModalActions } from '@/components/ui/ModalActions';
@@ -17,6 +17,7 @@ import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { useDriverStatus } from '@/hooks/useDriverStatus';
 import { createConnectionId, saveConnection, setCurrentConnectionId } from '../store';
 import { showToast } from '@/utils/toast';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   onClose: (id?: string) => void;
@@ -24,11 +25,11 @@ interface Props {
   initial?: MqConnectionConfig;
 }
 
-/** TLS 校验策略表单值：auto = 不显式设置（由「是否提供自定义 CA」决定，见 shared/utils.resolveTlsMode） */
+/** TLS 校验策略表单值：auto = 不显式设置（走默认：严格校验，见 shared/utils.resolveTlsMode） */
 type TlsModeValue = 'auto' | TlsVerifyMode;
 
 const TLS_MODE_OPTIONS = [
-  { value: 'auto', label: '自动（提供 CA 时严格校验，否则放行自签名）' },
+  { value: 'auto', label: '默认（严格校验证书链）' },
   { value: 'verify', label: '严格校验证书链' },
   { value: 'insecure', label: '放宽（放行自签名/跳过校验）' }
 ] as const;
@@ -56,6 +57,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
   const [tlsClientKey, setTlsClientKey] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // 驱动安装状态（挂载查询 + 下载，逻辑与 database 表单共用 useDriverStatus）
   const driver = useDriverStatus<MqKind>({
@@ -104,8 +106,13 @@ export function NewConnectionModal({ onClose, initial }: Props) {
     };
   };
 
+  // 新建时生成一次并固定：buildConfig 会被「落盘」与「建立连接」两处各调用一次，
+  // 若在函数体内生成 id，两次会得到不同 id —— 存进 store 的是 A、主进程连的是 B，
+  // 之后重连/断开/断线事件归属全部对不上（界面显示「未连接」，主进程却握着一条活连接）。
+  const configIdRef = useRef(initial?.id ?? createConnectionId());
+
   const buildConfig = (tls: Partial<MqConnectionConfig>): MqConnectionConfig => ({
-    id: initial?.id ?? createConnectionId(),
+    id: configIdRef.current,
     name: name.trim() || meta.namePlaceholder,
     kind,
     host: host.trim() || 'localhost',
@@ -146,7 +153,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       if (res.ok) showToast('连接成功');
       else setError(res.error ?? '连接失败');
     } catch (e) {
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       setTesting(false);
     }
@@ -162,25 +169,37 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       setError('驱动尚未下载，请先点击「下载驱动」');
       return;
     }
+    // 防连点：保存与建连都是异步且会写入持久化，重复进入会产生多条配置 + 多条主进程连接
+    if (saving) return;
+    setSaving(true);
     setError(null);
-    // 密码加密后存储（safeStorage，主进程连接时解密）；编辑模式留空时保留原密文
-    const storedPassword = password
-      ? await window.yolen.encryptSecret(password)
-      : (initial?.password ?? '');
-    const tlsForPersist = await buildTlsFields(true);
-    const saved = buildConfig({ ...tlsForPersist, password: storedPassword });
-    saveConnection(saved);
-    // 建立连接（失败不阻塞保存）：密码用明文（用户新输入的）或原密文，主进程统一解密
-    const res = await window.yolen.connectMq(
-      buildConfig({ ...(await buildTlsFields(false)), password: password || initial?.password })
-    );
-    if (res.ok) {
-      setCurrentConnectionId(saved.id);
-      onClose(saved.id);
-    } else {
-      setCurrentConnectionId(null);
-      onClose(saved.id);
-      showToast(`连接建立失败：${res.error ?? '未知错误'}`, 'error');
+    try {
+      // 密码加密后存储（safeStorage，主进程连接时解密）；编辑模式留空时保留原密文
+      const storedPassword = password
+        ? await window.yolen.encryptSecret(password)
+        : (initial?.password ?? '');
+      const tlsForPersist = await buildTlsFields(true);
+      const saved = buildConfig({ ...tlsForPersist, password: storedPassword });
+      saveConnection(saved);
+      // 建立连接（失败不阻塞保存）：复用 saved 的 id，TLS 用明文（主进程统一解密），
+      // 密码用用户新输入的明文或原有密文 —— 但 id 必须与落盘一致，否则主进程登记的是另一条连接
+      const res = await window.yolen.connectMq({
+        ...saved,
+        ...(await buildTlsFields(false)),
+        password: password || initial?.password || ''
+      });
+      if (res.ok) {
+        setCurrentConnectionId(saved.id);
+        onClose(saved.id);
+      } else {
+        setCurrentConnectionId(null);
+        onClose(saved.id);
+        showToast(`连接建立失败：${res.error ?? '未知错误'}`, 'error');
+      }
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -358,7 +377,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 onChange={(v) => setTlsMode(v as TlsModeValue)}
               />
               <span className="settings-hint">
-                默认放行自签名证书（兼容内网自建集群）。填入自定义 CA 后自动转为严格校验—— 此时 CA
+                默认严格校验（自签名集群需导入其 CA）。勾选后仅信任该 CA 签发的证书，
                 即信任锚，中间人无法再用任意自签证书冒充服务端。
               </span>
             </FormField>
@@ -420,7 +439,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
         onConfirm={() => void handleSave()}
         confirmLabel="保存并连接"
         confirmVariant="save"
-        confirmDisabled={!meta.available || testing || driver.downloading}
+        confirmDisabled={!meta.available || testing || saving || driver.downloading}
         extra={
           <button
             className="btn-send"

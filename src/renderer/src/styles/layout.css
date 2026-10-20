@@ -552,8 +552,7 @@ body.resizing {
   min-width: 0;
 }
 
-/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
-/* 鍥炬爣鎸夐挳锛堝伐鍏锋爮 icon-only锛?*/
+/* 图标按钮（工具栏 icon-only） */
 .btn-icon {
   display: flex;
   align-items: center;

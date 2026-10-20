@@ -3,7 +3,7 @@ import type { ApiRequestItem } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
 import { ModalActions } from '@/components/ui/ModalActions';
 import { CopyIcon } from '@/components/icons';
-import { showToast } from '@/utils/toast';
+import { copyTextWithToast } from '@/utils/clipboard';
 import { genFetch, genPython } from '../../utils/genCode';
 
 interface Props {
@@ -24,14 +24,7 @@ export function CodeGenModal({ request, onClose }: Props) {
 
   const code = lang === 'js' ? genFetch(request) : genPython(request);
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      showToast('代码已复制');
-    } catch {
-      showToast('复制失败', 'error');
-    }
-  };
+  const copy = () => copyTextWithToast(code, '代码已复制');
 
   return (
     <Modal open title="生成代码" width={560} onClose={onClose}>

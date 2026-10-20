@@ -25,6 +25,7 @@ import {
   notifyDriversChanged,
   saveConnection
 } from '../../store';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   onClose: (id?: string) => void;
@@ -32,9 +33,9 @@ interface Props {
   initial?: DbConnectionConfig;
 }
 
-/** TLS 校验策略下拉选项（auto = 不显式设置，由是否提供自定义 CA 决定） */
+/** TLS 校验策略下拉选项（auto = 不显式设置，走默认：严格校验） */
 const TLS_MODE_OPTIONS = [
-  { value: 'auto', label: '自动（提供 CA 时严格校验，否则放行自签名）' },
+  { value: 'auto', label: '默认（严格校验证书链）' },
   { value: 'verify', label: '严格校验证书链' },
   { value: 'insecure', label: '放宽（放行自签名/跳过校验）' }
 ] as const;
@@ -165,7 +166,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
         message: result.ok ? '连接成功' : (result.error ?? '连接失败')
       });
     } catch (error) {
-      setTestResult({ ok: false, message: String(error) });
+      setTestResult({ ok: false, message: messageOf(error) });
     } finally {
       setTesting(false);
     }
@@ -201,7 +202,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       markConnected(config.id);
       onClose(config.id);
     } catch (error) {
-      setTestResult({ ok: false, message: String(error) });
+      setTestResult({ ok: false, message: messageOf(error) });
     } finally {
       setCreating(false);
     }
@@ -392,13 +393,13 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                     checked={Boolean(config.ssl)}
                     onChange={(e) => update({ ssl: e.target.checked })}
                   />
-                  <span>启用 SSL（默认允许自签名证书，可在下方导入 CA 转为严格校验）</span>
+                  <span>启用 SSL（默认严格校验证书链；自签名服务端请导入 CA 或选择「放宽」）</span>
                 </label>
               </FormField>
             )}
             {/* TLS 证书校验：启用 SSL 且该类型驱动支持自定义证书时展开。
-                默认放行自签名（兼容内网/云端自建实例），导入 CA 后自动转为严格校验——
-                否则 CA 会形同虚设（判定逻辑见 shared/utils.resolveTlsMode） */}
+                默认严格校验（判定逻辑见 shared/utils.resolveTlsMode）：自签名服务端需导入其 CA，
+                或显式选择「放宽」——默认不再静默跳过校验 */}
             {DB_TLS_CERT_KINDS.has(kind) && Boolean(config.ssl) && (
               <>
                 <FormField label="TLS 证书校验">
@@ -411,8 +412,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                     }
                   />
                   <span className="settings-hint">
-                    未配置证书时放行自签名证书（兼容自建集群）。导入自定义 CA 后转为严格校验，
-                    此时只有该 CA 签发的证书会被信任，中间人无法再用任意自签证书冒充服务端。
+                    默认严格校验：自签名证书会被拒绝，需导入签发该证书的 CA。
+                    只有「放宽」会跳过校验——那会让中间人可以用任意自签证书冒充服务端。
                   </span>
                 </FormField>
                 <FormField label="自定义 CA 证书（PEM，可选）">
@@ -433,9 +434,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                     className="text-input ssh-key-area"
                     value={config.tlsClientCert ?? ''}
                     placeholder={
-                      initial?.tlsClientCert
-                        ? '已保存（留空保持不变）'
-                        : '服务端要求双向认证时填写'
+                      initial?.tlsClientCert ? '已保存（留空保持不变）' : '服务端要求双向认证时填写'
                     }
                     spellCheck={false}
                     onChange={(e) => update({ tlsClientCert: e.target.value })}

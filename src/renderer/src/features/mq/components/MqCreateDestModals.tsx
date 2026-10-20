@@ -3,6 +3,7 @@ import type { MqExchangeType, MqKind } from '@shared/types';
 import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
 import { showToast } from '@/utils/toast';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connectionId: string;
@@ -93,7 +94,7 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
       showToast(`已创建${kind === 'kafka' || newDestType === 'topic' ? '主题' : '队列'} ${name}`);
       onCreated();
     } catch (e) {
-      setCreateError(String(e));
+      setCreateError(messageOf(e));
     } finally {
       setCreating(false);
     }
@@ -122,7 +123,7 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
       showToast(`已创建交换机 ${name}`);
       onCreated();
     } catch (e) {
-      setCreateError(String(e));
+      setCreateError(messageOf(e));
     } finally {
       setCreating(false);
     }

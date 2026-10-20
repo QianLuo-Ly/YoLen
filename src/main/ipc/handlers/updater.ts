@@ -89,7 +89,7 @@ async function fetchVersionManifest(): Promise<ManifestResult> {
     }
     return { ok: true, manifest };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: messageOf(error) };
   }
 }
 
@@ -270,7 +270,7 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
     });
     return { ok: true };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = messageOf(error);
     emitProgress(win, {
       status: 'error',
       received: 0,
@@ -355,6 +355,6 @@ export async function installUpdate(): Promise<UpdateDownloadResult> {
     setTimeout(() => app.quit(), 800);
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    return { ok: false, error: messageOf(e) };
   }
 }

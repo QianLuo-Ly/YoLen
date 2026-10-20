@@ -1,5 +1,16 @@
 import { isKafkaSaslMechanism, MQ_KINDS, type MqKind, type MqOffsetResetMode } from '@shared/types';
 import { checkTlsFields } from '../../tlsValidate';
+import {
+  checkId,
+  checkName,
+  checkOptionalNumber,
+  checkPort,
+  isPlainObject,
+  optionalString
+} from '../../validateCommon';
+
+// 公共原语直接转出：调用方（各 mq handler）一直从本文件导入，无需跟着改
+export { checkId, checkName, checkOptionalNumber, checkPort };
 
 /**
  * 消息队列 IPC 参数校验助手（AGENTS.md §5.2 五项：类型 / 长度 / 数值范围 / 白名单 / 结构）。
@@ -11,8 +22,6 @@ import { checkTlsFields } from '../../tlsValidate';
 
 /** 连接名 / 主机 / 用户名上限（对齐 §5.2 模板 253） */
 const NAME_MAX = 253;
-/** 连接 id 上限 */
-const ID_MAX = 253;
 /** 普通字符串上限（消息体：§5.1 速查普通字符串 1MB；与 Kafka 默认单条消息上限一致） */
 const BODY_MAX = 1024 * 1024;
 /** 密码上限（明文 1MB 的 base64 密文对应 1.4MB，对齐解密通道 SECRET_MAX_CHARS） */
@@ -26,43 +35,9 @@ const KAFKA_TOPIC_MAX = 249;
 /** Kafka 消费组 id 上限（Kafka 无硬性上限，按 §5.2 模板 253 约束） */
 const GROUP_ID_MAX = 253;
 
-/** 名称类参数校验（非空 + 长度上限） */
-export function checkName(value: unknown, field: string, max = NAME_MAX): string | null {
-  if (typeof value !== 'string') return `${field}类型不合法`;
-  if (!value.trim()) return `${field}不能为空`;
-  if (value.length > max) return `${field}超长（上限 ${max} 字符）`;
-  return null;
-}
-
-/** 连接 id 校验 */
-export function checkId(value: unknown): string | null {
-  return checkName(value, '连接 id', ID_MAX);
-}
-
-/** 端口校验（1-65535） */
-export function checkPort(value: unknown): string | null {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '端口不合法';
-  if (value < 1 || value > 65535) return '端口超出范围（1-65535）';
-  return null;
-}
-
-/** 可选数值校验（undefined / null 合法；否则须为有限数字且在 [min, max]） */
-export function checkOptionalNumber(
-  value: unknown,
-  field: string,
-  min: number,
-  max: number
-): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'number' || !Number.isFinite(value)) return `${field}不合法`;
-  if (value < min || value > max) return `${field}超出范围（${min}-${max}）`;
-  return null;
-}
-
-/** 可选字符串校验（undefined / null / 空串合法） */
+/** 可选字符串校验（undefined / null / 空串合法；默认上限为本模块的名称类 253） */
 export function checkOptionalString(value: unknown, field: string, max = NAME_MAX): string | null {
-  if (value === undefined || value === null || value === '') return null;
-  return checkName(value, field, max);
+  return optionalString(value, field, max);
 }
 
 /** 消息体校验（类型 + 1MB 上限，§5.1 普通字符串上限） */
@@ -82,11 +57,6 @@ export function checkTailCount(value: unknown): string | null {
 /** 目的地（队列/主题/交换机）名称校验：非空 + 255 上限 */
 export function checkDestName(value: unknown): string | null {
   return checkName(value, '目的地名称', DEST_MAX);
-}
-
-/** 是否为普通对象（非 null / 非数组） */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /**
@@ -136,6 +106,14 @@ export function checkConnectConfig(config: unknown): string | null {
     if (tlsError) return tlsError;
   }
   if (kind === 'activemq') {
+    // STOMP 驱动（stompit）没有接入 TLS：`ssl` 此前既不校验也不消费 ——
+    // 导入的连接包若带着 ssl:true，界面显示「已启用 TLS」而实际仍是明文 STOMP
+    // （账号密码在 connectHeaders 里、消息体也裸奔）。显式拒绝，把「收了参数但不用」
+    // 的中间态变成明确错误，而不是让人误以为自己受保护。
+    // 只拦 `ssl: true`：`ssl: false` 是旧配置里的无害残留（表示未启用），不必因此拒收整条连接
+    if (c['ssl'] === true) {
+      return 'ActiveMQ 暂不支持 STOMP TLS（ssl 字段不可用）；如需加密请在反向代理 / stunnel 上终结 TLS';
+    }
     const adminPortErr = checkOptionalNumber(c['adminPort'], '管理端口', 1, 65535);
     if (adminPortErr) return adminPortErr;
     const adminPathErr = checkOptionalString(c['adminPath'], '管理路径', 512);

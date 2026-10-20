@@ -26,6 +26,12 @@ interface SettingsContextValue {
   get: <T extends SettingValue>(key: SettingKey, fallback: T) => T;
   /** 写入设置值并持久化 */
   set: (key: SettingKey, value: SettingValue) => void;
+  /**
+   * 一次写入多个键（只序列化 / 只落盘一次）。
+   * 设置是**单键聚合存储**（整份 JSON 一个 key），因此连写 N 个键 = 整份配置写 N 次磁盘 +
+   * N 次 IPC；表单里「改一个字段同时更新 host/port/username」这类场景必须走这里。
+   */
+  setMany: (entries: Array<[SettingKey, SettingValue]>) => void;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -45,6 +51,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const setMany = useCallback((entries: Array<[SettingKey, SettingValue]>) => {
+    if (entries.length === 0) return;
+    setSettings((prev) => {
+      const next = { ...prev };
+      for (const [key, value] of entries) next[key] = value;
+      persist(next);
+      return next;
+    });
+  }, []);
+
   const get = useCallback(
     <T extends SettingValue>(key: SettingKey, fallback: T): T => {
       const value = settings[key];
@@ -53,7 +69,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     [settings]
   );
 
-  const value = useMemo(() => ({ get, set }), [get, set]);
+  const value = useMemo(() => ({ get, set, setMany }), [get, set, setMany]);
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }

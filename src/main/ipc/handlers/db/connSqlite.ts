@@ -4,6 +4,7 @@ import { resolve, dirname, basename, isAbsolute, join } from 'path';
 import type { DbConnectionConfig } from '@shared/types';
 import { loadDriver, type ActiveConnection } from './util';
 import { QUERY_ROW_LIMIT, sanitize } from './serialize';
+import { messageOf } from '@shared/utils';
 
 /**
  * SQLite 驱动（sql.js 纯 JS/WASM 实现）。
@@ -165,7 +166,7 @@ async function loadSqliteDriver(): Promise<unknown> {
     return mod;
   } catch (error) {
     throw new Error(
-      `SQLite 驱动加载失败：${error instanceof Error ? error.message : String(error)}。请确认 sql.js 已正确安装（WASM 文件需与主模块同目录）。`,
+      `SQLite 驱动加载失败：${messageOf(error)}。请确认 sql.js 已正确安装（WASM 文件需与主模块同目录）。`,
       { cause: error }
     );
   }

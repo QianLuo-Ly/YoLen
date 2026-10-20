@@ -10,6 +10,7 @@ import {
 } from '../monitor';
 import { formatSize } from '@/utils/format';
 import { InfoIcon } from '@/components/icons';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connId: string;
@@ -275,7 +276,7 @@ export function ServerMonitorPanel({ connId }: Props) {
           setError(`连续 ${MAX_CONSECUTIVE_FAILURES} 次获取系统状态失败，已停止轮询`);
           return;
         }
-        setError(String(e));
+        setError(messageOf(e));
       }
       // setTimeout 链：上一次 tick 完成后再调度下一次（串行，杜绝轮询 tick 重叠叠加）
       if (!cancelled) timer = setTimeout(() => void tick(), POLL_MS);

@@ -5,6 +5,7 @@ import { Select } from '@/components/ui/Select';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { dbNodeId } from '../../dbTree';
 import { redisArg } from '../../redis';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connId: string;
@@ -98,7 +99,7 @@ export function NewRedisKeyModal({ connId, database, onClose }: Props) {
       args = buildArgs(type, trimmed, valueText);
     } catch (e) {
       // 构建参数即校验（如 Hash 行缺 = 分隔符）：错误直接提示，不发起命令
-      setError(String(e));
+      setError(messageOf(e));
       return;
     }
     if (args.length === 0) {
@@ -133,7 +134,7 @@ export function NewRedisKeyModal({ connId, database, onClose }: Props) {
       );
       onClose();
     } catch (e) {
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       setCreating(false);
     }

@@ -4,6 +4,7 @@ import { MultiSelectListModal } from '@/components/ui/MultiSelectListModal';
 import { PG_SYSTEM_SCHEMAS } from '@shared/types';
 import { dbNodeId } from '../../dbTree';
 import { isDbConnectedLocal, ensureConnected, loadConnection, saveConnection } from '../../store';
+import { messageOf } from '@shared/utils';
 
 /** PostgreSQL 系统 schema（与主进程过滤共用 shared 常量，单一来源） */
 const SYSTEM_SCHEMAS = new Set<string>(PG_SYSTEM_SCHEMAS);
@@ -67,7 +68,7 @@ export function PickSchemaModal({ connId, database, onClose }: Props) {
           }
         }
       } catch (e) {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError(messageOf(e));
       } finally {
         if (!cancelled) setBusy(false);
       }

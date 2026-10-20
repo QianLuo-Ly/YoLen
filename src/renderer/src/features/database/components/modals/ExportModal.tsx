@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DbKind, DbQueryResult } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
+import { copyText } from '@/utils/clipboard';
 import { cellText, quoteIdent, sqlLiteral, tableRef } from '../sql/sql';
 
 interface Props {
@@ -66,14 +67,10 @@ export function ExportModal({ result, database, schema = '', table, kind, onClos
   const fileName = `${table}.${ext}`;
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopied(true);
-      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // 忽略
-    }
+    if (!(await copyText(content))) return;
+    setCopied(true);
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
   };
 
   const handleDownload = () => {

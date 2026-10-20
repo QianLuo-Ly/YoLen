@@ -5,6 +5,7 @@ import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { dbNodeId } from '../dbTree';
 import { showToast } from '@/utils/toast';
 import { isDbConnectedLocal, subscribeDbState } from '../store';
+import { messageOf } from '@shared/utils';
 
 /** Redis key 信息（类型 / TTL / 值 / 错误） */
 export interface RedisKeyInfo {
@@ -106,7 +107,7 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
     } catch (e) {
       if (seq !== requestSeqRef.current) return;
       setLoaded(true);
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       if (seq === requestSeqRef.current) setLoading(false);
     }
@@ -124,7 +125,7 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
       .catch((e) => {
         if (seq !== requestSeqRef.current) return;
         setLoaded(true);
-        setError(String(e));
+        setError(messageOf(e));
       });
     return () => {
       if (requestSeqRef.current === seq) requestSeqRef.current += 1;
@@ -185,7 +186,7 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
       await runCommand(`SET ${redisArg(keyName)} ${redisArg(stringValue)}`);
       showNotice('已保存');
     } catch (e) {
-      showError(String(e));
+      showError(messageOf(e));
     } finally {
       setSaving(false);
     }
@@ -225,7 +226,7 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
       setAddElementDraft('');
       showNotice('已添加元素');
     } catch (e) {
-      showError(String(e));
+      showError(messageOf(e));
     } finally {
       setBusy(false);
     }
@@ -237,23 +238,33 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
     setBusy(true);
     setError(null);
     try {
-      for (const index of selectedRows) {
+      // list 没有「按索引删除」命令，而 `LREM key 0 value` 的语义是「删除所有等于该值的元素」：
+      // 列表里有多个同值元素时，勾选 1 行会把它们全部删掉（界面却只提示删了 1 个）。
+      // 正确做法：先用 LSET 把目标位置替换成唯一哨兵，再用 `LREM key 1 哨兵` 精确摘除。
+      // 删除会使后面的元素索引前移，所以必须从大到小处理；其余类型按成员删除与顺序无关。
+      const indexes =
+        info.type === 'list' ? [...selectedRows].sort((a, b) => b - a) : [...selectedRows];
+      let deleted = 0;
+      for (const index of indexes) {
         const row = info.value.rows[index];
         if (!row) continue;
         if (info.type === 'hash') {
           await runCommand(`HDEL ${redisArg(keyName)} ${redisArg(String(row.field ?? ''))}`);
         } else if (info.type === 'list') {
-          await runCommand(`LREM ${redisArg(keyName)} 0 ${redisArg(String(row.value ?? ''))}`);
+          const sentinel = `__yolen_deleted_${index}_${Date.now()}__`;
+          await runCommand(`LSET ${redisArg(keyName)} ${index} ${redisArg(sentinel)}`);
+          await runCommand(`LREM ${redisArg(keyName)} 1 ${redisArg(sentinel)}`);
         } else if (info.type === 'set') {
           await runCommand(`SREM ${redisArg(keyName)} ${redisArg(String(row.value ?? ''))}`);
         } else if (info.type === 'zset') {
           await runCommand(`ZREM ${redisArg(keyName)} ${redisArg(String(row.member ?? ''))}`);
         }
+        deleted += 1;
       }
       setSelectedRows(new Set());
-      showNotice(`已删除 ${selectedRows.size} 个元素`);
+      showNotice(`已删除 ${deleted} 个元素`);
     } catch (e) {
-      showError(String(e));
+      showError(messageOf(e));
     } finally {
       setBusy(false);
     }
@@ -276,7 +287,7 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
       setTtlDraft('');
       showNotice(seconds === -1 ? '已取消过期' : `已设置过期 ${seconds} 秒`);
     } catch (e) {
-      showError(String(e));
+      showError(messageOf(e));
     } finally {
       setBusy(false);
     }
@@ -301,7 +312,7 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
       setRenameDraft('');
       showNotice(`已重命名为 ${next}`);
     } catch (e) {
-      showError(String(e));
+      showError(messageOf(e));
     } finally {
       setBusy(false);
     }
@@ -321,7 +332,7 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
         showNotice('Key 已删除');
       }
     } catch (e) {
-      showError(String(e));
+      showError(messageOf(e));
     } finally {
       setDeleting(false);
     }
@@ -346,7 +357,7 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
           throw new Error('该字段不可就地编辑（List/Set 请删除后重新添加）');
         }
       } catch (e) {
-        setError(String(e));
+        setError(messageOf(e));
       }
     })();
   };

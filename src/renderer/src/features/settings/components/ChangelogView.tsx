@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { messageOf } from '@shared/utils';
 
 /** 内联 markdown：**加粗** 解析（不解析 HTML，保证安全） */
 function inlineMd(text: string): ReactNode[] {
@@ -113,7 +114,7 @@ export function ChangelogView() {
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError(messageOf(e));
       });
     return () => {
       cancelled = true;

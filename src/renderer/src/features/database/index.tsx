@@ -45,6 +45,7 @@ import {
   subscribeConnections,
   subscribeDbState
 } from './store';
+import { messageOf } from '@shared/utils';
 
 // 重组件懒加载：新建连接弹窗（NewDialog + 右键编辑共用）与右键弹窗集仅在用到时下载代码
 const NewConnectionModal = lazy(() =>
@@ -264,7 +265,7 @@ export const databaseModule: ModuleMeta = {
                   showToast(`驱动下载失败：${res.error ?? '未知错误'}`, 'error');
                 }
               } catch (e) {
-                showToast(`驱动下载失败：${String(e)}`, 'error');
+                showToast(`驱动下载失败：${messageOf(e)}`, 'error');
               } finally {
                 notifyDriverDownloadDone();
               }
@@ -489,7 +490,7 @@ export const databaseModule: ModuleMeta = {
         }
       } catch (e) {
         // 双击自动连接异常：提示用户（失败细节面板会展示）
-        showToast(`连接异常：${String(e)}`, 'error');
+        showToast(`连接异常：${messageOf(e)}`, 'error');
       }
     })();
   }

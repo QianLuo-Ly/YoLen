@@ -24,7 +24,9 @@ export interface ConfigExportBundle {
   /** 导出时的应用版本（排查兼容问题用） */
   appVersion: string;
   /**
-   * 本文件是否含明文凭据（用户勾选「包含凭据」导出时为 true）。
+   * 本文件是否含明文凭据。由主进程在**写盘前按实际内容**重新判定（见 handlers/config.ts），
+   * 渲染层传入的值只作为提示之一——勾选「包含凭据」但敏感模块为空不该误报，
+   * 而未勾选时 settings 里的代理密码等明文仍可能随文件外流。
    * 随文件走，使**导入方**（可能是另一台机器/另一个人）也能得到对应警告——导出方的提示帮不到他。
    */
   containsSecrets?: boolean;

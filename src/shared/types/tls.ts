@@ -19,10 +19,10 @@ export type TlsVerifyMode = 'verify' | 'insecure';
 export interface TlsConfigFields {
   /**
    * 证书校验策略。
-   * 未设置时：提供了自定义 CA → verify（严格校验）；否则 insecure（放行自签名，与历史行为一致）。
+   * 未设置时：verify（默认严格校验）。自签名场景须显式选择 insecure 或导入对应 CA。
    */
   tlsMode?: TlsVerifyMode;
-  /** 自定义 CA 证书（PEM 文本，落盘为 enc: 密文）；提供后默认转为严格校验 */
+  /** 自定义 CA 证书（PEM 文本，落盘为 enc: 密文）：自签名服务端的信任锚 */
   tlsCa?: string;
   /** 客户端证书（PEM 文本，enc: 密文）：服务端要求双向认证（mTLS）时填写 */
   tlsClientCert?: string;

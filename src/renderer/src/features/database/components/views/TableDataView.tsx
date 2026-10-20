@@ -23,6 +23,9 @@ import { TABLE_COMMENT_EVENT } from '@/features/types';
 import { ensureConnected, loadConnection } from '../../store';
 import { useQueryCancel } from '../../hooks/useQueryCancel';
 import { showToast } from '@/utils/toast';
+import { copyText } from '@/utils/clipboard';
+import { messageOf } from '@shared/utils';
+
 interface Props {
   connectionId: string;
   database: string;
@@ -126,7 +129,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
           }
         }
       } catch (e) {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError(messageOf(e));
       } finally {
         if (!cancelled) setConnecting(false);
       }
@@ -182,7 +185,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         setHasMore(res.ok && res.rows.length > TABLE_PAGE_SIZE);
         setOffset(0);
       } catch (e) {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError(messageOf(e));
       } finally {
         if (!cancelled) setInitialLoading(false);
       }
@@ -223,7 +226,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         setError(res.error ?? '驱动下载失败');
       }
     } catch (e) {
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       setDownloadingDriver(false);
     }
@@ -377,7 +380,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         setError(res.error ?? '加载更多失败');
       }
     } catch (e) {
-      if (gen === loadGenRef.current) setError(String(e));
+      if (gen === loadGenRef.current) setError(messageOf(e));
     } finally {
       setLoadingMore(false);
     }
@@ -419,7 +422,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       const res = await window.yolen.getDbDdl(connectionId, database, table, schema);
       setDdl({ sql: res.sql, error: res.error });
     } catch (e) {
-      setDdl({ sql: '', error: String(e) });
+      setDdl({ sql: '', error: messageOf(e) });
     } finally {
       setDdlLoading(false);
     }
@@ -483,12 +486,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       sql = `WHERE ${where}`;
       label = 'WHERE 条件';
     }
-    try {
-      await navigator.clipboard.writeText(sql);
-      setNotice(`已复制${label}到剪贴板`);
-    } catch {
-      setError('复制失败：剪贴板不可用');
-    }
+    if (await copyText(sql)) setNotice(`已复制${label}到剪贴板`);
+    else setError('复制失败：剪贴板不可用');
   };
 
   /** 复制当前查询 SQL（含筛选与排序状态） */
@@ -503,12 +502,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       tableFilter.filter,
       tableFilter.sqlOrderBy
     )};`;
-    try {
-      await navigator.clipboard.writeText(sql);
-      setNotice('已复制当前查询 SQL 到剪贴板');
-    } catch {
-      setError('复制失败：剪贴板不可用');
-    }
+    if (await copyText(sql)) setNotice('已复制当前查询 SQL 到剪贴板');
+    else setError('复制失败：剪贴板不可用');
   };
 
   return (

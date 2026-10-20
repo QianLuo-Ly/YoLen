@@ -11,6 +11,7 @@ import {
   subscribeSshReconnected
 } from '../store';
 import { formatConnAddress } from '@/utils/connectionString';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connId: string;
@@ -103,7 +104,7 @@ export function SshSessionView({ connId }: Props) {
       } catch (e) {
         if (!cancelled) {
           setStatus('error');
-          setError(String(e));
+          setError(messageOf(e));
         }
       }
     })();

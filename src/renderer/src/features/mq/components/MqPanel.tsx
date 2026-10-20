@@ -4,6 +4,7 @@ import { mqKindMeta } from '@shared/types';
 import { detectJsonFormat } from '@shared/utils';
 import { getCurrentConnectionId, setCurrentConnectionId } from '../store';
 import { showToast } from '@/utils/toast';
+import { copyText } from '@/utils/clipboard';
 import { formatDateTime } from '@/utils/format';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
@@ -16,6 +17,7 @@ import { MqCreateDestModals } from './MqCreateDestModals';
 import { MqConsumerGroups } from './MqConsumerGroups';
 import { MqMessageBody } from './MqMessageBody';
 import { formatMessageBody } from './mqFormat';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connection: MqConnectionConfig;
@@ -104,7 +106,7 @@ export function MqPanel({ connection }: Props) {
       if (res.error) setListError(res.error);
     } catch (e) {
       if (seq !== listSeqRef.current) return;
-      setListError(String(e));
+      setListError(messageOf(e));
     } finally {
       if (seq === listSeqRef.current) setLoadingList(false);
     }
@@ -160,7 +162,7 @@ export function MqPanel({ connection }: Props) {
       }
     } catch (e) {
       if (seq !== tailSeqRef.current) return;
-      setTailError(String(e));
+      setTailError(messageOf(e));
     } finally {
       if (seq === tailSeqRef.current) setLoadingTail(false);
     }
@@ -232,7 +234,7 @@ export function MqPanel({ connection }: Props) {
         setSendError(res.error ?? '发送失败');
       }
     } catch (e) {
-      setSendError(String(e));
+      setSendError(messageOf(e));
     } finally {
       setSending(false);
     }
@@ -269,19 +271,15 @@ export function MqPanel({ connection }: Props) {
         setTailError(res.error ?? '删除失败');
       }
     } catch (e) {
-      setTailError(String(e));
+      setTailError(messageOf(e));
     }
   };
 
   /** 复制消息体（JSON 消息复制格式化后的内容，便于粘贴到其他工具） */
   const handleCopyMessage = async (msg: MqMessage): Promise<void> => {
     const { content: text } = formatMessageBody(msg.body, msg.format);
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('已复制消息内容');
-    } catch {
-      setTailError('复制失败：剪贴板不可用');
-    }
+    if (await copyText(text)) showToast('已复制消息内容');
+    else setTailError('复制失败：剪贴板不可用');
   };
 
   /** 选中交换机（自动填入发送目标；绑定关系由 MqBindingsPanel 自行加载） */

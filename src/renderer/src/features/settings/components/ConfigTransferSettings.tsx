@@ -19,6 +19,7 @@ import {
   type ConfigImportProvider,
   type ImportPlan
 } from '../configTransfer';
+import { messageOf } from '@shared/utils';
 
 /** 冲突策略选项（下拉） */
 const STRATEGY_OPTIONS: Array<{ value: ConfigConflictStrategy; label: string }> = [
@@ -97,7 +98,7 @@ export function ConfigTransferSettings() {
       setSkippedSecretLabels(plan.skippedSecretLabels);
       setExportResult(await window.yolen.exportAllConfig(plan.bundle));
     } catch (error) {
-      setExportError(error instanceof Error ? error.message : String(error));
+      setExportError(messageOf(error));
     } finally {
       setExporting(false);
     }
@@ -121,7 +122,7 @@ export function ConfigTransferSettings() {
       if (detected.length === 1) startPlan(detected[0], text);
       else setCandidates(detected.length > 0 ? detected : CONFIG_IMPORT_PROVIDERS);
     } catch (error) {
-      setPickError(error instanceof Error ? error.message : String(error));
+      setPickError(messageOf(error));
     }
   };
 
@@ -150,7 +151,7 @@ export function ConfigTransferSettings() {
         imported: {},
         skipped: 0,
         warnings: [],
-        error: error instanceof Error ? error.message : String(error)
+        error: messageOf(error)
       });
       setPending(null);
     } finally {
@@ -168,7 +169,8 @@ export function ConfigTransferSettings() {
       {/* ===== 导出 ===== */}
       <Card title="导出配置">
         <p className="settings-desc">
-          把数据库 / SSH / 消息队列连接、API 请求与环境变量、界面偏好导出为一个 JSON 文件，用于换机或备份。
+          把数据库 / SSH / 消息队列连接、API 请求与环境变量、界面偏好导出为一个 JSON
+          文件，用于换机或备份。
         </p>
 
         <label className="config-transfer-check">
@@ -188,8 +190,9 @@ export function ConfigTransferSettings() {
             </>
           ) : (
             <>
-              未勾选时不会导出 API 请求 / 环境变量——它们整块加密、密文换机后无法解密（表现为空列表），
-              导出密文没有意义。数据库 / SSH / 消息队列的密码是绑定本机的密文，换机后需<b>重新填写</b>。
+              未勾选时不会导出 API 请求 /
+              环境变量——它们整块加密、密文换机后无法解密（表现为空列表）， 导出密文没有意义。数据库
+              / SSH / 消息队列的密码是绑定本机的密文，换机后需<b>重新填写</b>。
             </>
           )}
         </p>
@@ -219,7 +222,8 @@ export function ConfigTransferSettings() {
         )}
         {exportResult?.ok && skippedSecretLabels.length > 0 && (
           <div className="config-transfer-warn">
-            已跳过：{skippedSecretLabels.join('、')}（未勾选「包含凭据」）。如需一并迁移，请勾选后重新导出。
+            已跳过：{skippedSecretLabels.join('、')}
+            （未勾选「包含凭据」）。如需一并迁移，请勾选后重新导出。
           </div>
         )}
         {exportResult?.ok &&
@@ -250,7 +254,8 @@ export function ConfigTransferSettings() {
         {candidates && (
           <div className="config-transfer-chooser">
             <p className="config-transfer-note">
-              {candidates.length > 1 ? '文件同时符合多种格式特征' : '未能识别文件格式'}，请手动选择文件格式：
+              {candidates.length > 1 ? '文件同时符合多种格式特征' : '未能识别文件格式'}
+              ，请手动选择文件格式：
             </p>
             <select
               className="select"
@@ -320,14 +325,16 @@ export function ConfigTransferSettings() {
 
         {/* 导入结果 */}
         {importResult && (
-          <div className={importResult.ok ? 'config-transfer-result is-ok' : 'config-transfer-result'}>
+          <div
+            className={importResult.ok ? 'config-transfer-result is-ok' : 'config-transfer-result'}
+          >
             {importResult.ok ? (
               <>
                 <span className="config-transfer-result-title">导入完成</span>
                 <ImportSummaryView result={importResult} />
                 <p className="config-transfer-note">
-                  提示：连接密码是绑定本机的密文，来自其它机器时无法解密，请在对应模块<b>重新填写</b>；
-                  若文件包含明文凭据，导入后请及时删除该文件。
+                  提示：连接密码是绑定本机的密文，来自其它机器时无法解密，请在对应模块
+                  <b>重新填写</b>； 若文件包含明文凭据，导入后请及时删除该文件。
                 </p>
                 {needsReload && (
                   <button className="btn-cancel" onClick={() => location.reload()}>

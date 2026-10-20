@@ -33,6 +33,34 @@
   font-size: 14px;
 }
 
+/* 表数据视图的筛选输入框（原误放在 toast.css，与上面的筛选条一起归位） */
+
+.table-filter {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  color: var(--fg);
+  font-size: 13px;
+  font-family: var(--font-mono);
+  outline: none;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.table-filter::placeholder {
+  color: var(--fg-dim);
+  opacity: 0.85;
+}
+
+.table-filter:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
 /* 生效中的筛选/排序摘要（可单独清除） */
 .sql-filter-active {
   display: flex;

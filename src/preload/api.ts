@@ -69,6 +69,7 @@ import {
   type WebSocketEvent,
   type YolenApi
 } from '@shared/types';
+import { messageOf } from '@shared/utils';
 
 /**
  * preload 暴露给渲染进程的 API（window.yolen）。
@@ -88,7 +89,7 @@ const ERROR_PREFIX = /^Error:\s*/;
  * 这类噪音 —— 用户看不懂，也不是我们的文案。在唯一的桥接层收口，业务文案原样上屏。
  */
 function cleanIpcError(error: unknown): Error {
-  const raw = error instanceof Error ? error.message : String(error);
+  const raw = messageOf(error);
   const message = raw.replace(INVOKE_ERROR_PREFIX, '').replace(ERROR_PREFIX, '').trim();
   const cleaned = new Error(message || '操作失败');
   // 保留原始堆栈（排查用），只替换对外文案
@@ -144,6 +145,9 @@ export const api = {
   /** 批量读取主进程键值存储（启动同步多键时省去逐键 IPC 往返） */
   loadStoreMany: (keys: string[]): Promise<Record<string, unknown>> =>
     invoke(IpcChannels.STORE_LOAD_MANY, keys),
+  /** 按前缀读取动态键（`ssh.forwards.<connId>` 等启动恢复；键名不可先验枚举） */
+  loadStorePrefix: (prefix: string): Promise<Record<string, unknown>> =>
+    invoke(IpcChannels.STORE_LOAD_PREFIX, prefix),
   /** 写入主进程键值存储（userData 文件，跨 origin 持久） */
   saveStore: (key: string, value: unknown): Promise<void> =>
     invoke(IpcChannels.STORE_SAVE, key, value),

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { messageOf } from '@shared/utils';
 
 /**
  * 驱动安装状态管理（database / mq 连接表单共用）：
@@ -46,7 +47,7 @@ export function useDriverStatus<K extends string>(deps: {
           setDownloadError(res.error ?? '驱动下载失败');
         }
       } catch (e) {
-        setDownloadError(String(e));
+        setDownloadError(messageOf(e));
       } finally {
         setDownloading(false);
       }

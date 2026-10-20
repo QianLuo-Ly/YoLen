@@ -2,7 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DbConnectionConfig } from '@shared/types';
 import { STORE_ALLOWED_KEYS } from '@shared/types';
-import { CONFIG_SLICES, SLICE_BY_KEY, applyImport, createExportPlan, summarizeImport } from './registry';
+import {
+  CONFIG_SLICES,
+  SLICE_BY_KEY,
+  applyImport,
+  createExportPlan,
+  summarizeImport
+} from './registry';
 import { yolenProvider, type ImportPlan } from './providers';
 import { loadConnections, saveConnection } from '@/features/database/store';
 import { STORE_SYNCED_EVENT } from '@/utils/persist';
@@ -87,7 +93,9 @@ describe('secret 门控（包含凭据开关）', () => {
 
 describe('导出 → yolen provider → 数据往返', () => {
   it('导出对象喂回 provider 得到相同数据', () => {
-    saveConnection(dbConn({ id: 'db_rt', name: '往返库', password: 'enc:cipher', databases: ['db1'] }));
+    saveConnection(
+      dbConn({ id: 'db_rt', name: '往返库', password: 'enc:cipher', databases: ['db1'] })
+    );
     const seed = loadConnections();
 
     const { bundle } = createExportPlan(true, '1.7.4');
@@ -105,7 +113,12 @@ describe('applyImport（写回各模块 store，三种冲突策略）', () => {
   ];
 
   function makePlan(): ImportPlan {
-    return { format: 'yolen', label: 'YoLen 配置', data: { 'db.connections': incoming() }, warnings: [] };
+    return {
+      format: 'yolen',
+      label: 'YoLen 配置',
+      data: { 'db.connections': incoming() },
+      warnings: []
+    };
   }
 
   it('skip：旧条目保留、新条目导入', () => {
@@ -139,7 +152,13 @@ describe('applyImport（写回各模块 store，三种冲突策略）', () => {
   });
 
   it('失败计划（error）返回 ok:false 且不写盘', () => {
-    const plan: ImportPlan = { format: 'yolen', label: '', data: {}, warnings: [], error: '坏文件' };
+    const plan: ImportPlan = {
+      format: 'yolen',
+      label: '',
+      data: {},
+      warnings: [],
+      error: '坏文件'
+    };
     const result = applyImport(plan, 'skip');
     expect(result.ok).toBe(false);
     expect(result.error).toBe('坏文件');
@@ -156,5 +175,86 @@ describe('applyImport（写回各模块 store，三种冲突策略）', () => {
     const result = applyImport(plan, 'skip');
     expect(result.ok).toBe(true);
     expect(result.warnings.some((w) => w.includes('未识别'))).toBe(true);
+  });
+});
+
+describe('导入字段级校验（脏数据不得落盘）', () => {
+  it('缺 kind 的连接被跳过、计入 skipped，且给出可定位的告警', () => {
+    const plan: ImportPlan = {
+      format: 'yolen',
+      label: '',
+      // 手工编辑的文件最典型的坏法：只剩 id，其余字段全丢
+      data: { 'db.connections': [{ id: 'db_bad' }, dbConn({ id: 'db_ok' })] },
+      warnings: []
+    };
+    const result = applyImport(plan, 'skip');
+
+    expect(result.imported['数据库连接']).toBe(1);
+    expect(result.skipped).toBe(1);
+    expect(
+      result.warnings.some((w) => w.includes('1 条记录字段不合法') && w.includes('db_bad'))
+    ).toBe(true);
+    // 坏条目绝不能进 store：它会让侧栏在 dbKindMeta(undefined) 处崩掉
+    expect(loadConnections().map((c) => c.id)).toEqual(['db_ok']);
+  });
+
+  it('完全非数组的值按 0 条处理，不抛异常', () => {
+    const plan: ImportPlan = {
+      format: 'yolen',
+      label: '',
+      data: { 'db.connections': { id: 'db_x' } },
+      warnings: []
+    };
+    expect(() => applyImport(plan, 'skip')).not.toThrow();
+    expect(loadConnections()).toHaveLength(0);
+  });
+
+  it('无 id 条目（ssh_config / Postman 产物）仍能导入并分配新 id', () => {
+    const plan: ImportPlan = {
+      format: 'ssh-config',
+      label: '',
+      data: {
+        'ssh.connections': [
+          {
+            id: '',
+            name: 'host-a',
+            host: '10.0.0.1',
+            port: 22,
+            user: 'root',
+            authType: 'password',
+            password: '',
+            privateKey: ''
+          }
+        ]
+      },
+      warnings: []
+    };
+    const result = applyImport(plan, 'skip');
+    expect(result.imported['SSH 连接']).toBe(1);
+  });
+
+  it('settings 被写成数组时跳过并保留本机现值', () => {
+    const plan: ImportPlan = {
+      format: 'yolen',
+      label: '',
+      data: { settings: [1, 2, 3] },
+      warnings: []
+    };
+    const result = applyImport(plan, 'overwrite');
+    expect(result.skipped).toBe(1);
+    expect(result.warnings.some((w) => w.includes('数据格式不合法'))).toBe(true);
+  });
+
+  it('dryRun 同样统计被拒条目（预览与实际结果一致）', () => {
+    const plan: ImportPlan = {
+      format: 'yolen',
+      label: '',
+      data: { 'db.connections': [{ id: 'db_bad' }, dbConn({ id: 'db_ok' })] },
+      warnings: []
+    };
+    const preview = summarizeImport(plan, 'skip');
+    expect(preview.imported['数据库连接']).toBe(1);
+    expect(preview.skipped).toBe(1);
+    expect(loadConnections()).toHaveLength(0);
   });
 });

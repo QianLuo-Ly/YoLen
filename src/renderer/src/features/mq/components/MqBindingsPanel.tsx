@@ -3,6 +3,7 @@ import type { MqBinding, MqDestination } from '@shared/types';
 import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
 import { showToast } from '@/utils/toast';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   connectionId: string;
@@ -38,7 +39,7 @@ export function MqBindingsPanel({ connectionId, exchange, queues }: Props) {
         else setBindError(res.error ?? '读取绑定失败');
       } catch (e) {
         if (seq !== bindSeqRef.current) return;
-        setBindError(String(e));
+        setBindError(messageOf(e));
       }
     },
     [connectionId]
@@ -69,7 +70,7 @@ export function MqBindingsPanel({ connectionId, exchange, queues }: Props) {
       showToast(`已绑定 ${bindQueueName} → ${exchange.name}`);
       await loadBindings(exchange.name);
     } catch (e) {
-      setBindError(String(e));
+      setBindError(messageOf(e));
     } finally {
       setBinding(false);
     }
@@ -89,7 +90,7 @@ export function MqBindingsPanel({ connectionId, exchange, queues }: Props) {
       );
       showToast(`已解除 ${b.queue} 的绑定`);
     } catch (e) {
-      setBindError(String(e));
+      setBindError(messageOf(e));
     }
   };
 

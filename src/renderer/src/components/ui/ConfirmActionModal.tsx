@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Modal } from '@/components/ui/Modal';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   title: string;
@@ -31,7 +32,7 @@ export function ConfirmActionModal({
     setBusy(true);
     setError(null);
     void Promise.resolve(onConfirm())
-      .catch((e) => setError(String(e)))
+      .catch((e) => setError(messageOf(e)))
       .finally(() => setBusy(false));
   };
 

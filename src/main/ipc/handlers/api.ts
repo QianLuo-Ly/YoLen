@@ -428,7 +428,7 @@ export async function exportApiRequest(data: unknown): Promise<ApiFileResult> {
     await fs.writeFile(filePath, JSON.stringify(sanitized, null, 2), 'utf-8');
     return { ok: true, path: filePath, strippedCredentials: stripped };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: messageOf(error) };
   }
 }
 
@@ -463,7 +463,7 @@ export async function importApiRequest(): Promise<ApiImportResult> {
     }
     return { ok: true, data };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: messageOf(error) };
   }
 }
 

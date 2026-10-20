@@ -75,6 +75,15 @@ export async function exportConfigBundle(
         ]
       : [];
 
+  // `containsSecrets` 以**文件实际内容**为准，而不是渲染层的勾选状态：勾了「包含凭据」
+  // 但 api.* 是空列表时不该误报；而**没勾**的时候也可能带出明文——settings 里的代理密码
+  // 不受 api.* 门控，是真正需要提示的泄漏。因此取并集：宁可多提示，不可漏提示。
+  // 这个标记随文件走，导入方（可能是另一台机器/另一个人）只能靠它决定是否告警。
+  const normalized: ConfigExportBundle = {
+    ...data,
+    containsSecrets: plaintext.length > 0 || data.containsSecrets === true ? true : undefined
+  };
+
   let target: string | undefined;
   try {
     const result = window
@@ -95,7 +104,7 @@ export async function exportConfigBundle(
   }
 
   try {
-    const content = JSON.stringify(data, null, 2);
+    const content = JSON.stringify(normalized, null, 2);
     await writeFileAtomic(target, content);
     return { ok: true, path: target, entries, warnings };
   } catch (error) {

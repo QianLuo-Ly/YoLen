@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }));
 
 import type { ApiRequestData, ApiScriptInput } from '@shared/types';
-import { checkApiScriptInput, formatScriptLogArgs, runApiScript, MAX_SCRIPT_LEN } from './apiScript';
+import {
+  checkApiScriptInput,
+  formatScriptLogArgs,
+  runApiScript,
+  MAX_SCRIPT_LEN,
+  SCRIPT_TIMEOUT_MS
+} from './apiScript';
 
 const REQUEST: ApiRequestData = {
   method: 'GET',
@@ -23,7 +29,12 @@ function postInput(code: string, over: Partial<ApiScriptInput> = {}): ApiScriptI
     phase: 'post',
     code,
     variables: [],
-    response: { status: 200, statusText: 'OK', headers: { 'x-token': 'abc' }, bodyText: '{"id":7}' },
+    response: {
+      status: 200,
+      statusText: 'OK',
+      headers: { 'x-token': 'abc' },
+      bodyText: '{"id":7}'
+    },
     ...over
   };
 }
@@ -48,7 +59,9 @@ describe('checkApiScriptInput（§5.2 校验）', () => {
   it('变量数组形状与条数上限被校验', () => {
     expect(checkApiScriptInput(preInput('', { variables: 'x' as never }))).toBeTruthy();
     expect(checkApiScriptInput(preInput('', { variables: [{ key: 'a', value: 'b' }] }))).toBeNull();
-    expect(checkApiScriptInput(preInput('', { variables: [{ key: 1 as never, value: 'b' }] }))).toBeTruthy();
+    expect(
+      checkApiScriptInput(preInput('', { variables: [{ key: 1 as never, value: 'b' }] }))
+    ).toBeTruthy();
   });
 });
 
@@ -83,7 +96,9 @@ describe('runApiScript - pre 阶段', () => {
 describe('runApiScript - pm.variables', () => {
   it('set / get / unset 生效并回传变量集合', () => {
     const res = runApiScript(
-      preInput('pm.variables.set("token","abc"); console.log(pm.variables.get("token")); pm.variables.set("tmp","1"); pm.variables.unset("tmp");')
+      preInput(
+        'pm.variables.set("token","abc"); console.log(pm.variables.get("token")); pm.variables.set("tmp","1"); pm.variables.unset("tmp");'
+      )
     );
     expect(res.ok).toBe(true);
     expect(res.variables).toEqual([{ key: 'token', value: 'abc' }]);
@@ -103,7 +118,9 @@ describe('runApiScript - pm.variables', () => {
 describe('runApiScript - post 阶段', () => {
   it('读取只读响应并把字段写入变量', () => {
     const res = runApiScript(
-      postInput('pm.variables.set("token", pm.response.headers["x-token"]); console.log(pm.response.status);')
+      postInput(
+        'pm.variables.set("token", pm.response.headers["x-token"]); console.log(pm.response.status);'
+      )
     );
     expect(res.ok).toBe(true);
     expect(res.variables).toEqual([{ key: 'token', value: 'abc' }]);
@@ -111,7 +128,9 @@ describe('runApiScript - post 阶段', () => {
   });
 
   it('尝试修改 pm.response 不抛错（冻结，静默失败）', () => {
-    const res = runApiScript(postInput('pm.response.status = 500; pm.variables.set("s", pm.response.status);'));
+    const res = runApiScript(
+      postInput('pm.response.status = 500; pm.variables.set("s", pm.response.status);')
+    );
     expect(res.ok).toBe(true);
     expect(res.variables).toEqual([{ key: 's', value: '200' }]);
   });
@@ -125,7 +144,13 @@ describe('runApiScript - 安全边界', () => {
       )
     );
     const map = Object.fromEntries(res.variables.map((v) => [v.key, v.value]));
-    expect(map).toEqual({ r: 'undefined', p: 'undefined', g: 'undefined', m: 'undefined', f: 'undefined' });
+    expect(map).toEqual({
+      r: 'undefined',
+      p: 'undefined',
+      g: 'undefined',
+      m: 'undefined',
+      f: 'undefined'
+    });
   });
 
   it('禁用 eval / new Function（codeGeneration strings:false）', () => {
@@ -161,10 +186,16 @@ describe('runApiScript - 安全边界', () => {
     ['空对象原型链', '({}).constructor.constructor("return typeof process")()'],
     ['pm 自身', 'pm.constructor.constructor("return typeof process")()'],
     ['pm.variables', 'pm.variables.constructor.constructor("return typeof process")()'],
-    ['pm.variables.get 函数', 'pm.variables.get.constructor.constructor("return typeof process")()'],
+    [
+      'pm.variables.get 函数',
+      'pm.variables.get.constructor.constructor("return typeof process")()'
+    ],
     ['console 自身', 'console.constructor.constructor("return typeof process")()'],
     ['console.log 函数', 'console.log.constructor.constructor("return typeof process")()'],
-    ['沿 pm 原型链上溯', 'Object.getPrototypeOf(pm).constructor.constructor("return typeof process")()'],
+    [
+      '沿 pm 原型链上溯',
+      'Object.getPrototypeOf(pm).constructor.constructor("return typeof process")()'
+    ],
     ['直接调用沙箱内 Function', 'pm.variables.get.constructor("return typeof process")()']
   ];
 
@@ -208,6 +239,27 @@ describe('runApiScript - 安全边界', () => {
     const res = runApiScript(preInput('Promise.resolve().then(function () { for (;;) {} });'));
     expect(res.ok).toBe(false);
     expect(res.error).toContain('超时');
+  });
+
+  /**
+   * 「读回」阶段的挂起（本轮新增的回归钉）。
+   *
+   * 逃逸向量全被拦住，但把结果从沙箱搬回宿主这一步曾经发生在 runInContext **之外**：
+   * 宿主直接读 `pm.request` 并逐字段取值，那些都是沙箱对象的属性求值（getter / Proxy trap），
+   * 此时 timeout 与 microtaskMode 全部失效 —— 脚本装一个死循环 getter 就能把主进程永久挂死。
+   * 现在读回改为「沙箱内 JSON.stringify → 宿主只拿字符串」，因此本用例必须在有限时间内返回。
+   */
+  it('请求字段的死循环 getter 不能挂死主进程（读回受 timeout 约束）', () => {
+    const started = Date.now();
+    const res = runApiScript(
+      preInput(
+        `Object.defineProperty(pm.request, 'url', { get: function () { while (true) {} } });`
+      )
+    );
+    const elapsed = Date.now() - started;
+    expect(res.ok).toBe(false);
+    // 被 timeout 掐断即可；给慢机器留足余量，但绝不允许真的挂住
+    expect(elapsed).toBeLessThan(SCRIPT_TIMEOUT_MS * 3);
   });
 });
 

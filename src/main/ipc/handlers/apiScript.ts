@@ -179,7 +179,9 @@ export function normalizeScriptRequest(raw: unknown, base: ApiRequestData): ApiR
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
   const r = raw as Partial<ApiRequestData>;
   const method =
-    typeof r.method === 'string' && METHOD_SET.has(r.method) ? (r.method as HttpMethod) : base.method;
+    typeof r.method === 'string' && METHOD_SET.has(r.method)
+      ? (r.method as HttpMethod)
+      : base.method;
   const url = typeof r.url === 'string' ? r.url.slice(0, MAX_URL_LEN) : base.url;
   return {
     method,
@@ -247,6 +249,17 @@ const SANDBOX_BOOTSTRAP = `
   if (globalThis.__responseJson) {
     globalThis.pm.response = freeze(JSON.parse(globalThis.__responseJson));
   }
+  // 结果导出：由**沙箱自己**序列化成字符串，宿主只接收纯文本。
+  // 若改由宿主侧读 pm.request 再逐字段取值，那些都是沙箱对象的属性求值（getter / Proxy trap），
+  // 而此刻 runInContext 已返回、timeout 与 microtaskMode 全部失效 ——
+  // 脚本装一个 get(){while(1){}} 就能把主进程永久挂死（codeGeneration 只管代码生成，不管属性求值）。
+  globalThis.__yolen_export = function () {
+    try {
+      return JSON.stringify({ request: globalThis.pm ? globalThis.pm.request : undefined });
+    } catch (e) {
+      return JSON.stringify({ error: String((e && e.message) || e) });
+    }
+  };
   // 桥只在引导期需要：用完即删，脚本运行时不存在任何指向宿主对象的引用
   delete globalThis.__bridge;
   delete globalThis.__requestJson;
@@ -254,11 +267,32 @@ const SANDBOX_BOOTSTRAP = `
 })();
 `;
 
-/** 从执行后的沙箱读回请求快照（脚本可能把整个 pm 换掉，故逐层防御） */
+/** 导出结果长度上限（字符）：脚本可以把请求体放大，宿主侧必须有一道闸 */
+const MAX_EXPORT_CHARS = 8 * 1024 * 1024;
+
+/**
+ * 读回执行后的请求快照 —— **必须让沙箱自己序列化**。
+ *
+ * 曾经的写法是在宿主侧直接读 `context.pm.request` 再逐字段取值：这些都是对沙箱对象的
+ * 属性求值（getter / Proxy trap），执行时 `runInContext` 早已返回，timeout 与
+ * microtaskMode 都已失效。脚本只要定义一个返回死循环的 getter，主进程就会 100% CPU 永久卡死
+ * —— 与本文件「timeout 防死循环冻结主进程」的承诺正好相反（沙箱逃逸防住了，读回这一步漏了）。
+ *
+ * 现在：在沙箱内 JSON.stringify 成字符串（受 timeout 与 microtaskMode 约束），
+ * 宿主只拿字符串，再用宿主自己的 JSON.parse 重建结构 —— 之后所有字段访问都是宿主对象，
+ * 顺带也修掉了「沙箱改写 Array.prototype.slice 影响 normalizePairs」这类隐患。
+ */
 function readSandboxRequest(context: vm.Context): unknown {
-  const pm = (context as Record<string, unknown>).pm;
-  if (!pm || typeof pm !== 'object') return undefined;
-  return (pm as { request?: unknown }).request;
+  const raw: unknown = vm.runInContext('__yolen_export()', context, {
+    timeout: SCRIPT_TIMEOUT_MS,
+    filename: 'api-script-export.js'
+  });
+  if (typeof raw !== 'string' || raw.length > MAX_EXPORT_CHARS) return undefined;
+  try {
+    return (JSON.parse(raw) as { request?: unknown }).request;
+  } catch {
+    return undefined;
+  }
 }
 
 /* ===================== 执行核心（无 electron 依赖，可直接单测） ===================== */

@@ -190,8 +190,8 @@ describe('checkConnectConfig：Kafka SASL 机制白名单', () => {
 });
 
 describe('checkConnectConfig：TLS 扩展字段', () => {
-  it('RabbitMQ / Kafka / ActiveMQ 均校验；完整合法组合通过', () => {
-    for (const kind of ['rabbitmq', 'kafka', 'activemq'] as const) {
+  it('RabbitMQ / Kafka 均校验；完整合法组合通过', () => {
+    for (const kind of ['rabbitmq', 'kafka'] as const) {
       expect(
         checkConnectConfig({
           ...validConfig(),
@@ -204,6 +204,14 @@ describe('checkConnectConfig：TLS 扩展字段', () => {
         })
       ).toBeNull();
     }
+  });
+
+  it('ActiveMQ 的 ssl:true 被显式拒绝（STOMP 驱动未接入 TLS，收了参数就是误导）', () => {
+    expect(checkConnectConfig({ ...validConfig(), kind: 'activemq', ssl: true })).toContain(
+      'ActiveMQ 暂不支持 STOMP TLS'
+    );
+    // ssl:false 是旧配置的无害残留，不应因此拒收整条连接
+    expect(checkConnectConfig({ ...validConfig(), kind: 'activemq', ssl: false })).toBeNull();
   });
 
   it('策略白名单 + PEM 类型 / 长度校验（与 db 侧共用同一份实现）', () => {

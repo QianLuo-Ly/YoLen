@@ -24,6 +24,7 @@ import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSep } from '@/components/u
 import { CloseIcon, SendIcon, StopIcon } from '@/components/icons/index';
 import { useQueryCancel } from '../../hooks/useQueryCancel';
 import { showToast } from '@/utils/toast';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   /** 控制台固定服务的连接 id（创建后不可切换，库/schema 可在工具栏切换） */
@@ -121,7 +122,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
           setError(res.error ?? '自动连接失败，请检查连接配置后重试');
         }
       } catch (e) {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError(messageOf(e));
       } finally {
         if (!cancelled) setConnecting(false);
       }
@@ -267,7 +268,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
               return;
             }
           } catch (e) {
-            setError(`连接失败：${String(e)}`);
+            setError(`连接失败：${messageOf(e)}`);
             return;
           } finally {
             setConnecting(false);
@@ -294,7 +295,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
               return;
             }
           } catch (e) {
-            setError(`切换数据库失败：${String(e)}`);
+            setError(`切换数据库失败：${messageOf(e)}`);
             return;
           }
         }
@@ -320,7 +321,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
               error: res.ok || res.cancelled ? undefined : (res.error ?? '执行失败')
             });
           } catch (e) {
-            next.push({ sql: stmt, result: null, error: String(e) });
+            next.push({ sql: stmt, result: null, error: messageOf(e) });
           }
         }
         setResults(next);

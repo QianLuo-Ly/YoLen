@@ -9,6 +9,7 @@ import {
   sqlLiteralFor,
   tableRef
 } from '../components/sql/sql';
+import { messageOf } from '@shared/utils';
 
 /**
  * 行内容指纹：提交时校验目标行是否仍是记录待提交变更时的行。
@@ -124,6 +125,13 @@ export function useRowEditing({
           errors.push(
             `更新第 ${i + 1} 行：0 行受影响（数据可能已变更，或主键为 BIGINT 超出精度，请刷新后重试）`
           );
+        } else if (res.rowCount > 1 && kind !== 'clickhouse') {
+          // 命中多行：WHERE 没能唯一确定一行（无主键回退整行等值 / 主键值重复），
+          // **此时已经改到了其他行**，必须立刻告警并中止后续更新，避免继续扩大影响面。
+          errors.push(
+            `更新第 ${i + 1} 行：定位到 ${res.rowCount} 行（主键缺失或重复），已同步修改多行，请立即核对数据`
+          );
+          break;
         }
       }
       // 2. 新增（编辑行）：INSERT 只提交填了值的列，自增列自动生成
@@ -169,10 +177,17 @@ export function useRowEditing({
         } else if (res.rowCount === 0) {
           // 0 行受影响：数据已被人删除/修改（或主键为 BIGINT 精度丢失）——提示而非静默「成功」
           errors.push(`删除第 ${idx + 1} 行：0 行受影响（数据可能已变更，请刷新后重试）`);
+        } else if (res.rowCount > 1) {
+          // 命中多行：无主键回退整行等值时，表里存在完全相同的重复行 → 一条 DELETE 删掉多行。
+          // 已经发生数据丢失，立即告警并中止后续删除（继续删只会扩大影响）。
+          errors.push(
+            `删除第 ${idx + 1} 行：定位到 ${res.rowCount} 行（主键缺失或行内容重复），已删除多行，请立即核对数据`
+          );
+          break;
         }
       }
     } catch (e) {
-      errors.push(String(e));
+      errors.push(messageOf(e));
     } finally {
       setCommitting(false);
     }

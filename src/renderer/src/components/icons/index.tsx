@@ -266,16 +266,6 @@ export function CopyIcon(props: IconProps) {
   );
 }
 
-/** 搜索 / 筛选（放大镜） */
-export function SearchIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <circle cx="7" cy="7" r="4.5" />
-      <path d="M10.5 10.5L14 14" />
-    </Svg>
-  );
-}
-
 /** 系统（内置）数据库标识：齿轮 */
 export function SystemIcon(props: IconProps) {
   return (

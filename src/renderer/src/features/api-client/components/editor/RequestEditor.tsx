@@ -48,8 +48,10 @@ import { runAssertions } from '../../utils/tests';
 import { mergeEnvVars, resolveExtractValues } from '../../utils/extract';
 import { parseOpenApiText } from '../../utils/openapi';
 import { showToast } from '@/utils/toast';
+import { copyTextWithToast } from '@/utils/clipboard';
 import { genCurl } from '../../utils/genCode';
 import { OPEN_API_REQUEST_EVENT } from '@/features/types';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   request: ApiRequestItem;
@@ -144,14 +146,7 @@ export function RequestEditor({ request }: Props) {
     extract
   };
 
-  const copyAsCurl = async () => {
-    try {
-      await navigator.clipboard.writeText(genCurl(currentRequest));
-      showToast('curl 命令已复制');
-    } catch {
-      showToast('复制失败', 'error');
-    }
-  };
+  const copyAsCurl = () => copyTextWithToast(genCurl(currentRequest), 'curl 命令已复制');
 
   const handleExport = async () => {
     try {
@@ -164,7 +159,7 @@ export function RequestEditor({ request }: Props) {
         );
       } else showToast(res.error ?? '导出失败', 'error');
     } catch (err) {
-      showToast(`导出失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      showToast(`导出失败：${messageOf(err)}`, 'error');
     }
   };
 
@@ -186,7 +181,7 @@ export function RequestEditor({ request }: Props) {
       window.dispatchEvent(new CustomEvent(OPEN_API_REQUEST_EVENT, { detail: req.id }));
       showToast(`已导入「${res.data.name || '未命名请求'}」`);
     } catch (err) {
-      showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      showToast(`导入失败：${messageOf(err)}`, 'error');
     }
   };
 
@@ -220,7 +215,7 @@ export function RequestEditor({ request }: Props) {
       const suffix = parsed.truncated ? '（接口数超上限，已截断）' : '';
       showToast(`已从「${file.name ?? 'OpenAPI'}」导入 ${items.length} 个接口${suffix}`);
     } catch (err) {
-      showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      showToast(`导入失败：${messageOf(err)}`, 'error');
     }
   };
 
@@ -294,7 +289,7 @@ export function RequestEditor({ request }: Props) {
           if (pre.request) resolved = pre.request;
           if (!pre.ok) showToast(`前置脚本出错：${pre.error ?? '未知错误'}`, 'error');
         } catch (err) {
-          showToast(`前置脚本执行失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+          showToast(`前置脚本执行失败：${messageOf(err)}`, 'error');
         }
       }
 
@@ -321,10 +316,7 @@ export function RequestEditor({ request }: Props) {
             saveEnvVars(post.variables);
             if (!post.ok) showToast(`后置脚本出错：${post.error ?? '未知错误'}`, 'error');
           } catch (err) {
-            showToast(
-              `后置脚本执行失败：${err instanceof Error ? err.message : String(err)}`,
-              'error'
-            );
+            showToast(`后置脚本执行失败：${messageOf(err)}`, 'error');
           }
         }
         if (extract.length > 0) {
@@ -347,7 +339,7 @@ export function RequestEditor({ request }: Props) {
         headers: {},
         bodyText: '',
         sizeBytes: 0,
-        error: String(e),
+        error: messageOf(e),
         durationMs: 0
       });
       setAssertionResults([]);
@@ -447,7 +439,11 @@ export function RequestEditor({ request }: Props) {
         >
           导入 OpenAPI
         </ToolButton>
-        <ToolButton icon={CookieIcon} title="查看 / 清空 Cookie jar" onClick={() => setCookieOpen(true)}>
+        <ToolButton
+          icon={CookieIcon}
+          title="查看 / 清空 Cookie jar"
+          onClick={() => setCookieOpen(true)}
+        >
           Cookie
         </ToolButton>
         <ToolButton

@@ -12,6 +12,7 @@ import { ToolButton } from '@/components/ui/Toolbar';
 import { Modal } from '@/components/ui/Modal';
 import { Select } from '@/components/ui/Select';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
+import { messageOf } from '@shared/utils';
 
 type ResourceTab = 'pods' | 'deployments' | 'services';
 
@@ -64,7 +65,7 @@ export function K8sPanel() {
         setVersion(info.version);
       }
     } catch (e) {
-      setError(String(e));
+      setError(messageOf(e));
     }
   }, []);
 
@@ -96,7 +97,7 @@ export function K8sPanel() {
       setVersion(info.version);
     } catch (e) {
       if (seq !== reqSeqRef.current) return;
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       if (seq === reqSeqRef.current) setLoading(false);
     }
@@ -128,7 +129,7 @@ export function K8sPanel() {
       else setServices(rows as K8sServiceSummary[]);
     } catch (e) {
       if (seq !== reqSeqRef.current) return;
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       if (seq === reqSeqRef.current) setLoading(false);
     }
@@ -158,7 +159,7 @@ export function K8sPanel() {
       else setLogError(res.error ?? '日志获取失败');
     } catch (e) {
       if (seq !== reqSeqRef.current) return;
-      setLogError(String(e));
+      setLogError(messageOf(e));
     } finally {
       if (seq === reqSeqRef.current) setLogsLoading(false);
     }
@@ -185,7 +186,7 @@ export function K8sPanel() {
         setError(res.error ?? '删除失败');
       }
     } catch (e) {
-      setError(String(e));
+      setError(messageOf(e));
     } finally {
       setDeleting(null);
     }

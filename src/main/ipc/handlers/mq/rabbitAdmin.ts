@@ -1,6 +1,6 @@
 import type { MqBinding, MqConnectionConfig, MqDestination, MqExchangeType } from '@shared/types';
-import { lazyRequire } from '../../../lazyRequire';
-import { resolveTlsOptions, type ResolvedTlsOptions } from '../../tls';
+import { proxyFetch } from '../../../proxy';
+import { resolveTlsOptions, tlsDispatcher, type ResolvedTlsOptions } from '../../tls';
 import { safeString } from './util';
 
 // ── RabbitMQ Management API 辅助 ─────────────────────────────────────
@@ -45,24 +45,6 @@ export function validateBindingParams(
   return null;
 }
 
-/** Node fetch 接受的 dispatcher（从 RequestInit 取类型：undici 自带 types 与 @types/node 的
- *  undici-types 是两套定义，直接 import undici 的 Dispatcher 会得到不可满足的交叉类型） */
-type FetchDispatcher = NonNullable<RequestInit['dispatcher']>;
-
-/** TLS 选项相同的请求复用同一个 Agent（每次请求新建会不断产生连接池与 socket，最终耗尽情柄） */
-let tlsAgentCache: { key: string; agent: FetchDispatcher } | null = null;
-
-/** 按 TLS 选项构造/复用 undici Agent（connect 选项即 Node tls.connect 的那套） */
-function tlsDispatcher(tls: ResolvedTlsOptions): FetchDispatcher {
-  const key = `${tls.rejectUnauthorized}|${tls.ca ?? ''}|${tls.cert ?? ''}|${tls.key ?? ''}`;
-  if (tlsAgentCache?.key === key) return tlsAgentCache.agent;
-  // 延迟加载 undici：仅启用 HTTPS 管理 API 的连接才会加载，不增加常规启动开销
-  const { Agent } = lazyRequire<typeof import('undici')>('undici');
-  const agent = new Agent({ connect: { ...tls } }) as unknown as FetchDispatcher;
-  tlsAgentCache = { key, agent };
-  return agent;
-}
-
 /** Management API 请求（带超时兜底 + Basic 认证），超时/网络错误统一抛错 */
 export async function fetchMgmt(
   url: string,
@@ -73,7 +55,7 @@ export async function fetchMgmt(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MGMT_TIMEOUT_MS);
   try {
-    return await fetch(url, {
+    return await proxyFetch(url, {
       ...init,
       headers: { Authorization: `Basic ${auth}`, ...(init?.headers ?? {}) },
       signal: controller.signal,

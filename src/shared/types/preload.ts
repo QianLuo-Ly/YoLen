@@ -105,6 +105,8 @@ export interface YolenApi {
   loadStore: (key: string) => Promise<unknown>;
   /** 批量读取主进程键值存储（键不存在时结果中无该键） */
   loadStoreMany: (keys: string[]) => Promise<Record<string, unknown>>;
+  /** 按前缀读取动态键（键名为 `前缀 + 后缀`，渲染层事先不知道该后缀） */
+  loadStorePrefix: (prefix: string) => Promise<Record<string, unknown>>;
   saveStore: (key: string, value: unknown) => Promise<void>;
   /** 测试代理配置连通性（走与真实请求相同的出网路径；入参为待测配置，不读取也不改动存储） */
   testProxy: (input: ProxyTestInput) => Promise<ProxyTestResult>;

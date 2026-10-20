@@ -75,4 +75,16 @@ describe('normalizeRows', () => {
     expect(res.rows.length).toBe(QUERY_ROW_LIMIT);
     expect(res.hasMore).toBe(true);
   });
+
+  it('截断发生在序列化之前：越界行不参与 sanitize（不白付 hex/BigInt 转换）', () => {
+    const rows: unknown[] = [{ i: 0 }];
+    for (let i = 1; i < QUERY_ROW_LIMIT; i += 1) rows.push({ i });
+    // 越界行塞一个会抛异常的 getter：若实现是「先全量 sanitize 再 slice」，这里必炸
+    rows.push({
+      get i(): number {
+        throw new Error('越界行不应被序列化');
+      }
+    });
+    expect(() => normalizeRows(rows, ['i'])).not.toThrow();
+  });
 });

@@ -14,6 +14,7 @@ import {
 import type * as K8s from '@kubernetes/client-node' with { 'resolution-mode': 'import' };
 import { K8S_DRIVER } from '../../drivers/registry';
 import { ensureDriver, importDriverEsm, isDriverInstalled } from '../../drivers/install';
+import { messageOf } from '@shared/utils';
 
 /**
  * Kubernetes 模块。
@@ -211,7 +212,7 @@ async function podLogs(
     return { ok: true, logs };
   } catch (error) {
     const err = error as { response?: { body?: { message?: string } }; message?: string };
-    return { ok: false, error: err.response?.body?.message ?? err.message ?? String(error) };
+    return { ok: false, error: err.response?.body?.message ?? err.message ?? messageOf(error) };
   }
 }
 
@@ -222,7 +223,7 @@ async function deletePod(namespace: string, pod: string): Promise<K8sActionResul
     return { ok: true };
   } catch (error) {
     const err = error as { response?: { body?: { message?: string } }; message?: string };
-    return { ok: false, error: err.response?.body?.message ?? err.message ?? String(error) };
+    return { ok: false, error: err.response?.body?.message ?? err.message ?? messageOf(error) };
   }
 }
 

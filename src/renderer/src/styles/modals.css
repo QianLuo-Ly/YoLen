@@ -93,46 +93,8 @@
 }
 
 /* 新建类型选择卡片（横向滚动，支持扩展更多类型） */
-.kind-cards {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 16px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-}
 
 /* 两步向导第一步：类型选择纵向大按钮，无需滚动 */
-.kind-cards--step {
-  flex-direction: column;
-  overflow: visible;
-  padding-bottom: 0;
-}
-
-.kind-cards--step .kind-card {
-  flex: 0 0 auto;
-  width: 100%;
-  font-size: 15px;
-  padding: 16px 18px;
-}
-
-.kind-card {
-  flex: 0 0 200px;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-app);
-  transition:
-    border-color 0.15s,
-    box-shadow 0.15s;
-}
-
-.kind-card:hover {
-  border-color: var(--fg-dim);
-}
 
 .kind-card.active {
   border-color: var(--accent);
@@ -144,18 +106,6 @@
     color-mix(in srgb, var(--accent) 8%, var(--bg-app)),
     var(--bg-app)
   );
-}
-
-.kind-card-icon {
-  width: 46px;
-  height: 46px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  background: var(--bg-active);
-  color: var(--fg-dim);
 }
 
 /* 类型切换 tab：等宽 + 自动换行（每行内均分，全称显示） */
@@ -215,23 +165,6 @@
 .kind-card.active .kind-card-icon {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-active));
-}
-
-.kind-card-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.kind-card-label {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--fg-bright);
-}
-
-.kind-card-desc {
-  font-size: 11px;
-  color: var(--fg-dim);
 }
 
 .modal-form {
@@ -407,8 +340,6 @@
   font-size: 13px;
   padding: 4px 12px;
 }
-
-/* ===== 自 k8s.css 迁入（K8s 模块隐藏后共享样式归位，勿删）=====
 
 /* 删除确认弹窗文案 */
 .modal-confirm-text {
