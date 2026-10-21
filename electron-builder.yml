@@ -10,10 +10,16 @@ files:
   - '!**/*.map'
   # 驱动不随应用打包：运行时从官方 npm registry 按需下载（见 src/main/drivers/）
   - '!drivers/**'
-  # ssh2 的可选原生加速依赖（缺失时自动回退纯 JS 实现）：省 ~2.6MB 并免掉一次原生构建
+  # ssh2 的可选原生加速依赖（缺失时 ssh2 内 try/catch 自动回退纯 JS 实现）：省 ~2.6MB
+  # 注意：files 排除只管「打不打进包」，管不住 @electron/rebuild 的编译阶段（见下方 npmRebuild）
   - '!node_modules/cpu-features/**'
   - '!node_modules/nan/**'
 asar: true
+# 跳过 @electron/rebuild：dependencies 全是纯 JS（ssh2 / tar / semver / undici），
+# 唯一的原生模块 cpu-features 是 ssh2 的可选加速件、且已从包内排除，重编它纯属白做；
+# 而 node-gyp 编译必须先联网下载 Electron headers（electronjs.org 不通即构建失败）。
+# 若将来 dependencies 引入必须随包分发的原生模块，需改回 true 并为 node-gyp 配 headers 镜像。
+npmRebuild: false
 # 安装包压缩级别：maximum（7z）——NSIS 包可压掉 20~30% 体积，
 # 使 setup.exe 低于 Gitee 免费版发行版附件 100MB 上限
 compression: maximum

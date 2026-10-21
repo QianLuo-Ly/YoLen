@@ -1,6 +1,6 @@
 {
-  "version": "1.8.3",
-  "notes": "交互优化 + 修复bug等",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.8.1/YoLen-1.8.1-setup.exe",
-  "sha512": "cBiqmFsjwdVgYCXlJN0qsqncqnkioBFlK/3/Er8IXBtAK5IKSvjyYmHpydVwyAZBT7MKmXviVNakRekXYC5SXw=="
+  "version": "1.9.0",
+  "notes": "新增InfluxDb支持，修复bug等",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.0/YoLen-1.9.0-setup.exe",
+  "sha512": "QzLFw2BfDiSdgI5sY9Ru2MwVdHoSqXYHI6Z5qvzGDCZB4hn0R5K4Vjy1jO9WrQKzKxrCoUnHTbAYdtx/4pKeFw=="
 }
