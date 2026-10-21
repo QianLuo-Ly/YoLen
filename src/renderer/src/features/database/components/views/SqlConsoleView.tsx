@@ -8,9 +8,11 @@ import { oneDark } from '@codemirror/theme-one-dark';
 import { dbKindCapabilities, isMysqlFamily, type DbKind, type DbQueryResult } from '@shared/types';
 import { quoteIdent } from '@shared/utils';
 import { ResultTable } from '../table/ResultTable';
+import { ExportModal } from '../modals/ExportModal';
 import { splitSqlStatements } from '../sql/sql';
 import { sqlFunctionCompletion } from '../sql/sqlCompletion';
 import { consoleHighlight } from '../sql/sqlHighlight';
+import { fluxLanguage } from '../sql/fluxLanguage';
 import { parseTableEntries } from '../../dbTree';
 import {
   getTreeCache,
@@ -21,7 +23,7 @@ import {
 } from '../../store';
 import { useTheme } from '@/providers/ThemeProvider';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSep } from '@/components/ui/Toolbar';
-import { CloseIcon, SendIcon, StopIcon } from '@/components/icons/index';
+import { CloseIcon, DownloadIcon, SendIcon, StopIcon } from '@/components/icons/index';
 import { useQueryCancel } from '../../hooks/useQueryCancel';
 import { showToast } from '@/utils/toast';
 import { messageOf } from '@shared/utils';
@@ -74,6 +76,16 @@ function enqueueConnectionRun(connId: string, task: () => Promise<void>): Promis
 const consoleCancelFlags = new Map<string, boolean>();
 
 /**
+ * 语句内容短摘要（djb2，32 位无符号）：控制台结果表的列宽记忆 key 用语句哈希而非语句序号。
+ * 用序号时「第 1 条语句」的列宽会套到下次执行的第 1 条（往往是完全不同的 SQL）上，跨语句串宽。
+ */
+function stmtHash(sql: string): string {
+  let h = 5381;
+  for (let i = 0; i < sql.length; i += 1) h = ((h << 5) + h + sql.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/**
  * SQL 控制台：对齐 DataGrip Console 的独立大窗口——
  * 大编辑区写复杂 SQL（连表查询等）+ 连接/库/schema 切换 + 多语句逐条执行调试。
  * 右键库/schema 节点打开时自动绑定该库/schema，执行前自动切换会话上下文：
@@ -97,6 +109,10 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
   const [error, setError] = useState<string | null>(null);
   /** PG 跨库等不阻断提示（与执行错误区分） */
   const [warning, setWarning] = useState<string | null>(null);
+  /** 待导出的结果集（逐条结果各自可导出，null = 弹窗关闭） */
+  const [exportItem, setExportItem] = useState<{ result: DbQueryResult; index: number } | null>(
+    null
+  );
 
   const conn = loadConnection(connectionId);
   const kind: DbKind | undefined = conn?.kind;
@@ -212,6 +228,8 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
     if (!db && !schema) return { sql: null };
     // SQLite 无跨库概念（文件即数据库），无需切库
     if (kind === 'sqlite') return { sql: null };
+    // InfluxDB（Flux）：bucket 写在脚本 from(bucket:) 内，库选择器已隐藏，无会话上下文可切
+    if (kind === 'influxdb') return { sql: null };
     if (kind === 'postgres') {
       // PG 连接固定单库：跨库无法切换（提示不阻断——可写全限定名执行）
       const bound = conn?.databases?.[0];
@@ -243,7 +261,12 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
 
   const run = async () => {
     if (loading) return;
-    const statements = splitSqlStatements(sqlDraft);
+    // Flux 无多语句 / 分号语义，整段脚本一次执行；
+    // 且 splitSqlStatements 的 `#` 注释与双引号转义规则是 SQL 方言的，套在 Flux 上会误切
+    const statements =
+      kind === 'influxdb'
+        ? [sqlDraft.trim()].filter((s) => s.length > 0)
+        : splitSqlStatements(sqlDraft, kind);
     if (statements.length === 0) return;
     // 新一次执行：清掉上一轮可能残留的中断标记
     consoleCancelFlags.set(consoleKey, false);
@@ -348,7 +371,8 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
       {/* 工具栏：库 / schema 切换 + 执行 / 清空（连接固定为创建时的连接，不可切换） */}
       <Toolbar>
         <ToolbarGroup>
-          {isRelational && dbOptions.length > 0 && (
+          {/* InfluxDB（Flux）：bucket 由脚本 from(bucket:) 指定，库选择器无切库语义，不展示 */}
+          {isRelational && kind !== 'influxdb' && dbOptions.length > 0 && (
             <>
               <span className="setting-field-label">库</span>
               <select
@@ -395,8 +419,12 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
           )}
         </ToolbarGroup>
         <span className="sql-console-hint">
-          回车 执行 · Ctrl+Enter 换行 · 多条语句用分号分隔
-          {isRelational && dbSel ? ` · 当前库：${dbSel}${schemaSel ? ` / ${schemaSel}` : ''}` : ''}
+          {kind === 'influxdb'
+            ? '回车 执行 · Ctrl+Enter 换行 · 整段 Flux 脚本一次执行'
+            : '回车 执行 · Ctrl+Enter 换行 · 多条语句用分号分隔'}
+          {isRelational && kind !== 'influxdb' && dbSel
+            ? ` · 当前库：${dbSel}${schemaSel ? ` / ${schemaSel}` : ''}`
+            : ''}
         </span>
         <ToolbarSep />
         <ToolbarGroup>
@@ -436,15 +464,21 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
           height="100%"
           theme={resolved === 'dark' ? oneDark : 'light'}
           extensions={[
-            sql({
-              dialect,
-              schema: completionSchema,
-              // 关键字补全：默认小写且 boost -1（排最末），体验差；改为大写 + 高优先级置顶
-              upperCaseKeywords: true,
-              keywordCompletion: (label, type) => ({ label, type, boost: 100 })
-            }),
-            // 函数补全（与关键字/表名补全合并展示，选中自动带左括号；按数据库类型分发）
-            dialect.language.data.of({ autocomplete: sqlFunctionCompletion(kind) }),
+            // InfluxDB（Flux）：不挂 SQL 语言扩展 —— sql() 的补全弹窗会在 Prec.highest 上
+            // 吃掉回车（用户想执行却变成「接受 SELECT」），且 SQL 关键字补全对 Flux 全是噪音
+            ...(kind === 'influxdb'
+              ? [fluxLanguage]
+              : [
+                  sql({
+                    dialect,
+                    schema: completionSchema,
+                    // 关键字补全：默认小写且 boost -1（排最末），体验差；改为大写 + 高优先级置顶
+                    upperCaseKeywords: true,
+                    keywordCompletion: (label, type) => ({ label, type, boost: 100 })
+                  }),
+                  // 函数补全（与关键字/表名补全合并展示，选中自动带左括号；按数据库类型分发）
+                  dialect.language.data.of({ autocomplete: sqlFunctionCompletion(kind) })
+                ]),
             // 自定义语法配色（纯黑/纯白底），覆盖 oneDark / 默认高亮
             consoleHighlight(resolved === 'dark'),
             // 回车执行、Ctrl+Enter / Shift+Enter 换行（用户习惯）。Prec.high 压过 basicSetup
@@ -512,22 +546,51 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
                       语句 {idx + 1}：
                       {item.sql.length > 80 ? `${item.sql.slice(0, 80)}…` : item.sql}
                     </span>
-                    <span>
-                      {item.result.rowCount} 行（{item.result.durationMs} ms）
+                    <span className="sql-result-meta-right">
+                      <span>
+                        {item.result.rowCount} 行（{item.result.durationMs} ms）
+                      </span>
+                      <ToolbarButton
+                        icon={DownloadIcon}
+                        title="导出该结果（CSV / JSON）"
+                        iconSize={16}
+                        disabled={item.result.rows.length === 0}
+                        onClick={() => setExportItem({ result: item.result!, index: idx })}
+                      />
                     </span>
                   </div>
                   {item.result.hasMore && (
                     <div className="sql-console-note">
-                      结果超过 1000 行，已截断显示前 {item.result.rowCount} 行（可在 SQL 中加 LIMIT
-                      精确控制）
+                      结果超过 1000 行，已截断显示前 {item.result.rowCount} 行（
+                      {kind === 'influxdb'
+                        ? '可在脚本中加 limit 或收窄 range 精确控制'
+                        : '可在 SQL 中加 LIMIT 精确控制'}
+                      ）
                     </div>
                   )}
-                  <ResultTable result={item.result} widthKey={`console|${connectionId}|${idx}`} />
+                  <ResultTable
+                    result={item.result}
+                    widthKey={`console|${connectionId}|${stmtHash(item.sql)}`}
+                  />
                 </>
               ) : null}
             </div>
           ))}
         </div>
+      )}
+
+      {exportItem && (
+        <ExportModal
+          result={exportItem.result}
+          database={dbSel}
+          schema={schemaSel}
+          table={`result-${exportItem.index + 1}`}
+          title={`语句 ${exportItem.index + 1} 结果`}
+          kind={kind ?? 'mysql'}
+          // 时序库无 SQL INSERT 语义，不提供该格式
+          formats={kind === 'influxdb' ? ['csv', 'json'] : undefined}
+          onClose={() => setExportItem(null)}
+        />
       )}
     </div>
   );

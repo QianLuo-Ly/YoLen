@@ -300,8 +300,12 @@ export function extractTableRefs(statement: string): TableRefHit[] {
 /**
  * 按分号切分 SQL 为多条语句（引号 / 行注释 / 块注释感知，避免误切字符串与注释内的分号）。
  * 表数据视图与控制台共用。
+ *
+ * kind 参数控制 `#` 行注释：仅 MySQL 协议族支持（kind 省略时保持旧行为开启，兼容既有调用）；
+ * PostgreSQL 的 `#` 是按位异或运算符（`SELECT a # b`），一律当注释会把语句从 # 处静默截断。
  */
-export function splitSqlStatements(sql: string): string[] {
+export function splitSqlStatements(sql: string, kind?: DbKind): string[] {
+  const hashComments = kind === undefined || isMysqlFamily(kind);
   const stmts: string[] = [];
   let current = '';
   let state: 'code' | 'sq' | 'dq' | 'bt' | 'line' | 'block' | 'dollar' = 'code';
@@ -340,7 +344,7 @@ export function splitSqlStatements(sql: string): string[] {
           state = 'line';
           current += '--';
           i++;
-        } else if (ch === '#') {
+        } else if (ch === '#' && hashComments) {
           state = 'line';
           current += ch;
         } else if (ch === '/' && next === '*') {

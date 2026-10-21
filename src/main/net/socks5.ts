@@ -77,7 +77,11 @@ export function parseSocks5Request(buf: Buffer): Socks5ParseResult {
     if (buf.length < 22) return { status: 'incomplete' };
     const parts: string[] = [];
     for (let i = 0; i < 8; i += 1) parts.push(buf.readUInt16BE(4 + i * 2).toString(16));
-    return { status: 'request', target: { host: parts.join(':'), port: buf.readUInt16BE(20) }, consumed: 22 };
+    return {
+      status: 'request',
+      target: { host: parts.join(':'), port: buf.readUInt16BE(20) },
+      consumed: 22
+    };
   }
 
   return {
@@ -114,9 +118,7 @@ export interface Socks5ServerOptions {
  * 每个 CONNECT 请求都会经 `openStream` 建立隧道并把两端对接；
  * 已读入的「请求之后的多余字节」会原样写向目标，避免吞掉客户端紧跟的数据。
  */
-export async function startSocks5Server(
-  options: Socks5ServerOptions
-): Promise<PortForwardHandle> {
+export async function startSocks5Server(options: Socks5ServerOptions): Promise<PortForwardHandle> {
   const { bindHost = '127.0.0.1', bindPort = 0, openStream } = options;
 
   const active = new Set<net.Socket>();
@@ -134,15 +136,25 @@ export async function startSocks5Server(
     let stage: 'greeting' | 'request' | 'piping' = 'greeting';
     let buffer = Buffer.alloc(0);
 
+    // 握手空闲超时：只连接不发完整握手的半开连接（失控的本机进程）不能无限占用句柄
+    const idleTimer = setTimeout(() => dispose(), 30_000);
+    idleTimer.unref();
+
     const dispose = () => {
       if (disposed) return;
       disposed = true;
+      clearTimeout(idleTimer);
       active.delete(socket);
       socket.destroy();
       if (remote) {
         remotes.delete(remote);
         remote.destroy();
       }
+    };
+
+    /** 拒绝路径：end 等拒绝帧 flush 后再销毁——destroy 会丢弃未写出的缓冲，客户端只能干等自己的超时 */
+    const rejectWith = (reply: Buffer) => {
+      socket.end(reply, () => dispose());
     };
 
     socket.on('error', dispose);
@@ -156,8 +168,7 @@ export async function startSocks5Server(
         if (!greeting) return;
         if (!greeting.methods.includes(AUTH_NONE)) {
           // 客户端不接受「无认证」：明确拒绝，不降级到其他方式
-          socket.write(Buffer.from([SOCKS_VERSION, 0xff]));
-          dispose();
+          rejectWith(Buffer.from([SOCKS_VERSION, 0xff]));
           return;
         }
         socket.write(Buffer.from([SOCKS_VERSION, AUTH_NONE]));
@@ -170,8 +181,7 @@ export async function startSocks5Server(
       const parsed = parseSocks5Request(buffer);
       if (parsed.status === 'incomplete') return;
       if (parsed.status === 'invalid') {
-        socket.write(buildSocks5Reply(parsed.replyCode));
-        dispose();
+        rejectWith(buildSocks5Reply(parsed.replyCode));
         return;
       }
 
@@ -180,6 +190,7 @@ export async function startSocks5Server(
       buffer = Buffer.alloc(0);
       stage = 'piping';
       socket.off('data', onData);
+      clearTimeout(idleTimer); // 进入转发阶段：空闲超时不再适用（转发本身允许长时间空闲）
 
       void openStream(parsed.target.host, parsed.target.port)
         .then((stream) => {
@@ -197,8 +208,7 @@ export async function startSocks5Server(
           socket.pipe(stream).pipe(socket);
         })
         .catch(() => {
-          socket.write(buildSocks5Reply(SOCKS5_GENERAL_FAILURE));
-          dispose();
+          rejectWith(buildSocks5Reply(SOCKS5_GENERAL_FAILURE));
         });
     };
 

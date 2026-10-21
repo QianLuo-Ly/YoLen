@@ -21,9 +21,7 @@ function config(overrides: Partial<DbConnectionConfig> = {}): DbConnectionConfig
 describe('applySshTunnel', () => {
   // 注意：本文件首个用例必须在任何 registerSshTunnelProvider 之前执行（provider 初值为 null）
   it('SSH 提供者未注册时抛可操作错误，不静默降级', async () => {
-    await expect(applySshTunnel(config({ sshConnId: 'ssh-1' }))).rejects.toThrow(
-      'SSH 隧道不可用'
-    );
+    await expect(applySshTunnel(config({ sshConnId: 'ssh-1' }))).rejects.toThrow('SSH 隧道不可用');
   });
 
   it('未设置 sshConnId 时原样返回，不建立隧道', async () => {

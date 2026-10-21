@@ -27,6 +27,12 @@ const DocCollectionView = lazy(() =>
     default: m.DocCollectionView
   }))
 );
+// InfluxDB Measurement 只读预览（family=ts）
+const MeasurementView = lazy(() =>
+  import('@/features/database/components/views/MeasurementView').then((m) => ({
+    default: m.MeasurementView
+  }))
+);
 const SqlConsoleView = lazy(() =>
   import('@/features/database/components/views/SqlConsoleView').then((m) => ({
     default: m.SqlConsoleView
@@ -198,6 +204,11 @@ export default function ModuleContent({
             database={tab.database}
             resource={tab.table}
           />
+        );
+      }
+      if (tabFamily === 'ts' && tabKind === 'influxdb') {
+        return (
+          <MeasurementView connectionId={tab.connId} database={tab.database} table={tab.table} />
         );
       }
       if (tabFamily === 'relational') {

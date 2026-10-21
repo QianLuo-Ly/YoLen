@@ -11,16 +11,28 @@ interface Props {
   schema?: string;
   table: string;
   kind: DbKind;
+  /**
+   * 可选格式（默认三种）。时序库（InfluxDB）没有 SQL INSERT 语义，
+   * 由调用方传入 ['csv','json'] 避免展示无法执行的语句。
+   */
+  formats?: ExportFormat[];
+  /** 弹窗标题里的对象名（默认 table；InfluxDB 用「bucket / measurement」） */
+  title?: string;
   onClose: () => void;
 }
 
 type ExportFormat = 'csv' | 'sql' | 'json';
 
-const FORMATS: { key: ExportFormat; label: string }[] = [
+const ALL_FORMATS: { key: ExportFormat; label: string }[] = [
   { key: 'csv', label: 'CSV' },
   { key: 'sql', label: 'SQL INSERT' },
   { key: 'json', label: 'JSON' }
 ];
+
+/** 文件名非法字符替换（measurement / bucket 名可能含 / 等字符） */
+function safeFileName(name: string): string {
+  return name.replace(/[\\/:*?"<>|]/g, '_');
+}
 
 function csvEscape(value: string): string {
   if (/[",\n]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
@@ -28,8 +40,18 @@ function csvEscape(value: string): string {
 }
 
 /** 导出弹窗：表数据 → CSV / SQL INSERT / JSON，支持预览、复制、下载 */
-export function ExportModal({ result, database, schema = '', table, kind, onClose }: Props) {
-  const [format, setFormat] = useState<ExportFormat>('csv');
+export function ExportModal({
+  result,
+  database,
+  schema = '',
+  table,
+  kind,
+  formats = ALL_FORMATS.map((f) => f.key),
+  title,
+  onClose
+}: Props) {
+  const formatOptions = ALL_FORMATS.filter((f) => formats.includes(f.key));
+  const [format, setFormat] = useState<ExportFormat>(formatOptions[0]?.key ?? 'csv');
   const [copied, setCopied] = useState(false);
   // 复制提示定时器（卸载时清理，防弹窗关闭后仍 setState）
   const copiedTimerRef = useRef<number | null>(null);
@@ -64,7 +86,7 @@ export function ExportModal({ result, database, schema = '', table, kind, onClos
   }, [result, format, kind, database, table, schema]);
 
   const ext = format === 'csv' ? 'csv' : format === 'json' ? 'json' : 'sql';
-  const fileName = `${table}.${ext}`;
+  const fileName = `${safeFileName(table)}.${ext}`;
 
   const handleCopy = async () => {
     if (!(await copyText(content))) return;
@@ -84,9 +106,14 @@ export function ExportModal({ result, database, schema = '', table, kind, onClos
   };
 
   return (
-    <Modal open title={`导出 · ${table}（${result.rowCount} 行）`} width={680} onClose={onClose}>
+    <Modal
+      open
+      title={`导出 · ${title ?? table}（${result.rowCount} 行）`}
+      width={680}
+      onClose={onClose}
+    >
       <div className="export-bar">
-        {FORMATS.map((f) => (
+        {formatOptions.map((f) => (
           <button
             key={f.key}
             className={`export-format${format === f.key ? ' active' : ''}`}

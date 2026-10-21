@@ -76,5 +76,29 @@ export default tseslint.config(
   },
 
   // Prettier 规则兜底，关闭与格式化冲突的 ESLint 规则
-  prettier
+  prettier,
+
+  // shared/ 纯净性兜底：主/渲染进程共享层禁止依赖 React / Electron / Node。
+  // tsconfig.web 的 types 限制挡住类型面，这里挡 import 面（含全局引用），双保险。
+  {
+    files: ['src/shared/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { group: ['electron', 'electron/*'], message: 'shared 禁止依赖 Electron' },
+            { group: ['react', 'react-dom', 'react/*', 'react-dom/*'], message: 'shared 禁止依赖 React' },
+            { group: ['node:*', 'fs', 'path', 'os', 'crypto', 'http', 'https', 'net'], message: 'shared 禁止依赖 Node 内建模块' }
+          ]
+        }
+      ],
+      'no-restricted-globals': [
+        'error',
+        { name: 'process', message: 'shared 禁止引用 Node 全局' },
+        { name: 'Buffer', message: 'shared 禁止引用 Node 全局' },
+        { name: 'global', message: 'shared 禁止引用 Node 全局' }
+      ]
+    }
+  }
 )

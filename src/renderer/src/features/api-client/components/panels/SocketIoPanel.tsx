@@ -11,8 +11,10 @@ interface Props {
   onChange: (patch: { url?: string }) => void;
 }
 
-/** 默认订阅的事件（连接生命周期） */
-const DEFAULT_EVENTS = ['connect', 'disconnect', 'connect_error', 'error', 'message'];
+/** 连接生命周期事件（handleConnect 内固定绑定；不参与订阅区过滤） */
+const LIFECYCLE_EVENTS = ['connect', 'disconnect', 'connect_error'];
+/** 默认绑定的数据事件（服务端 emit 即展示；订阅区可增删） */
+const DEFAULT_DATA_EVENTS = ['message', 'error'];
 
 /**
  * Socket.IO 面板：URL + 连接/断开 + 订阅事件 + 发送事件，消息列表展示。
@@ -61,6 +63,8 @@ export function SocketIoPanel({ url, onChange }: Props) {
     setError(null);
     resetMessages();
     setStatus('connecting');
+    // 复用连接前先断开旧实例：连接失败的 socket 会持续自动重连，不断开就泄漏（每点一次连接多一个）
+    socketRef.current?.disconnect();
     const vars = loadEnvVars();
     const socket = io(resolveEnvText(urlDraft.trim(), vars), { transports: ['websocket'] });
     socketRef.current = socket;
@@ -78,13 +82,25 @@ export function SocketIoPanel({ url, onChange }: Props) {
       setError(`连接失败：${err.message}`);
       push({ direction: 'receive', event: 'connect_error', data: err.message });
     });
+    // 数据事件默认绑定：message / error 是服务端最常见的 emit 目标，
+    // 之前只显示在订阅区却无人绑定，「服务端发 message 界面永远收不到」
+    for (const ev of DEFAULT_DATA_EVENTS) {
+      socket.on(ev, (data: unknown) =>
+        push({
+          direction: 'receive',
+          event: ev,
+          data: typeof data === 'string' ? data : JSON.stringify(data, null, 2)
+        })
+      );
+    }
   };
 
-  // 订阅事件增删：连接后新增/移除事件实时生效（不用重连；生命周期事件由 handleConnect 单独处理）
+  // 订阅事件增删：连接后新增/移除事件实时生效（不用重连；生命周期与默认数据事件由 handleConnect 单独处理）
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket || status !== 'open') return;
-    const custom = subscribeEvents.filter((ev) => !DEFAULT_EVENTS.includes(ev));
+    const bound = new Set([...LIFECYCLE_EVENTS, ...DEFAULT_DATA_EVENTS]);
+    const custom = subscribeEvents.filter((ev) => !bound.has(ev));
     // 为每个自定义事件绑定独立监听（事件名在闭包内捕获）
     const offs = custom.map((ev) => {
       const fn = (data: unknown) =>

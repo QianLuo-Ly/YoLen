@@ -85,10 +85,31 @@ function readAll(): ApiRequestItem[] {
   return requestCache;
 }
 
+/**
+ * 单个请求体的持久化长度上限（字符）。localStorage 单源配额有限（~5MB），
+ * 10MB 级 body 合法但整体序列化必然 QuotaExceeded——写入前截断并标记，
+ * 内存缓存保留完整内容（当前会话不受影响）。
+ */
+const MAX_PERSIST_BODY_CHARS = 256 * 1024;
+
+function clampForPersist(request: ApiRequestItem): ApiRequestItem {
+  const { content } = request.body;
+  if (request.body.type !== 'none' && content && content.length > MAX_PERSIST_BODY_CHARS) {
+    return {
+      ...request,
+      body: {
+        ...request.body,
+        content: `${content.slice(0, MAX_PERSIST_BODY_CHARS)}\n\n[内容超出 ${MAX_PERSIST_BODY_CHARS / 1024}KB，持久化时已截断；完整内容仅保留在当前会话]`
+      }
+    };
+  }
+  return request;
+}
+
 function persist(requests: ApiRequestItem[]): void {
   // 敏感数据（含 Authorization 头 / 认证配置）加密存储
   requestCache = requests;
-  secureSet(STORAGE_KEY, JSON.stringify(requests));
+  secureSet(STORAGE_KEY, JSON.stringify(requests.map(clampForPersist)));
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
 }
 
@@ -333,8 +354,11 @@ function readHistory(): ApiHistoryItem[] {
 }
 
 function persistHistory(history: ApiHistoryItem[]): void {
-  // 历史含请求快照（可能带认证信息），加密存储
-  secureSet(HISTORY_STORAGE_KEY, JSON.stringify(history));
+  // 历史含请求快照（可能带认证信息），加密存储；超大 body 同样截断（配额有限）
+  secureSet(
+    HISTORY_STORAGE_KEY,
+    JSON.stringify(history.map((h) => ({ ...h, request: clampForPersist(h.request) })))
+  );
 }
 
 /** 读取请求历史（最新在前） */

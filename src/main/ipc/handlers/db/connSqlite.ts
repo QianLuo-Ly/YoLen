@@ -43,6 +43,42 @@ interface SqlJsModule {
   Database: new (data?: Uint8Array) => SqlJsDatabase;
 }
 
+/**
+ * 判定 `WITH ...` 语句的主语句是否为写操作（写 CTE）。
+ *
+ * 不能用 `/\b(insert|update|...)\b/` 整体匹配：CTE 正文、列名、字符串字面量里出现
+ * 这些词（`msg LIKE '%delete%'`、`inserted_at`）会造成误判，把合法读 CTE 送进 db.run
+ * （结果被丢弃还触发无谓落盘）。做法：先剥掉注释与字符串/引号字面量，再对 CTE 的
+ * 括号组做配平扫描——跳过每个 `name [(cols)] AS (...)` 平衡组，首个组外的关键字即主语句。
+ */
+export function isWriteCteStatement(sql: string): boolean {
+  const s = sql
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/'(?:[^']|'')*'/g, "''")
+    .replace(/"(?:[^"]|"")*"/g, '""');
+  const start = s.search(/\S/);
+  if (start === -1 || !/^with\b/i.test(s.slice(start))) return false;
+  let depth = 0;
+  let sawGroup = false; // 已完整越过至少一个 `(...)` 平衡组
+  for (let i = start; i < s.length; i += 1) {
+    const c = s[i];
+    if (c === '(') depth += 1;
+    else if (c === ')') {
+      depth -= 1;
+      if (depth === 0) sawGroup = true;
+    } else if (depth === 0 && sawGroup && !/\s/.test(c)) {
+      // 括号组外首个非空白字符：逗号 = 还有下一个 CTE，其余即主语句关键字
+      if (c === ',') {
+        sawGroup = false;
+        continue;
+      }
+      return /^(insert|update|delete|replace)\b/i.test(s.slice(i));
+    }
+  }
+  return false; // 结构异常（未闭合等）按读路径处理，保持旧行为
+}
+
 /** 创建 SQLite 连接：文件路径作为 database，全部数据在内存中操作，写入后持久化 */
 export async function createSqliteConnection(
   config: DbConnectionConfig
@@ -92,8 +128,9 @@ export async function createSqliteConnection(
       // 关闭前将内存数据库写回文件，避免用户编辑后断开连接丢失未保存的修改
       try {
         await persistSqlite(db, filePath);
-      } catch {
-        // 持久化失败不阻断关闭（文件可能被外部删除/锁定）
+      } catch (error) {
+        // 持久化失败不阻断关闭（文件可能被外部删除/锁定），但必须留痕——静默吞掉 = 用户改动丢失无感知
+        console.error(`[sqlite] 关闭前持久化失败（${filePath}）:`, messageOf(error));
       }
       db.close();
     },
@@ -102,8 +139,12 @@ export async function createSqliteConnection(
     },
     query: async (sql, params) => {
       const trimmed = sql.trim().toLowerCase();
-      const isSelect = trimmed.startsWith('select') || trimmed.startsWith('with');
       const isExplain = trimmed.startsWith('explain');
+      // WITH ... INSERT/UPDATE/DELETE 是**写语句**（写 CTE），必须走 db.run 落盘——
+      // 只按前缀 startsWith('with') 判读会把写 CTE 当查询执行后跳过持久化，改动静默丢失
+      const isSelect =
+        !isExplain &&
+        (trimmed.startsWith('select') || (trimmed.startsWith('with') && !isWriteCteStatement(sql)));
       if (isSelect || isExplain) {
         const stmt = db.prepare(sql);
         try {

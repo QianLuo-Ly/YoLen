@@ -83,6 +83,24 @@ describe('parseConnectionString（连接串自动解析）', () => {
     expect(parseConnectionString('http://h:9200')?.kind).toBe('es');
     expect(parseConnectionString('https://u:p@h:9243')).toMatchObject({ kind: 'es', port: 9243 });
   });
+  it('influxdb:// 解析（org:token 认证段 + ssl 参数）', () => {
+    expect(
+      parseConnectionString('influxdb://myorg:my-token@h:8086/metrics?ssl=true')
+    ).toMatchObject({
+      kind: 'influxdb',
+      host: 'h',
+      port: 8086,
+      database: 'metrics',
+      user: 'myorg',
+      password: 'my-token',
+      ssl: true
+    });
+    expect(parseConnectionString('influxdb://myorg@h')).toMatchObject({
+      kind: 'influxdb',
+      port: 8086,
+      ssl: undefined
+    });
+  });
   it('jdbc:sqlserver 分号参数格式（databaseName/user/password/encrypt）', () => {
     const r = parseConnectionString(
       'jdbc:sqlserver://h:1433;databaseName=app;user=sa;password=x;encrypt=true;trustServerCertificate=true'

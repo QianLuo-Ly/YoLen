@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 /**
@@ -16,9 +16,17 @@ export interface BrandKindOption<K extends string> {
   iconSize?: number;
 }
 
+/** 分组网格菜单的组结构（groups 与 options 二选一：有 groups 按组分区渲染，否则平铺列表） */
+export interface BrandKindGroup<K extends string> {
+  label: string;
+  options: BrandKindOption<K>[];
+}
+
 interface Props<K extends string> {
   value: K;
-  options: BrandKindOption<K>[];
+  options?: BrandKindOption<K>[];
+  /** 分组网格模式：菜单按组分区，每组一行 4 个卡片（数据库类型用；卡片复用 kind-grid-item 样式） */
+  groups?: BrandKindGroup<K>[];
   /** 渲染类型图标（kind → ReactNode） */
   renderIcon: (kind: K, size: number) => ReactNode;
   onChange: (kind: K) => void;
@@ -28,37 +36,53 @@ interface Props<K extends string> {
   itemExtraClass?: string;
   /** 是否展示描述文字（数据库类型有描述，MQ 无） */
   showDescription?: boolean;
+  /** 菜单最大高度（px；缺省 196 ≈ 6 行。分组网格项多时调高，超出仍滚动） */
+  menuMaxHeight?: number;
 }
 
 export function BrandKindSelect<K extends string>({
   value,
   options,
+  groups,
   renderIcon,
   onChange,
   triggerIconSize = 20,
   itemExtraClass,
-  showDescription = true
+  showDescription = true,
+  menuMaxHeight
 }: Props<K>) {
   const [open, setOpen] = useState(false);
-  const current = options.find((o) => o.kind === value) ?? options[0];
+  const rootRef = useRef<HTMLDivElement>(null);
+  // 触发按钮显示当前类型：groups 模式从组内展平查找
+  const allOptions = groups ? groups.flatMap((g) => g.options) : (options ?? []);
+  const current = allOptions.find((o) => o.kind === value) ?? allOptions[0];
 
-  // 点击外部 / Esc 关闭下拉
+  // 点击外部 / Esc 关闭下拉。
+  // 必须用 capture 阶段监听：Modal 容器（ui/Modal.tsx）会对弹窗内点击 stopPropagation，
+  // bubble 阶段的 window 监听在弹窗里永远收不到事件（下拉收不起来的根因）；
+  // capture 在事件到达 target 之前经过 window，任何下游 stopPropagation 都拦不住。
+  // 组件自身区域（触发按钮 / 菜单）的点击用 contains 排除。
   useEffect(() => {
     if (!open) return;
-    const close = () => setOpen(false);
+    const onDocClick = (e: MouseEvent) => {
+      if (rootRef.current && e.target instanceof Node && rootRef.current.contains(e.target)) {
+        return;
+      }
+      setOpen(false);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-    window.addEventListener('click', close);
+    window.addEventListener('click', onDocClick, true);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('click', close);
+      window.removeEventListener('click', onDocClick, true);
       window.removeEventListener('keydown', onKey);
     };
   }, [open]);
 
   return (
-    <div className="kind-select">
+    <div className="kind-select" ref={rootRef}>
       <button
         className="kind-select-trigger"
         onClick={(e) => {
@@ -75,32 +99,75 @@ export function BrandKindSelect<K extends string>({
         )}
         <span className="kind-select-arrow">{open ? '▴' : '▾'}</span>
       </button>
-      {open && (
-        <div className="kind-select-menu" role="listbox">
-          {options.map((o) => (
-            <button
-              key={o.kind}
-              role="option"
-              aria-selected={o.kind === value}
-              className={`kind-select-item${itemExtraClass ? ` ${itemExtraClass}` : ''}${o.kind === value ? ' active' : ''}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onChange(o.kind);
-                setOpen(false);
-              }}
-            >
-              <span className="kind-select-icon">{renderIcon(o.kind, o.iconSize ?? 18)}</span>
-              <span className="kind-select-item-label">
-                {o.label}
-                {o.badge && <span className="kind-select-badge">{o.badge}</span>}
-              </span>
-              {showDescription && o.description && (
-                <span className="kind-select-item-desc">{o.description}</span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
+      {open &&
+        (groups ? (
+          // 分组网格模式：组头标签 + 一行 4 个卡片（悬浮层不占布局空间，表单不被推挤）
+          <div
+            className="kind-select-menu"
+            role="listbox"
+            style={menuMaxHeight ? { maxHeight: menuMaxHeight } : undefined}
+          >
+            {groups.map((group) => (
+              <div
+                key={group.label}
+                className="kind-select-grid-group"
+                role="group"
+                aria-label={group.label}
+              >
+                <div className="kind-select-grid-label">{group.label}</div>
+                <div className="kind-select-grid">
+                  {group.options.map((o) => (
+                    <button
+                      key={o.kind}
+                      type="button"
+                      role="option"
+                      aria-selected={o.kind === value}
+                      title={o.description}
+                      className={`kind-grid-item${o.kind === value ? ' active' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onChange(o.kind);
+                        setOpen(false);
+                      }}
+                    >
+                      <span className="kind-select-icon">{renderIcon(o.kind, 18)}</span>
+                      <span className="kind-grid-label">{o.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div
+            className="kind-select-menu"
+            role="listbox"
+            style={menuMaxHeight ? { maxHeight: menuMaxHeight } : undefined}
+          >
+            {(options ?? []).map((o) => (
+              <button
+                key={o.kind}
+                role="option"
+                aria-selected={o.kind === value}
+                className={`kind-select-item${itemExtraClass ? ` ${itemExtraClass}` : ''}${o.kind === value ? ' active' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onChange(o.kind);
+                  setOpen(false);
+                }}
+              >
+                <span className="kind-select-icon">{renderIcon(o.kind, o.iconSize ?? 18)}</span>
+                <span className="kind-select-item-label">
+                  {o.label}
+                  {o.badge && <span className="kind-select-badge">{o.badge}</span>}
+                </span>
+                {showDescription && o.description && (
+                  <span className="kind-select-item-desc">{o.description}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        ))}
     </div>
   );
 }

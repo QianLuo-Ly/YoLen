@@ -177,9 +177,7 @@ describe('ForwardPanel（SSH 端口转发面板）', () => {
     // 规则从列表移除
     await waitFor(() => expect(screen.queryByText('内网 MySQL')).toBeNull());
     // 持久化列表已写空（防抖 500ms 后落盘）
-    await waitFor(() =>
-      expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')).toEqual([])
-    );
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')).toEqual([]));
   });
 
   it('删除未运行的规则不调用 stopSshForward', async () => {

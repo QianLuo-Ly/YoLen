@@ -2,7 +2,7 @@ import { ipcMain, type WebContents } from 'electron';
 import { IpcChannels, type WebSocketEvent } from '@shared/types';
 import { messageOfCause } from '@shared/utils';
 import { assertSafeRequestUrl, isTrustedSender } from '../trust';
-import { onRendererContextLost } from '../lifecycle';
+import { onRendererContextLost, registerQuitCleanup } from '../lifecycle';
 import { getProxyDispatcher } from '../../proxy';
 
 /** 活跃的 WebSocket 连接（connectionId → 连接实例 + 目标窗口） */
@@ -115,6 +115,19 @@ export function registerWebSocketHandlers(): void {
         }
         sockets.delete(id);
       }
+    }
+  });
+
+  // 应用退出前的清理窗口内显式关闭全部 WebSocket（与 db/mq/ssh 对齐，
+  // 不依赖进程退出兜底——quit 变慢时连接仍会活几秒）
+  registerQuitCleanup(() => {
+    for (const [id, conn] of sockets) {
+      try {
+        conn.socket.close();
+      } catch {
+        // 忽略关闭异常
+      }
+      sockets.delete(id);
     }
   });
 

@@ -15,6 +15,24 @@ export function friendlyDbError(error: unknown, kind: DbKind): string {
   if (kind === 'oracle' && /ORA-12505|ORA-12514/i.test(msg)) {
     return `连接失败：Service Name 无法解析（${msg}）。请确认「数据库」字段填写的服务名正确（如 XE / ORCLPDB1）`;
   }
+  // InfluxDB：官方客户端 HttpError 携带 statusCode（json message 可能不含状态码数字），
+  // 401/403/404 的常见原因各不相同，须在通用认证分支前特化
+  if (kind === 'influxdb') {
+    const status = (error as { statusCode?: unknown } | undefined)?.statusCode;
+    const code = typeof status === 'number' ? status : 0;
+    if (code === 401) {
+      return '认证失败：API Token 无效或未提供（Token 填在「密码」栏，org 填在「用户名」栏）';
+    }
+    if (code === 403) {
+      return '权限不足：该 Token 缺少所需权限（Custom Token 只能访问被授权的 Bucket；列举 Bucket 需 read-buckets 权限，可直接用 Flux 控制台按已知 Bucket 名查询）';
+    }
+    if (code === 404) {
+      return '未找到资源（404）：通常为 org（组织名）填写错误；也可能对端不是 InfluxDB 2.x（1.x 无 Flux API，暂不支持）';
+    }
+    if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|socket hang up|timed out/i.test(msg)) {
+      return `${msg}（请确认使用 InfluxDB HTTP API 端口，默认 8086；仅支持 InfluxDB 2.x）`;
+    }
+  }
   // security_exception / not authorized：Elasticsearch 认证失败时错误 message 即 error.type（如 security_exception）
   if (
     /authentication failed|auth failed|unauthorized|security_exception|not authorized|ORA-01017/i.test(

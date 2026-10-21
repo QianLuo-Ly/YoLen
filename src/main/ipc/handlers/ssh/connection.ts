@@ -111,7 +111,12 @@ function connectEndpoint(
   // 经隧道连接时不直连主机，改由跳板机转发（保持 host/port 用于握手与指纹校验）
   if (sock) target.sock = sock as ConnectConfig['sock'];
   // 凭据在主进程内解密（渲染层仅传 enc: 密文，防 XSS 窃取明文口令/私钥）
-  if (endpoint.authType === 'privateKey' && endpoint.privateKey.trim()) {
+  if (endpoint.authType === 'privateKey') {
+    // 私钥模式但私钥为空（ssh_config 导入的条目正是空私钥）：显式报错，
+    // 而不是静默落到空密码认证——那只会表现为一句无定位的「认证失败」
+    if (!endpoint.privateKey.trim()) {
+      throw new Error('私钥未填写：请在连接配置中填写私钥内容，或改用密码认证');
+    }
     target.privateKey = resolveSecret(endpoint.privateKey);
     if (endpoint.password) target.passphrase = resolveSecret(endpoint.password);
   } else {

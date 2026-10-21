@@ -4,6 +4,7 @@ import type { ActiveConnection } from './util';
 import { applySshTunnel } from './tunnel';
 import { createClickhouseConnection } from './connClickhouse';
 import { createEsConnection } from './connEs';
+import { createInfluxConnection } from './connInflux';
 import { createMongoConnection } from './connMongo';
 import { createMssqlConnection } from './connMssql';
 import { createMysqlConnection } from './connMysql';
@@ -59,6 +60,7 @@ function dispatch(config: DbConnectionConfig): Promise<ActiveConnection> {
   if (config.kind === 'es') return createEsConnection(config);
   if (config.kind === 'mssql') return createMssqlConnection(config);
   if (config.kind === 'clickhouse') return createClickhouseConnection(config);
+  if (config.kind === 'influxdb') return createInfluxConnection(config);
   if (config.kind === 'sqlite') return createSqliteConnection(config);
   if (config.kind === 'oracle') return createOracleConnection(config);
   // 穷尽性兜底：新增 DbKind 类型而未在此分发时编译期报错（isMysqlFamily 为类型守卫，

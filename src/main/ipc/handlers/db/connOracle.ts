@@ -47,7 +47,10 @@ export async function createOracleConnection(
   };
   const password = config.password ? resolvePassword(config.password) : undefined;
   // service name 取 config.databases[0]（表单「数据库」字段）；缺省用连接用户名（同名 schema 最常见）
-  const service = config.databases[0]?.trim() || config.user?.trim();
+  //（databases 允许缺省，validate.ts 有意放行——这里必须判数组，否则直接 TypeError 抢掉下面的友好报错）
+  const service =
+    (Array.isArray(config.databases) ? config.databases[0] : undefined)?.trim() ||
+    config.user?.trim();
   if (!service) {
     throw new Error('Oracle 连接缺少 service name（请在「数据库」字段填写，如 XE / ORCLPDB1）');
   }

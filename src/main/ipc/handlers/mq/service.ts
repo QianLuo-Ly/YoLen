@@ -55,29 +55,51 @@ export async function testMqConnection(cfg: MqConnectionConfig): Promise<MqConne
  * 建立连接并登记归属。
  * owner 为发起本次连接的渲染上下文：上下文在退出/刷新后失效时，主进程据此回收连接
  * （MQ 长连接不随窗口销毁释放，此前只挂 before-quit 清理）。
+ *
+ * in-flight 去重：并发同 id 建连复用同一建立过程（与 db/util.ts 的 connecting 同模式）。
+ * 没有去重时 A 在 buildDriver await 中、B 的 disconnectMq 空操作，两者各建一条连接，
+ * 后写者覆盖 map 后先建的那条（socket + keepalive）永远无人 close。
  */
+const connectingMq = new Map<string, Promise<void>>();
+
 export async function connectMq(
   cfg: MqConnectionConfig,
   owner?: WebContents
 ): Promise<MqConnectResult> {
+  let inflight = connectingMq.get(cfg.id);
+  if (!inflight) {
+    inflight = (async () => {
+      try {
+        await disconnectMq(cfg.id); // 已存在连接先断开（重新连接）
+        const driver = await withMqTimeout(
+          () => buildDriver(cfg, () => handleMqClosed(cfg.id, cfg.name)),
+          '连接超时：主机不可达或端口未开放'
+        );
+        connections.set(cfg.id, driver);
+      } catch (error) {
+        // 连接失败不留半死连接（可能与并发登记的旧连接并发删除，delete 幂等无害）
+        connections.delete(cfg.id);
+        bindConnectionOwner(cfg.id, undefined);
+        throw error;
+      }
+    })();
+    connectingMq.set(cfg.id, inflight);
+    void inflight.finally(() => connectingMq.delete(cfg.id));
+  }
   try {
-    await disconnectMq(cfg.id); // 已存在连接先断开（重新连接）
-    const driver = await withMqTimeout(
-      () => buildDriver(cfg, () => handleMqClosed(cfg.id, cfg.name)),
-      '连接超时：主机不可达或端口未开放'
-    );
-    connections.set(cfg.id, driver);
-    bindConnectionOwner(cfg.id, owner);
-    if (owner?.isDestroyed()) {
-      // 建连期间窗口已关闭：立即回收，不留无人认领的连接
-      await disconnectMq(cfg.id);
-      return { ok: false, error: '窗口已关闭，连接已取消' };
-    }
-    return { ok: true };
+    await inflight;
   } catch (error) {
     // 人性化错误提示：连接拒绝/超时/认证失败等映射为可操作中文说明（connect 阶段）
     return { ok: false, error: friendlyMqError(error, cfg.kind, 'connect') ?? '连接失败' };
   }
+  // 归属改记为本次发起方：同一 id 被别的窗口复用时，回收要跟着新的持有者走
+  bindConnectionOwner(cfg.id, owner);
+  if (owner?.isDestroyed()) {
+    // 建连期间窗口已关闭：立即回收，不留无人认领的连接
+    await disconnectMq(cfg.id);
+    return { ok: false, error: '窗口已关闭，连接已取消' };
+  }
+  return { ok: true };
 }
 
 export async function disconnectMq(id: string): Promise<void> {

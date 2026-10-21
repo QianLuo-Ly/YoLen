@@ -5,7 +5,8 @@ import {
   DORIS_SYSTEM_DBS,
   dbKindCapabilities,
   dbKindMeta,
-  isMysqlFamily
+  isMysqlFamily,
+  type DbKind
 } from './db';
 
 describe('isMysqlFamily', () => {
@@ -44,10 +45,10 @@ describe('DB_KIND_CAPABILITIES 能力矩阵', () => {
     }
   });
 
-  it('SQL 控制台能力与类型族一致：仅关系型可开', () => {
+  it('SQL 控制台能力与类型族一致：仅关系型与时序型（Flux）可开', () => {
     for (const { kind } of DB_KINDS) {
       const caps = DB_KIND_CAPABILITIES[kind];
-      expect(caps.canSqlConsole).toBe(caps.family === 'relational');
+      expect(caps.canSqlConsole).toBe(caps.family === 'relational' || caps.family === 'ts');
     }
   });
 
@@ -63,9 +64,14 @@ describe('DB_KIND_CAPABILITIES 能力矩阵', () => {
     }
   });
 
-  it('建库能力与文件型一致：仅 SQLite 不提供建库', () => {
+  it('建库能力：文件型不提供；InfluxDB 建 Bucket 走管理 API 同样不提供', () => {
+    const NO_CREATE_DB: ReadonlySet<DbKind> = new Set(
+      DB_KINDS.filter(({ kind }) => dbKindMeta(kind).fileBased)
+        .map(({ kind }) => kind)
+        .concat('influxdb')
+    );
     for (const { kind } of DB_KINDS) {
-      expect(DB_KIND_CAPABILITIES[kind].canCreateDatabase).toBe(!dbKindMeta(kind).fileBased);
+      expect(DB_KIND_CAPABILITIES[kind].canCreateDatabase).toBe(!NO_CREATE_DB.has(kind));
     }
   });
 
@@ -78,11 +84,11 @@ describe('DB_KIND_CAPABILITIES 能力矩阵', () => {
     }
   });
 
-  it('清空表仅关系型；删表/集合/Key 除 ES 外均可', () => {
+  it('清空表仅关系型；删表/集合/Key 除 ES / InfluxDB（无客户端侧删测量）外均可', () => {
     for (const { kind } of DB_KINDS) {
       const caps = DB_KIND_CAPABILITIES[kind];
       expect(caps.canTruncateTable).toBe(caps.family === 'relational');
-      expect(caps.canDropTable).toBe(kind !== 'es');
+      expect(caps.canDropTable).toBe(kind !== 'es' && kind !== 'influxdb');
     }
   });
 

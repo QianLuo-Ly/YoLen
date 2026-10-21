@@ -28,6 +28,8 @@ const SCHEME_RE: Array<[RegExp, DbKind]> = [
   [/^jdbc:clickhouse:\/\//i, 'clickhouse'],
   [/^clickhouse:\/\//i, 'clickhouse'],
   [/^clicks:\/\//i, 'clickhouse'],
+  // InfluxDB 2.x 自定义 scheme（无官方 JDBC）：influxdb://org:token@host:8086/bucket?ssl=true
+  [/^influxdb:\/\//i, 'influxdb'],
   [/^https?:\/\//i, 'es'],
   // SQLite JDBC 连接串：jdbc:sqlite:/path/to/db（无协议 URL 格式，直接文件路径）
   [/^jdbc:sqlite:/i, 'sqlite']
@@ -153,6 +155,7 @@ export function formatConnAddress(host: string, port: number, user?: string): st
  * - redis://user:pass@host:6379/3
  * - mongodb://user:pass@host:27017/db?authSource=admin
  * - jdbc:clickhouse://user:pass@host:8123/db  /  clickhouse://user:pass@host:8123/db
+ * - influxdb://org:token@host:8086/bucket?ssl=true（InfluxDB 2.x 自定义 scheme）
  * - http://host:9200  /  https://user:pass@host:9243
  */
 export function parseConnectionString(input: string): ParsedConnectionString | null {
@@ -244,6 +247,7 @@ export function parseConnectionString(input: string): ParsedConnectionString | n
     if (!port) port = isClicks ? 8443 : dbKindMeta(kind).defaultPort;
     // SSL 参数：PG 的 sslmode（require/verify-ca/verify-full → 开，disable → 关）或 ssl=true/false；
     // ClickHouse 的 clicks:// 隐含开启、ssl 参数可显式指定；
+    // InfluxDB 的 ssl=true/false 显式指定（https 前缀场景建议直接用 influxdb:// + ssl=true）；
     // 其余类型（mysql 的 useSSL 等）暂不映射，避免「填了不生效」的误导
     let ssl: boolean | undefined;
     if (kind === 'postgres') {
@@ -259,6 +263,11 @@ export function parseConnectionString(input: string): ParsedConnectionString | n
         ssl = v !== 'false' && v !== '0';
       } else {
         ssl = isClicks || undefined;
+      }
+    } else if (kind === 'influxdb') {
+      const rawSsl = params.get('ssl');
+      if (rawSsl != null && rawSsl !== '') {
+        ssl = rawSsl.toLowerCase() !== 'false' && rawSsl.toLowerCase() !== '0';
       }
     }
     return {

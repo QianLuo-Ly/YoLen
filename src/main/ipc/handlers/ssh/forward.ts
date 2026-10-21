@@ -185,7 +185,11 @@ async function createEntry(client: Client, rule: SshForwardRule): Promise<Forwar
   return createDynamicEntry(client, rule);
 }
 
-function toStatus(entry: ForwardEntry, state: 'active' | 'error', error?: string): SshForwardStatus {
+function toStatus(
+  entry: ForwardEntry,
+  state: 'active' | 'error',
+  error?: string
+): SshForwardStatus {
   return {
     rule: entry.rule,
     state,

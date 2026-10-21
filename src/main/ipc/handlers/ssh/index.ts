@@ -1,5 +1,5 @@
 import { dialog, ipcMain } from 'electron';
-import { basename } from 'path';
+import { basename, isAbsolute } from 'path';
 import { StringDecoder } from 'string_decoder';
 import type { ClientChannel, SFTPWrapper } from 'ssh2';
 import { registerSshTunnelProvider } from '../../../net/forwardRegistry';
@@ -16,12 +16,7 @@ import {
   type SshForwardRule,
   type SshForwardStatus
 } from '@shared/types';
-import {
-  MAX_FIELD_LEN,
-  isValidConnId,
-  isValidRemotePath,
-  isValidSshConfig
-} from './validate';
+import { MAX_FIELD_LEN, isValidConnId, isValidRemotePath, isValidSshConfig } from './validate';
 import { friendlySftpError, friendlySshError } from './errors';
 import { listForwards, startForward, stopForward, validateForwardRule } from './forward';
 import { forgetHostKey, listKnownHosts, rememberHostKey } from './knownHosts';
@@ -46,7 +41,8 @@ import {
   findUploadConflicts,
   getSftp,
   sftpList,
-  uploadLocalPaths
+  uploadLocalPaths,
+  type SftpUploadResult
 } from './sftp';
 import {
   broadcastConnectedIds,
@@ -135,6 +131,13 @@ export function registerSshHandlers(): void {
           jumpClient?.end();
           return { ok: false, error: '连接请求已被更新的请求取代' };
         }
+        // 建立期间窗口已刷新/关闭：握手成功也没人认领（owner 是已销毁的 WebContents），
+        // keepalive 常驻连接会变成孤儿——直接丢弃
+        if (event.sender.isDestroyed()) {
+          client.end();
+          jumpClient?.end();
+          return { ok: false, error: '窗口已关闭，连接已取消' };
+        }
         // 生命周期监听与登记统一走 attachConnection：与自动重连成功后的收尾逻辑共用一份实现
         attachConnection(config.id, client, jumpClient, config, event.sender);
         clearHostKeyMismatch(config.id);
@@ -193,11 +196,12 @@ export function registerSshHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.SSH_LIST_KNOWN_HOSTS,
-    (): Promise<Array<{ id: string; fingerprint: string }>> => listKnownHosts()
+    (event): Promise<Array<{ id: string; fingerprint: string }>> =>
+      isTrustedSender(event) ? listKnownHosts() : Promise.resolve([])
   );
 
-  ipcMain.handle(IpcChannels.SSH_DISCONNECT, (_event, connId: unknown): void => {
-    if (!isValidConnId(connId)) return;
+  ipcMain.handle(IpcChannels.SSH_DISCONNECT, (event, connId: unknown): void => {
+    if (!isTrustedSender(event) || !isValidConnId(connId)) return;
     // 手动断开：先取目标窗口，销毁后显式推送 exit——
     // 否则 close 监听因连接表条目已删（entry?.client === client 不成立）不会触发，会话视图卡「已连接」
     const target = getActive(connId)?.target;
@@ -210,7 +214,8 @@ export function registerSshHandlers(): void {
   ipcMain.handle(
     IpcChannels.SSH_SHELL_START,
     async (event, connId: unknown): Promise<SshConnectResult> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       const active = getActive(connId);
       if (!active) return { ok: false, error: 'SSH 连接未建立' };
       const target = event.sender;
@@ -227,13 +232,20 @@ export function registerSshHandlers(): void {
             /* 忽略关闭异常 */
           }
         }
+        // 套用最近一次缓存的终端尺寸：初始 resize 与 shell 建立存在时序竞态
+        // （渲染层挂载即发 resize，此刻 shell 可能尚未创建），且自动重连重建 shell 时
+        // ResizeObserver 不会触发——不缓存则重连后远端 pty 恒为 80×24
+        const size = active.shellSize ?? { rows: 24, cols: 80 };
         const shell = await withTimeout(
           () =>
             new Promise<ClientChannel>((resolve, reject) => {
-              active.client.shell({ term: 'xterm-256color', cols: 80, rows: 24 }, (err, stream) => {
-                if (err) return reject(err);
-                resolve(stream);
-              });
+              active.client.shell(
+                { term: 'xterm-256color', cols: size.cols, rows: size.rows },
+                (err, stream) => {
+                  if (err) return reject(err);
+                  resolve(stream);
+                }
+              );
             }),
           'shell 会话启动'
         );
@@ -256,9 +268,10 @@ export function registerSshHandlers(): void {
     }
   );
 
-  ipcMain.handle(IpcChannels.SSH_SHELL_INPUT, (_event, connId: unknown, data: string): void => {
-    // 参数校验：connId 合法 + 输入字符串且长度受限（rAF 聚合后单帧可能含多次按键/一次粘贴；上限防被攻陷的渲染层灌入无界数据）
+  ipcMain.handle(IpcChannels.SSH_SHELL_INPUT, (event, connId: unknown, data: string): void => {
+    // 参数校验：来源可信 + connId 合法 + 输入字符串且长度受限（rAF 聚合后单帧可能含多次按键/一次粘贴；上限防被攻陷的渲染层灌入无界数据）
     if (
+      !isTrustedSender(event) ||
       !isValidConnId(connId) ||
       typeof data !== 'string' ||
       data.length === 0 ||
@@ -271,21 +284,25 @@ export function registerSshHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.SSH_SHELL_RESIZE,
-    (_event, connId: unknown, rows: number, cols: number): void => {
-      if (!isValidConnId(connId)) return;
+    (event, connId: unknown, rows: number, cols: number): void => {
+      if (!isTrustedSender(event) || !isValidConnId(connId)) return;
       // 参数校验：先确认有限数值再 clamp（防 NaN/Infinity 传染到 ssh2 setWindow 分配超大缓冲区）
       const safeRows = Number.isFinite(rows) ? Math.min(1000, Math.max(1, Math.round(rows))) : 24;
       const safeCols = Number.isFinite(cols) ? Math.min(1000, Math.max(1, Math.round(cols))) : 80;
+      // 缓存尺寸：shell 尚未建立（或重连重建）时，建 shell 要套用最近一次值
+      const active = getActive(connId);
+      if (active) active.shellSize = { rows: safeRows, cols: safeCols };
       // setWindow(rows, cols, heightPx, widthPx)：像素按常用字符尺寸估算
-      getActive(connId)?.shell?.setWindow(safeRows, safeCols, safeRows * 16, safeCols * 8);
+      active?.shell?.setWindow(safeRows, safeCols, safeRows * 16, safeCols * 8);
     }
   );
 
   // ── 单条命令执行（监控面板 / 高频小命令复用，不走交互 shell） ──
   ipcMain.handle(
     IpcChannels.SSH_EXEC,
-    async (_event, connId: unknown, command: string): Promise<SftpResult<string>> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+    async (event, connId: unknown, command: string): Promise<SftpResult<string>> => {
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       const active = getActive(connId);
       if (!active) return { ok: false, error: 'SSH 连接未建立' };
       // 参数校验：命令必须是非空字符串且长度受限（防恶意参数；用户的自有服务器上执行任意命令与 shell 权限一致）
@@ -335,8 +352,9 @@ export function registerSshHandlers(): void {
   // ── SFTP 文件操作 ──
   ipcMain.handle(
     IpcChannels.SFTP_LIST,
-    async (_event, connId: unknown, path: unknown): Promise<SftpResult<SftpItem[]>> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+    async (event, connId: unknown, path: unknown): Promise<SftpResult<SftpItem[]>> => {
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       if (!isValidRemotePath(path)) return { ok: false, error: '无效的路径' };
       const active = getActive(connId);
       if (!active) return { ok: false, error: 'SSH 连接未建立' };
@@ -351,12 +369,9 @@ export function registerSshHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.SFTP_UPLOAD,
-    async (
-      _event,
-      connId: unknown,
-      remoteDir: unknown
-    ): Promise<SftpResult<{ uploaded: number }>> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+    async (event, connId: unknown, remoteDir: unknown): Promise<SftpResult<SftpUploadResult>> => {
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       if (!isValidRemotePath(remoteDir)) return { ok: false, error: '无效的路径' };
       const active = getActive(connId);
       if (!active) return { ok: false, error: 'SSH 连接未建立' };
@@ -365,13 +380,14 @@ export function registerSshHandlers(): void {
           title: '选择要上传的文件',
           properties: ['openFile', 'multiSelections']
         });
-        if (canceled || filePaths.length === 0) return { ok: true, data: { uploaded: 0 } };
+        if (canceled || filePaths.length === 0) {
+          return { ok: true, data: { uploaded: 0, failed: [] } };
+        }
         // 同名覆盖二次确认：用户取消则一个文件都不写（uploaded=0 让渲染层不提示「上传完成」）
         if (!(await confirmOverwrite(await findUploadConflicts(active, remoteDir, filePaths)))) {
-          return { ok: true, data: { uploaded: 0 } };
+          return { ok: true, data: { uploaded: 0, failed: [] } };
         }
-        const uploaded = await uploadLocalPaths(active, connId, remoteDir, filePaths);
-        return { ok: true, data: { uploaded } };
+        return { ok: true, data: await uploadLocalPaths(active, connId, remoteDir, filePaths) };
       } catch (error) {
         return { ok: false, error: friendlySftpError(error) };
       }
@@ -381,12 +397,13 @@ export function registerSshHandlers(): void {
   ipcMain.handle(
     IpcChannels.SFTP_UPLOAD_PATHS,
     async (
-      _event,
+      event,
       connId: unknown,
       remoteDir: unknown,
       localPaths: string[]
-    ): Promise<SftpResult<{ uploaded: number }>> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+    ): Promise<SftpResult<SftpUploadResult>> => {
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       if (!isValidRemotePath(remoteDir)) return { ok: false, error: '无效的路径' };
       const active = getActive(connId);
       if (!active) return { ok: false, error: 'SSH 连接未建立' };
@@ -397,13 +414,18 @@ export function registerSshHandlers(): void {
       if (localPaths.some((p) => typeof p !== 'string' || !p.trim())) {
         return { ok: false, error: '上传路径含空值' };
       }
+      // 路径卫生：必须是本机绝对路径。localPaths 完全由渲染层提供，渲染层被攻陷时
+      // 可把任意本地文件传到它控制的 SSH 服务器（凭据外传通道）；绝对路径校验 + 长度上限
+      // 无法根治该面（真根治需要 preload 侧拖拽来源白名单），但挡住相对路径与超长注入
+      if (localPaths.some((p) => !isAbsolute(p) || p.length > 1024)) {
+        return { ok: false, error: '上传路径必须为本机绝对路径' };
+      }
       try {
         // 拖拽直传同样做同名预检（与对话框路径共用同一套确认逻辑）
         if (!(await confirmOverwrite(await findUploadConflicts(active, remoteDir, localPaths)))) {
-          return { ok: true, data: { uploaded: 0 } };
+          return { ok: true, data: { uploaded: 0, failed: [] } };
         }
-        const uploaded = await uploadLocalPaths(active, connId, remoteDir, localPaths);
-        return { ok: true, data: { uploaded } };
+        return { ok: true, data: await uploadLocalPaths(active, connId, remoteDir, localPaths) };
       } catch (error) {
         return { ok: false, error: friendlySftpError(error) };
       }
@@ -413,11 +435,12 @@ export function registerSshHandlers(): void {
   ipcMain.handle(
     IpcChannels.SFTP_DOWNLOAD,
     async (
-      _event,
+      event,
       connId: unknown,
       remotePath: unknown
     ): Promise<SftpResult<{ savedTo: string } | null>> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       if (!isValidRemotePath(remotePath)) return { ok: false, error: '无效的路径' };
       if (!remotePath.trim()) return { ok: false, error: '无效的路径' };
       const active = getActive(connId);
@@ -438,8 +461,9 @@ export function registerSshHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.SFTP_DELETE,
-    async (_event, connId: unknown, item: SftpItem): Promise<SftpResult<null>> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+    async (event, connId: unknown, item: SftpItem): Promise<SftpResult<null>> => {
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       const active = getActive(connId);
       if (!active) return { ok: false, error: 'SSH 连接未建立' };
       // 参数校验：拒绝根目录、超长与非法路径（纵深防御，防被攻陷的渲染层误删）
@@ -479,8 +503,9 @@ export function registerSshHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.SFTP_MKDIR,
-    async (_event, connId: unknown, path: unknown): Promise<SftpResult<null>> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+    async (event, connId: unknown, path: unknown): Promise<SftpResult<null>> => {
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       if (!isValidRemotePath(path)) return { ok: false, error: '无效的路径' };
       if (!path.trim()) return { ok: false, error: '无效的路径' };
       const active = getActive(connId);
@@ -504,12 +529,13 @@ export function registerSshHandlers(): void {
   ipcMain.handle(
     IpcChannels.SFTP_RENAME,
     async (
-      _event,
+      event,
       connId: unknown,
       oldPath: unknown,
       newPath: unknown
     ): Promise<SftpResult<null>> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       if (
         !isValidRemotePath(oldPath) ||
         !isValidRemotePath(newPath) ||
@@ -540,8 +566,9 @@ export function registerSshHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.SFTP_READ_TEXT,
-    async (_event, connId: unknown, path: unknown): Promise<SftpResult<string>> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+    async (event, connId: unknown, path: unknown): Promise<SftpResult<string>> => {
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       if (!isValidRemotePath(path)) return { ok: false, error: '无效的路径' };
       if (!path.trim()) return { ok: false, error: '无效的路径' };
       const active = getActive(connId);
@@ -579,8 +606,9 @@ export function registerSshHandlers(): void {
 
   ipcMain.handle(
     IpcChannels.SFTP_WRITE_TEXT,
-    async (_event, connId: unknown, path: unknown, content: string): Promise<SftpResult<null>> => {
-      if (!isValidConnId(connId)) return { ok: false, error: '无效的连接 id' };
+    async (event, connId: unknown, path: unknown, content: string): Promise<SftpResult<null>> => {
+      if (!isTrustedSender(event) || !isValidConnId(connId))
+        return { ok: false, error: '无效的连接 id' };
       if (!isValidRemotePath(path)) return { ok: false, error: '无效的路径' };
       if (!path.trim()) return { ok: false, error: '无效的路径' };
       const active = getActive(connId);

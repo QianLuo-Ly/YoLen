@@ -32,7 +32,7 @@ src/
     ├── providers/ hooks/ utils/   # ThemeProvider · 通用 hooks · toast/format/persist/connectionStore
     ├── features/    #   业务模块，一模块一目录（注册见 features/index.ts 的 MODULES）
     │   ├── terminal/    #   SSH 终端 + SFTP + 端口转发 + parseLog 日志联动
-    │   ├── database/    #   11 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES 视图
+    │   ├── database/    #   12 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES/时序测量 视图
     │   ├── api-client/  #   HTTP/WS/SSE/Socket.IO/GraphQL + 压测 + 代码生成
     │   ├── mq/          #   RabbitMQ / Kafka / ActiveMQ
     │   ├── k8s/         #   ⚠️ 代码完整但未在 MODULES 登记（界面隐藏，1.0 收口）
@@ -282,13 +282,13 @@ ipcMain.handle(IpcChannels.XXX_YYY, async (event, name: string, port: number, ki
 
 > 只列「改代码前必须知道的分层」。**db 模块是模板，新模块对齐这个模式。**
 
-### db/（11 类型）
+### db/（12 类型）
 
 | 层 | 文件 | 职责 |
 |---|---|---|
 | 注册中心 | `index.ts` | 驱动管理 / 连接生命周期 / 凭据加解密安全通道（跨模块共用） |
 | 分发 | `meta.ts` / `ops.ts` | 元数据 / 执行 / 写操作的 IPC 薄分发（无业务逻辑，先过 validate） |
-| 连接 | `conn.ts` + `conn<Kind>.ts` × 9 | kind → 实现的分发（协议兼容走 `isMysqlFamily`）；每类一个建连/query 文件 |
+| 连接 | `conn.ts` + `conn<Kind>.ts` × 10 | kind → 实现的分发（协议兼容走 `isMysqlFamily`）；每类一个建连/query 文件 |
 | 生命周期 | `util.ts` · `tunnel.ts` · `queryRegistry.ts` | 连接池 / SSH 隧道 / 取消查询（依赖 electron） |
 | 纯函数 | `errors` / `serialize` / `sqlClassify` / `validate` / `import*` | **无 electron 依赖，全部可单测** |
 | 适配器 | `adapters/` | `base.ts`（接口+兜底，独立存放避免循环依赖）· `index.ts`（`Record` 编译期穷尽）· 每协议族一个 · `dialect.ts` |
@@ -300,9 +300,14 @@ ipcMain.handle(IpcChannels.XXX_YYY, async (event, name: string, port: number, ki
 `DB_KIND_CAPABILITIES` → ② `drivers/registry.ts` 的 `DB_DRIVERS` → ③ `connXxx.ts` + `conn.ts`
 分发（兼容则进 `MYSQL_FAMILY_KINDS`）→ ④ `adapters/xxx.ts` + `adapters/index.ts` 登记 →
 ⑤ 渲染层一般免改，确认 `DbBrandIcon` / `connectionString` 有覆盖。
+**新 family（非 SQL 方言）额外动**：`DbFamily` 联动 `CANCELABLE_DB_KINDS` /
+`DB_KIND_CAPABILITIES.canSqlConsole` 门控（见 db.test.ts 的族一致性断言）+ `ModuleContent.tsx`
+视图分发 + 专属视图组件（参照 InfluxDB 的 `MeasurementView`：Flux 结果转表后复用 `ResultTable`）。
 
 **测试**：同目录 `*.test.ts`；纯函数直接测、适配器用假连接测、SQLite 走真实引擎（sql.js）；
-**服务器型库无真实引擎回归**，改方言逻辑需谨慎。
+**服务器型库可用「真模块 + 本地 mock 服务器」做集成回归**（参照 connInflux.smoke.test.ts：
+vi.mock('electron') 只桩 app.getPath/safeStorage，把官方驱动包复制进临时 drivers 目录，
+即可在 vitest 内加载真实 connXxx.ts 打本地 HTTP mock——优于 ck-smoke.mjs 的手工契约复刻）。
 
 ### ssh/（原 1298 行按职责拆 5 个）
 

@@ -181,4 +181,17 @@ describe('splitSqlStatements（分号切分，感知引号与注释）', () => {
       'UPDATE t SET a = 1'
     ]);
   });
+  it('`#` 注释仅 MySQL 协议族生效；PostgreSQL 的 # 是异或运算符不得截断', () => {
+    // kind 省略保持旧行为（# 当注释；注释文本按 -- 同样约定保留在语句内）
+    expect(splitSqlStatements('SELECT 1 # c\n; SELECT 2')).toEqual(['SELECT 1 # c', 'SELECT 2']);
+    expect(splitSqlStatements('SELECT 1 # c\n; SELECT 2', 'mysql')).toEqual([
+      'SELECT 1 # c',
+      'SELECT 2'
+    ]);
+    // PG：# 是运算符，整条语句必须原样保留
+    expect(splitSqlStatements('SELECT a # b FROM t; SELECT 2', 'postgres')).toEqual([
+      'SELECT a # b FROM t',
+      'SELECT 2'
+    ]);
+  });
 });

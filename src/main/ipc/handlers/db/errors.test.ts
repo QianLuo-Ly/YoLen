@@ -47,6 +47,22 @@ describe('friendlyDbError 类型特化提示', () => {
     const msg = friendlyDbError(new Error('connect ECONNREFUSED 127.0.0.1:8030'), 'doris');
     expect(msg).toContain('FE 查询端口，默认 9030');
   });
+  it('InfluxDB 401 → Token 特化提示（优先于通用认证分支）', () => {
+    const err = Object.assign(new Error('unauthorized access'), { statusCode: 401 });
+    expect(friendlyDbError(err, 'influxdb')).toContain('API Token 无效或未提供');
+  });
+  it('InfluxDB 404 → org / 版本特化提示', () => {
+    const err = Object.assign(new Error('organization not found'), { statusCode: 404 });
+    expect(friendlyDbError(err, 'influxdb')).toContain('org（组织名）');
+  });
+  it('InfluxDB 403 → Token 权限提示', () => {
+    const err = Object.assign(new Error('insufficient permissions'), { statusCode: 403 });
+    expect(friendlyDbError(err, 'influxdb')).toContain('权限不足');
+  });
+  it('InfluxDB 连接被拒 → HTTP 端口提示', () => {
+    const msg = friendlyDbError(new Error('connect ECONNREFUSED 127.0.0.1:8086'), 'influxdb');
+    expect(msg).toContain('HTTP API 端口，默认 8086');
+  });
   it('端口提示不误伤其他类型（mysql 的 ECONNREFUSED 原样返回）', () => {
     expect(friendlyDbError(new Error('connect ECONNREFUSED 127.0.0.1:3306'), 'mysql')).toBe(
       'connect ECONNREFUSED 127.0.0.1:3306'

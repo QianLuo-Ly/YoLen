@@ -1,6 +1,6 @@
 import { app } from 'electron';
 import { existsSync, readdirSync, readFileSync } from 'fs';
-import { mkdir, rm, writeFile } from 'fs/promises';
+import { mkdir, rename, rm, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { Module, createRequire } from 'module';
 import { createHash, randomBytes } from 'crypto';
@@ -97,10 +97,15 @@ function installedVersionOf(name: string): string | null {
 
 /** 官方包是否已安装且版本满足范围 */
 function isSatisfied(name: string, range: string): boolean {
+  const loadSatisfied = (version: string): boolean =>
+    loadSemver().satisfies(version, range) &&
+    existsSync(join(nodeModulesDir(), name, 'package.json'));
+  // 会话缓存命中也要核对磁盘：安装中断留下的残缺目录（package.json 未写出）
+  // 会被误判为已安装，运行时报难懂的模块加载错误
   const cached = installedVersions.get(name);
-  if (cached && loadSemver().satisfies(cached, range)) return true;
+  if (cached && loadSatisfied(cached)) return true;
   const installed = installedVersionOf(name);
-  if (installed && loadSemver().satisfies(installed, range)) {
+  if (installed && loadSatisfied(installed)) {
     installedVersions.set(name, installed);
     return true;
   }
@@ -126,6 +131,8 @@ function getPackument(name: string): Promise<NpmPackument> {
       }
       return (await response.json()) as NpmPackument;
     })();
+    // 失败不缓存：一次网络抖动 / 限流不能让该包在会话内永远装不上
+    pending.catch(() => packumentCache.delete(name));
     packumentCache.set(name, pending);
   }
   return pending;
@@ -173,7 +180,7 @@ async function fetchTarball(url: string): Promise<Buffer> {
   }
 }
 
-/** 下载并解压单个官方包到 node_modules/<name>（覆盖式安装，先清残留） */
+/** 下载并解压单个官方包到 node_modules/<name>（覆盖式安装；解压到临时目录成功后原子替换） */
 async function installOne(packument: NpmPackument, meta: NpmVersionMeta): Promise<void> {
   if (!meta.dist?.tarball) {
     throw new Error(`官方包 ${packument.name}@${meta.version} 缺少下载地址`);
@@ -182,16 +189,23 @@ async function installOne(packument: NpmPackument, meta: NpmVersionMeta): Promis
   assertHttpsUrl(meta.dist.tarball, '驱动包下载');
   const buffer = await fetchTarball(meta.dist.tarball);
   verifyIntegrity(buffer, meta.dist.integrity);
+  // 解压到临时目录，成功后整体替换目标目录：中途失败（进程被杀 / tar 抛错）
+  // 不再留下半截目标目录，旧版本安装保持完好
   const target = join(nodeModulesDir(), packument.name);
-  await rm(target, { recursive: true, force: true });
-  await mkdir(target, { recursive: true });
+  const staging = `${target}.staging-${randomBytes(6).toString('hex')}`;
+  await mkdir(staging, { recursive: true });
   // tarball 顶层为 package/，strip 1 去掉；临时文件承载 tar 流（tar.x 类型仅支持 file 路径）
   // tar 延迟加载：仅实际解压驱动包时才 require（不随主进程启动加载）
   const tar = lazyRequire<typeof import('tar')>('tar');
   const tmpFile = join(tmpdir(), `yolen-driver-${randomBytes(8).toString('hex')}.tgz`);
   await writeFile(tmpFile, buffer);
   try {
-    await tar.x({ file: tmpFile, cwd: target, strip: 1 });
+    await tar.x({ file: tmpFile, cwd: staging, strip: 1 });
+    await rm(target, { recursive: true, force: true });
+    await rename(staging, target);
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
   } finally {
     await rm(tmpFile, { force: true });
   }

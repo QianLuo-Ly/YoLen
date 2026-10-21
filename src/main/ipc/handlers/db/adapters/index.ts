@@ -4,6 +4,7 @@ import { postgresAdapter } from './postgres';
 import { oracleAdapter } from './oracle';
 import { mssqlAdapter } from './mssql';
 import { clickhouseAdapter } from './clickhouse';
+import { influxdbAdapter } from './influxdb';
 import { sqliteAdapter } from './sqlite';
 import { BASE_ADAPTER, type DbMetaAdapter } from './base';
 
@@ -38,6 +39,7 @@ const ADAPTERS: Record<DbKind, DbMetaAdapter> = {
   oracle: oracleAdapter,
   mssql: mssqlAdapter,
   clickhouse: clickhouseAdapter,
+  influxdb: influxdbAdapter,
   sqlite: sqliteAdapter,
   redis: redisAdapter,
   mongodb: mongodbAdapter,

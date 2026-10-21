@@ -54,7 +54,9 @@ function isStr(value: unknown): value is string {
 }
 
 function isPort(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 65535;
+  // 与主进程 ssh/validate.ts 的端点校验对齐：整数且 1-65535（0 端口连接必然失败，
+  // 之前 >=0 放行 0，坏条目落盘后只报一句笼统的「无效的连接配置」）
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535;
 }
 
 /** 可选字符串字段：缺失（undefined）合法，存在则必须是字符串 */
@@ -70,13 +72,21 @@ function isKeyValuePairs(value: unknown): boolean {
   );
 }
 
+/** 非空字符串（host/user 这类连接必需字段；空串连接必然失败，导入时就该拒收） */
+function isNonEmptyStr(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** SSH 端口公钥策略白名单（与主进程 HOST_KEY_POLICIES 对齐，未设置合法 = accept-new） */
+const SSH_HOST_KEY_POLICIES: ReadonlySet<string> = new Set(['accept-new', 'off']);
+
 /** SSH 跳板机配置（存在时逐字段校验；`jump` 内层缺失凭据是允许的，导入后再补填） */
 function isSshJump(value: unknown): boolean {
   if (!isRecord(value)) return false;
   return (
-    isStr(value.host) &&
+    isNonEmptyStr(value.host) &&
     isPort(value.port) &&
-    isStr(value.user) &&
+    isNonEmptyStr(value.user) &&
     (value.authType === 'password' || value.authType === 'privateKey') &&
     isOptionalStr(value.password) &&
     isOptionalStr(value.privateKey)
@@ -117,11 +127,22 @@ export function isMqConnectionConfig(value: unknown): value is MqConnectionConfi
 /** SSH 连接：`authType` 决定用密码还是私钥，非法值会让连接逻辑两头都不匹配 */
 export function isSshConnectionConfig(value: unknown): value is SshConnectionConfig {
   if (!isRecord(value)) return false;
-  if (!isStr(value.id)) return false;
-  if (!isStr(value.name) || !isStr(value.host) || !isStr(value.user)) return false;
+  if (!isStr(value.id) || !isStr(value.name)) return false;
+  // host/user/port 与主进程 isValidEndpoint 对齐：导入时就把必然连接失败的条目拒收，
+  // 不让坏条目落盘后只在连接时报一句笼统错误
+  if (!isNonEmptyStr(value.host) || !isNonEmptyStr(value.user)) return false;
   if (!isPort(value.port)) return false;
   if (value.authType !== 'password' && value.authType !== 'privateKey') return false;
   if (!isOptionalStr(value.password) || !isOptionalStr(value.privateKey)) return false;
+  // hostKeyPolicy / autoReconnect：与主进程 isValidSshConfig 同规则（未设置合法，设置须合法值）
+  if (
+    value.hostKeyPolicy !== undefined &&
+    value.hostKeyPolicy !== null &&
+    !SSH_HOST_KEY_POLICIES.has(String(value.hostKeyPolicy))
+  ) {
+    return false;
+  }
+  if (value.autoReconnect !== undefined && typeof value.autoReconnect !== 'boolean') return false;
   if (value.jump !== undefined && !isSshJump(value.jump)) return false;
   return true;
 }

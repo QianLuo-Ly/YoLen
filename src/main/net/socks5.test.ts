@@ -169,11 +169,7 @@ function socksConnect(socksPort: number, host: string, port: number): Promise<ne
         const portBuf = Buffer.alloc(2);
         portBuf.writeUInt16BE(port);
         socket.write(
-          Buffer.concat([
-            Buffer.from([0x05, 0x01, 0x00, 0x03, hostBuf.length]),
-            hostBuf,
-            portBuf
-          ])
+          Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, hostBuf.length]), hostBuf, portBuf])
         );
       }
       if (stage === 1) {

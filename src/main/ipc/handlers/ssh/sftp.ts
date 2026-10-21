@@ -1,5 +1,6 @@
 import { dialog } from 'electron';
 import { basename } from 'path';
+import { unlink } from 'fs/promises';
 import type { SFTPWrapper } from 'ssh2';
 import { joinRemotePath } from '@shared/utils';
 import type { SftpItem, SftpProgress } from '@shared/types';
@@ -11,6 +12,12 @@ import { reportProgress, withTimeout, type ActiveSsh } from './runtime';
  * 传输过程（进度节流 / 无活动超时 / 覆盖确认）自成一套，与 IPC 参数校验无关。
  */
 
+/** 上传结果：逐文件容错（单个失败不中止整批），failed 携带失败清单给 UI */
+export interface SftpUploadResult {
+  uploaded: number;
+  failed: Array<{ name: string; error: string }>;
+}
+
 /** 获取（惰性建立）SFTP 通道；并发操作共用同一次建立（缓存 in-flight promise，
  *  避免每次操作各自开一条 sftp 通道；失败清缓存，下次操作可重试） */
 export function getSftp(active: ActiveSsh): Promise<SFTPWrapper> {
@@ -21,6 +28,11 @@ export function getSftp(active: ActiveSsh): Promise<SFTPWrapper> {
         new Promise<SFTPWrapper>((resolve, reject) => {
           active.client.sftp((err, sftp) => {
             if (err) return reject(err);
+            // 通道可能被服务端单独关闭（底层 client 仍活着）：缓存里的死通道
+            // 会让后续所有操作持续失败，必须失效缓存以便下次重建
+            sftp.once('close', () => {
+              if (active.sftp === sftp) active.sftp = undefined;
+            });
             active.sftp = sftp;
             resolve(sftp);
           });
@@ -107,53 +119,69 @@ export async function confirmOverwrite(conflicts: string[]): Promise<boolean> {
 /**
  * 上传一批本地文件到远程目录（fastPut 逐文件，进度按块上报）。
  * 对话框选择 + 拖拽直传共用此实现。
+ *
+ * 健壮性：单个文件失败不中止整批（此前第 N 个 reject 会丢掉整批的已完成计数）；
+ * 传输写入临时名，成功后 rename 到目标名——中断不留半截目标文件
+ * （fastPut 'w' 模式会先截断原文件，失败残留等于把原文件破坏掉）。
  */
 export async function uploadLocalPaths(
   active: ActiveSsh,
   connId: string,
   remoteDir: string,
   localPaths: string[]
-): Promise<number> {
+): Promise<SftpUploadResult> {
   const sftp = await getSftp(active);
-  let uploaded = 0;
+  const result: SftpUploadResult = { uploaded: 0, failed: [] };
   for (const localPath of localPaths) {
-    const remotePath = joinRemotePath(remoteDir || '/', basename(localPath));
+    const name = basename(localPath);
+    const remotePath = joinRemotePath(remoteDir || '/', name);
+    const partPath = `${remotePath}.yolen-part`;
     // 进度事件：fastPut 的 step 回调按传输块上报（transferred/chunk/total）
     const onProgress: SftpProgress = {
       kind: 'upload',
-      fileName: basename(localPath),
+      fileName: name,
       transferred: 0,
       total: 0
     };
-    // 无活动超时：step 有进度即重置计时（慢速大文件传输不被 30s 固定超时误杀）
-    await withTimeout(
-      (notifyActivity) =>
-        new Promise<void>((resolve, reject) => {
-          sftp.fastPut(
-            localPath,
-            remotePath,
-            {
-              step: (totalTransferred, _chunk, fsize) => {
-                notifyActivity();
-                onProgress.transferred = totalTransferred;
-                onProgress.total = fsize;
-                reportProgress(active.target, connId, onProgress);
+    try {
+      // 无活动超时：step 有进度即重置计时（慢速大文件传输不被 30s 固定超时误杀）
+      await withTimeout(
+        (notifyActivity) =>
+          new Promise<void>((resolve, reject) => {
+            sftp.fastPut(
+              localPath,
+              partPath,
+              {
+                step: (totalTransferred, _chunk, fsize) => {
+                  notifyActivity();
+                  onProgress.transferred = totalTransferred;
+                  onProgress.total = fsize;
+                  reportProgress(active.target, connId, onProgress);
+                }
+              },
+              (err) => {
+                if (err) return reject(err);
+                // 收尾帧：完成后强制补发（100% 必达，节流窗口内也不会丢，UI 进度条走完）
+                if (onProgress.total > 0) onProgress.transferred = onProgress.total;
+                reportProgress(active.target, connId, onProgress, true);
+                resolve();
               }
-            },
-            (err) => {
-              if (err) return reject(err);
-              // 收尾帧：完成后强制补发（100% 必达，节流窗口内也不会丢，UI 进度条走完）
-              if (onProgress.total > 0) onProgress.transferred = onProgress.total;
-              reportProgress(active.target, connId, onProgress, true);
-              resolve();
-            }
-          );
-        }),
-      `上传 ${basename(localPath)}`
-    );
-    uploaded += 1;
+            );
+          }),
+        `上传 ${name}`
+      );
+      // SFTP rename 目标已存在时报错：覆盖语义（已过用户确认）先删后改
+      await new Promise<void>((resolve) => sftp.unlink(remotePath, () => resolve()));
+      await new Promise<void>((resolve, reject) =>
+        sftp.rename(partPath, remotePath, (err) => (err ? reject(err) : resolve()))
+      );
+      result.uploaded += 1;
+    } catch (error) {
+      await new Promise<void>((resolve) => sftp.unlink(partPath, () => resolve()));
+      result.failed.push({ name, error: error instanceof Error ? error.message : String(error) });
+    }
   }
-  return uploaded;
+  return result;
 }
 
 /** 下载远程文件到已选定的本地路径（进度与上传对称：按块上报 + 收尾帧强制补发） */
@@ -173,29 +201,35 @@ export async function downloadToLocal(
     total: 0
   };
   // 无活动超时：step 有进度即重置计时（慢速大文件传输不被 30s 固定超时误杀）
-  await withTimeout(
-    (notifyActivity) =>
-      new Promise<void>((resolve, reject) => {
-        sftp.fastGet(
-          remotePath,
-          localPath,
-          {
-            step: (totalTransferred, _chunk, fsize) => {
-              notifyActivity();
-              onProgress.transferred = totalTransferred;
-              onProgress.total = fsize;
-              reportProgress(active.target, connId, onProgress);
+  try {
+    await withTimeout(
+      (notifyActivity) =>
+        new Promise<void>((resolve, reject) => {
+          sftp.fastGet(
+            remotePath,
+            localPath,
+            {
+              step: (totalTransferred, _chunk, fsize) => {
+                notifyActivity();
+                onProgress.transferred = totalTransferred;
+                onProgress.total = fsize;
+                reportProgress(active.target, connId, onProgress);
+              }
+            },
+            (err) => {
+              if (err) return reject(err);
+              // 收尾帧：完成后强制补发（100% 必达，节流窗口内也不会丢，UI 进度条走完）
+              if (onProgress.total > 0) onProgress.transferred = onProgress.total;
+              reportProgress(active.target, connId, onProgress, true);
+              resolve();
             }
-          },
-          (err) => {
-            if (err) return reject(err);
-            // 收尾帧：完成后强制补发（100% 必达，节流窗口内也不会丢，UI 进度条走完）
-            if (onProgress.total > 0) onProgress.transferred = onProgress.total;
-            reportProgress(active.target, connId, onProgress, true);
-            resolve();
-          }
-        );
-      }),
-    `下载 ${fileName}`
-  );
+          );
+        }),
+      `下载 ${fileName}`
+    );
+  } catch (error) {
+    // 清理本地半截文件：不删的话与完整下载无法区分，用户会误当成有效数据
+    await unlink(localPath).catch(() => undefined);
+    throw error;
+  }
 }

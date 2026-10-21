@@ -13,6 +13,8 @@ import redisLogo from '@/assets/db-logos/redis.svg';
 import redisDarkLogo from '@/assets/db-logos/redis_dark.svg';
 import mongoLogo from '@/assets/db-logos/mongoDB.svg';
 import clickHouseLogo from '@/assets/db-logos/clickHouse.svg';
+import influxDbLogo from '@/assets/db-logos/influxDB.svg';
+import influxDbDarkLogo from '@/assets/db-logos/influxDB_dark.svg';
 import sqliteLogo from '@/assets/db-logos/sqlite.svg';
 import sqliteDarkLogo from '@/assets/db-logos/sqlite_dark.svg';
 import oracleLogo from '@/assets/db-logos/oracle.svg';
@@ -36,16 +38,18 @@ const LOGOS: Record<DbKind, string> = {
   mongodb: mongoLogo,
   es: elasticLogo,
   clickhouse: clickHouseLogo,
+  influxdb: influxDbLogo,
   sqlite: sqliteLogo
 };
 
-/** 深色主题变体（仅 mysql / mariadb / postgresql / redis / sqlite 有 _dark 图标，其余固定品牌色两种主题通用） */
+/** 深色主题变体（仅 mysql / mariadb / postgresql / redis / sqlite / influxdb 有 _dark 图标，其余固定品牌色两种主题通用） */
 const DARK_LOGOS: Partial<Record<DbKind, string>> = {
   mysql: mysqlDarkLogo,
   mariadb: mariadbDarkLogo,
   postgres: postgresqlDarkLogo,
   redis: redisDarkLogo,
-  sqlite: sqliteDarkLogo
+  sqlite: sqliteDarkLogo,
+  influxdb: influxDbDarkLogo
 };
 
 interface Props {

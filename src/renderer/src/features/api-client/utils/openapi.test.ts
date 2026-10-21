@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  loadDocument,
-  parseOpenApiText,
-  resolvePointer,
-  type ParsedOperation
-} from './openapi';
+import { loadDocument, parseOpenApiText, resolvePointer, type ParsedOperation } from './openapi';
 
 /** 在结果里按 method + path 片段找 operation */
 function find(opts: ParsedOperation[] | undefined, method: string, urlPart: string) {
@@ -38,7 +33,9 @@ describe('parseOpenApiText - OpenAPI 3.0 JSON', () => {
     servers: [{ url: 'https://api.petstore.com/v1/' }],
     components: {
       securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } },
-      parameters: { PetId: { name: 'petId', in: 'path', required: true, schema: { type: 'string' } } },
+      parameters: {
+        PetId: { name: 'petId', in: 'path', required: true, schema: { type: 'string' } }
+      },
       schemas: {
         Pet: {
           type: 'object',
@@ -184,7 +181,9 @@ definitions:
 
   it('解析成功并拼装 2.0 base URL', () => {
     expect(result.ok).toBe(true);
-    expect(find(result.operations, 'GET', '/users/')?.url).toBe('https://api.v2.com/api/users/{{id}}');
+    expect(find(result.operations, 'GET', '/users/')?.url).toBe(
+      'https://api.v2.com/api/users/{{id}}'
+    );
   });
 
   it('2.0 query 参数与 body 参数正确映射', () => {

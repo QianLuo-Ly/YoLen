@@ -16,13 +16,23 @@ function response(over: Partial<ApiResponseResult> = {}): ApiResponseResult {
 }
 
 function rule(over: Partial<ApiExtractRule>): ApiExtractRule {
-  return { id: 'r1', source: 'body', path: 'data.user.id', variable: 'uid', enabled: true, ...over };
+  return {
+    id: 'r1',
+    source: 'body',
+    path: 'data.user.id',
+    variable: 'uid',
+    enabled: true,
+    ...over
+  };
 }
 
 describe('resolveExtractValues', () => {
   it('body 点号路径取值（含数组下标）', () => {
     const out = resolveExtractValues(
-      [rule({ path: 'data.user.id', variable: 'uid' }), rule({ id: 'r2', path: 'items.1.name', variable: 'n' })],
+      [
+        rule({ path: 'data.user.id', variable: 'uid' }),
+        rule({ id: 'r2', path: 'items.1.name', variable: 'n' })
+      ],
       response()
     );
     expect(out).toEqual([
@@ -32,7 +42,10 @@ describe('resolveExtractValues', () => {
   });
 
   it('header 提取大小写不敏感', () => {
-    const out = resolveExtractValues([rule({ source: 'header', path: 'x-token', variable: 'token' })], response());
+    const out = resolveExtractValues(
+      [rule({ source: 'header', path: 'x-token', variable: 'token' })],
+      response()
+    );
     expect(out).toEqual([{ key: 'token', value: 'tok_123' }]);
   });
 
@@ -43,7 +56,10 @@ describe('resolveExtractValues', () => {
 
   it('未命中的路径 / 头被跳过（不用空值覆盖）', () => {
     const out = resolveExtractValues(
-      [rule({ path: 'data.missing', variable: 'x' }), rule({ id: 'r2', source: 'header', path: 'nope', variable: 'y' })],
+      [
+        rule({ path: 'data.missing', variable: 'x' }),
+        rule({ id: 'r2', source: 'header', path: 'nope', variable: 'y' })
+      ],
       response()
     );
     expect(out).toEqual([]);
@@ -63,7 +79,10 @@ describe('resolveExtractValues', () => {
 
   it('响应体非 JSON 时 body 规则跳过，header 仍可用', () => {
     const out = resolveExtractValues(
-      [rule({ path: 'a.b', variable: 'x' }), rule({ id: 'r2', source: 'header', path: 'x-token', variable: 't' })],
+      [
+        rule({ path: 'a.b', variable: 'x' }),
+        rule({ id: 'r2', source: 'header', path: 'x-token', variable: 't' })
+      ],
       response({ bodyText: 'not json' })
     );
     expect(out).toEqual([{ key: 't', value: 'tok_123' }]);

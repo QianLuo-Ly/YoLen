@@ -415,13 +415,13 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
       const a = kafka.admin();
       await a.connect();
       try {
-      const { groups } = await a.listGroups();
-      const overviews = new Map(groups.map((g) => [g.groupId, g]));
-      const limit = Math.max(max, 0);
-      const ids = groups.slice(0, limit).map((g) => g.groupId);
-      // 截断如实上报：被截掉的部分 UI 必须能提示用户，否则会把它当成消费组全集
-      const truncated = groups.length > limit;
-      if (ids.length === 0) return { groups: [], truncated: false };
+        const { groups } = await a.listGroups();
+        const overviews = new Map(groups.map((g) => [g.groupId, g]));
+        const limit = Math.max(max, 0);
+        const ids = groups.slice(0, limit).map((g) => g.groupId);
+        // 截断如实上报：被截掉的部分 UI 必须能提示用户，否则会把它当成消费组全集
+        const truncated = groups.length > limit;
+        if (ids.length === 0) return { groups: [], truncated: false };
         const byId = new Map((await describeGroupsBatched(a, ids)).map((d) => [d.groupId, d]));
         const result: MqConsumerGroup[] = ids.map((groupId) => {
           const desc = byId.get(groupId);

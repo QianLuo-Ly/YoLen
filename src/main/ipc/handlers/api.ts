@@ -17,8 +17,8 @@ import {
   applySetCookieHeaders,
   buildCookieHeader,
   loadCookieStore,
+  mergeAndSaveRedirectCookies,
   mergeCookieHeader,
-  saveCookieStore,
   selectCookiesForUrl,
   type StoredCookie
 } from './apiCookies';
@@ -89,6 +89,8 @@ interface CookieContext {
   origin: string;
   /** 内存 cookie 表（收到 Set-Cookie 后同步更新，保证下一跳可回填） */
   jar: StoredCookie[];
+  /** 请求链路上逐跳收到的 Set-Cookie（url + 原始头），落盘时重放到最新持久化状态 */
+  hops: Array<{ url: string; headers: string[] }>;
   /** 是否有 Set-Cookie 写入（决定是否落盘，避免无谓写放大） */
   dirty: boolean;
 }
@@ -142,6 +144,12 @@ function buildBody(body: ApiRequestData['body']): string | undefined {
   if (body.type === 'none' || !body.content) return undefined;
   // 原样发送（JSON 也按原文，非法 JSON 同样透传）
   return body.content;
+}
+
+/** GET/HEAD 按规范不允许携带请求体：undici 会直接抛 TypeError，用户把 POST 改成 GET 后 body 面板内容残留是常见操作 */
+function bodyAllowedForMethod(method: string): boolean {
+  const m = method.toUpperCase();
+  return m !== 'GET' && m !== 'HEAD';
 }
 
 /** 两个 URL 是否同源（协议 + 主机 + 端口） */
@@ -205,6 +213,7 @@ async function fetchFollowingRedirects(
   const setCookies = readSetCookieHeaders(response);
   if (setCookies.length > 0) {
     ctx.jar = applySetCookieHeaders(ctx.jar, setCookies, url.toString(), Date.now());
+    ctx.hops.push({ url: url.toString(), headers: setCookies });
     ctx.dirty = true;
   }
 
@@ -300,13 +309,14 @@ export async function sendApiRequest(data: unknown): Promise<ApiResponseResult> 
     const manualCookie = extractHeader(headers, 'cookie');
     // 认证配置 → 注入 Authorization 头 / 查询参数（记录注入的凭据头，跨域跳转时剥离）
     const injectedKeys = applyAuth(url, headers, request.auth);
-    const body = buildBody(request.body);
+    const body = bodyAllowedForMethod(request.method) ? buildBody(request.body) : undefined;
 
     // Cookie jar：按域存储、发送前回填、收到 Set-Cookie 后写回（含所有重定向跳）
     const ctx: CookieContext = {
       manual: manualCookie,
       origin: url.origin,
       jar: await loadCookieStore(),
+      hops: [],
       dirty: false
     };
     const { response, redirectCount } = await fetchFollowingRedirects(
@@ -315,10 +325,12 @@ export async function sendApiRequest(data: unknown): Promise<ApiResponseResult> 
       injectedKeys,
       ctx
     );
-    // 仅有 Set-Cookie 变更时才落盘（避免每次请求都触发一次磁盘写入）
+    // 仅有 Set-Cookie 变更时才落盘（避免每次请求都触发一次磁盘写入）。
+    // 必须走串行合并（重放到最新持久化状态）：并发请求各自持有内存 jar 快照，
+    // 直接整体 saveCookieStore 会 last-writer-wins 丢掉对方写入的 cookie
     if (ctx.dirty) {
       try {
-        await saveCookieStore(ctx.jar);
+        await mergeAndSaveRedirectCookies(ctx.hops);
       } catch (error) {
         // cookie 落盘失败不影响本次请求结果，仅记录日志
         console.error('[api] Cookie jar 落盘失败:', messageOf(error));
@@ -442,8 +454,14 @@ export async function importApiRequest(): Promise<ApiImportResult> {
     properties: ['openFile']
   });
   if (canceled || !filePaths[0]) return { ok: false };
+  const filePath = filePaths[0];
   try {
-    const text = await fs.readFile(filePaths[0], 'utf-8');
+    // 大小上限与 OpenAPI 导入一致：请求 JSON 虽小，也要防误选大文件打爆主进程
+    const stat = await fs.stat(filePath);
+    if (stat.size > MAX_TEXT_FILE_BYTES) {
+      return { ok: false, error: `文件过大（上限 ${MAX_TEXT_FILE_BYTES / 1024 / 1024}MB）` };
+    }
+    const text = await fs.readFile(filePath, 'utf-8');
     const data = JSON.parse(text) as ApiRequestItem;
     // 结构校验：id/name/url 必须为字符串，kind 必须是已知类型；其余字段（headers/params/body 等）
     // 由渲染层 withRequestDefaults 补全，此处只防「根本不是请求文件」与超长输入

@@ -208,9 +208,15 @@ export async function proxyFetch(input: string | URL, init?: ProxyFetchInit): Pr
   return fetch(input, { ...rest, dispatcher });
 }
 
-/** 失效配置与 agent 缓存（配置变更时调用） */
+/** 失效配置与 agent 缓存（配置变更或关闭代理时调用） */
 export function invalidateProxyCache(): void {
   configCache = null;
+  // 关闭代理时旧 agent（keepAlive 连接池）必须关闭：agentFor 只在「启用代理且配置变化」时被调，
+  // 不清理的话关掉开关后空闲 socket 句柄会常驻到进程退出
+  if (agentCache) {
+    void agentCache.agent.close().catch(() => undefined);
+    agentCache = null;
+  }
 }
 
 /** 连通性测试目标：npm registry 的 ping 端点（全球可达、响应极小、无需鉴权，且与应用其它出网目标同源） */

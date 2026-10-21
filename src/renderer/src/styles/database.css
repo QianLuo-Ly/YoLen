@@ -178,12 +178,11 @@
   margin-bottom: 8px;
 }
 
-/* 数据库类型网格选择（新建/编辑连接弹窗）：一行 4 个，11 种类型 → 3 行 */
+/* 数据库类型网格卡片（类型下拉的分组网格面板复用）：一行 4 个，logo + 名称 */
 .kind-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  margin-bottom: 14px;
 }
 
 .kind-grid-item {
@@ -230,13 +229,14 @@
    是否展示 SSH 隧道…），若高度随内容变化，弹窗会一跳一跳。
    因此给弹窗定死高度，底部按钮吸附常驻。
 
-   高度取值依据实测（680px 宽、短字段两两一行时）：MySQL 整窗自然高度 651px，
-   带 SSL 开关的类型（MySQL/PG/ClickHouse 等）再多一行约 46px → 697px，
-   取 760 保证「未勾选 SSL」的常见类型整窗放下、SSL 行不被按钮栏截断；
-   勾选 SSL 展开证书区后（自然高度约 912px）靠内部滚动兜底，
-   滚动条本身隐藏（见下），由按钮栏上方的投影提示下方还有内容。 */
+   高度取值依据实测（680px 宽、短字段两两一行时）：类型选择收起为一行下拉
+   （点击展开悬浮分组面板，不占布局空间），MySQL 整窗自然高度约 551px，
+   带 SSL 开关的类型（MySQL/PG/ClickHouse 等）再多一行约 46px → 597px，
+   取 660 保证「未勾选 SSL」的常见类型整窗放下、SSL 行不被按钮栏截断；
+   勾选 SSL 展开证书区后靠内部滚动兜底，滚动条本身隐藏（见下），
+   由按钮栏上方的投影提示下方还有内容。 */
 .db-conn-modal {
-  height: min(760px, calc(100vh - 96px));
+  height: min(660px, calc(100vh - 96px));
 }
 
 .db-conn-modal .modal-body {
@@ -325,8 +325,17 @@
 
 .kind-select {
   position: relative;
-  flex: 1;
+  /* ❌ 不写 flex:1：本组件可能作为纵向 flex 容器（modal-body）的直接子元素，
+     flex-grow 会纵向吃满剩余空间，把下拉下方的表单推走、菜单定位也随之错位。
+     宽度在纵向容器里靠 align-items:stretch 天然拉满，无需 grow。 */
+  flex: 0 1 auto;
   min-width: 0;
+}
+
+/* 与其他控件同排的横向行内（如驱动状态行）才显式横向撑满 */
+.kind-select-row .kind-select,
+.setting-field .kind-select {
+  flex: 1;
 }
 
 .kind-select-trigger {
@@ -335,7 +344,8 @@
   gap: 8px;
   width: 100%;
   padding: 7px 12px;
-  border: 1px solid var(--border);
+  /* 常驻 accent 调描边：与普通输入框区分，一眼看出这是可点的下拉 */
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   border-radius: var(--radius-sm);
   background: var(--bg-app);
   color: var(--fg-bright);
@@ -381,7 +391,8 @@
   right: 0;
   z-index: var(--z-toolbar);
   padding: 4px;
-  border: 1px solid var(--border);
+  /* 面板边框与触发框同款 accent 调描边：暗色下灰边几乎隐形，看不出展开范围 */
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-md);
@@ -434,6 +445,30 @@
   margin-left: auto;
   font-size: 11px;
   color: var(--fg-dim);
+}
+
+/* 类型下拉的分组网格面板（数据库类型）：组头标签 + 每组一行 4 个卡片 */
+.kind-select-grid-group + .kind-select-grid-group {
+  margin-top: 8px;
+}
+
+.kind-select-grid-label {
+  padding: 2px 2px 4px;
+  font-size: 11px;
+  color: var(--fg-dim);
+  user-select: none;
+  pointer-events: none;
+}
+
+.kind-select-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.kind-select-grid .kind-grid-item {
+  padding: 6px 8px;
+  font-size: 12px;
 }
 
 /* 驱动下载区（新建连接弹窗） */
@@ -1170,6 +1205,14 @@
   color: var(--fg);
 }
 
+/* 结果元信息右侧：行数 + 导出按钮（按钮自带尺寸，与文字基线对齐） */
+.sql-result-meta-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 /* ===== SQL 控制台（DataGrip Console） ===== */
 .sql-console {
   flex: 1;
@@ -1639,6 +1682,17 @@
 
 [data-theme='light'] .db-kind-badge.db-kind--clickhouse {
   color: #8a6d00;
+}
+
+/* InfluxDB：官方品牌蓝（#22ADF6），深色主题提亮、浅色主题压暗保证可读 */
+.db-kind-badge.db-kind--influxdb {
+  color: #38bdf8;
+  background: rgba(34, 173, 246, 0.14);
+  border: 1px solid rgba(34, 173, 246, 0.45);
+}
+
+[data-theme='light'] .db-kind-badge.db-kind--influxdb {
+  color: #0369a1;
 }
 
 /* 表注释：小字弱化，与表名隔开 */

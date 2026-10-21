@@ -77,15 +77,23 @@ export function SftpPanel({ connId }: Props) {
     setItems(list);
   }, []);
 
-  /** 按钮触发的加载（含 loading 状态） */
+  /** 按钮触发的加载（含 loading 状态）；seq 守卫：慢请求后到不得覆盖新目录 */
+  const loadSeqRef = useRef(0);
   const loadDir = useCallback(
     (dir: string) => {
+      const seq = ++loadSeqRef.current;
       setLoading(true);
       setError(null);
       void fetchList(dir)
-        .then((list) => applyList(dir, list))
-        .catch((e) => setError(messageOf(e)))
-        .finally(() => setLoading(false));
+        .then((list) => {
+          if (seq === loadSeqRef.current) applyList(dir, list);
+        })
+        .catch((e) => {
+          if (seq === loadSeqRef.current) setError(messageOf(e));
+        })
+        .finally(() => {
+          if (seq === loadSeqRef.current) setLoading(false);
+        });
     },
     [fetchList, applyList]
   );
@@ -149,8 +157,20 @@ export function SftpPanel({ connId }: Props) {
     run(async () => {
       const res = await window.yolen.sftpUpload(connId, path);
       if (!res.ok) throw new Error(res.error ?? '上传失败');
+      const { uploaded = 0, failed = [] } = res.data ?? { uploaded: 0, failed: [] };
+      // 逐文件容错：部分失败时给出清单（整批 toast 由 run 统一展示，这里覆盖为更精确的信息）
+      if (failed.length > 0) {
+        showToast(
+          `上传完成 ${uploaded} 个，失败 ${failed.length} 个：${failed
+            .slice(0, 3)
+            .map((f) => f.name)
+            .join('、')}${failed.length > 3 ? ' 等' : ''}`,
+          'error'
+        );
+        return false;
+      }
       // uploaded=0：用户取消了文件选择，或在同名覆盖确认里选了「取消」——不提示成功
-      return (res.data?.uploaded ?? 0) > 0;
+      return uploaded > 0;
     }, '上传完成');
 
   const handleDownload = (item: SftpItem) =>
@@ -285,6 +305,19 @@ export function SftpPanel({ connId }: Props) {
       async () => {
         const res = await window.yolen.sftpUploadPaths(connId, path, paths);
         if (!res.ok) throw new Error(res.error ?? '上传失败');
+        const failed = res.data?.failed ?? [];
+        const uploaded = res.data?.uploaded ?? 0;
+        if (failed.length > 0) {
+          showToast(
+            `上传完成 ${uploaded} 个，失败 ${failed.length} 个：${failed
+              .slice(0, 3)
+              .map((f) => f.name)
+              .join('、')}${failed.length > 3 ? ' 等' : ''}`,
+            'error'
+          );
+          return false;
+        }
+        return uploaded > 0;
       },
       `已上传 ${paths.length} 个文件${skippedDirs > 0 ? `（跳过 ${skippedDirs} 个目录）` : ''}`
     );

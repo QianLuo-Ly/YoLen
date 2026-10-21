@@ -48,7 +48,11 @@ export const SQLITE_IMPORT_ROWS_MAX = 5_000;
 const IMPORT_MODES = new Set(['append', 'truncate']);
 
 /** 可选字符串参数校验（undefined / null / 空串合法；默认上限为本模块的普通字符串 1MB） */
-export function checkOptionalString(value: unknown, field: string, max = STRING_MAX): string | null {
+export function checkOptionalString(
+  value: unknown,
+  field: string,
+  max = STRING_MAX
+): string | null {
   return optionalString(value, field, max);
 }
 

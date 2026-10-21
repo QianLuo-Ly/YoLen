@@ -101,4 +101,15 @@ export function installIpcTrustGuard(): void {
       return (listener as (...a: unknown[]) => unknown)(event, ...args);
     });
   }) as typeof ipcMain.handle;
+  // handleOnce 同样包装：守卫只盖 handle 会留一个「一次性通道」绕过面。
+  // 新增 ipcMain 注册 API（如未来的 on/handleListener）必须同步在此包装
+  const rawHandleOnce = ipcMain.handleOnce.bind(ipcMain);
+  ipcMain.handleOnce = ((channel: string, listener: (...args: unknown[]) => unknown) => {
+    rawHandleOnce(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
+      if (!isTrustedSender(event)) {
+        throw new Error('IPC 调用来源不可信');
+      }
+      return (listener as (...a: unknown[]) => unknown)(event, ...args);
+    });
+  }) as typeof ipcMain.handleOnce;
 }

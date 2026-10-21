@@ -33,8 +33,7 @@ export function ScriptsEditor({ preScript, postScript, onPreChange, onPostChange
         />
       </div>
       <p className="script-hint">
-        脚本在隔离沙箱中执行（无 require / process，2 秒超时）；变量可被后续请求以
-        {' '}
+        脚本在隔离沙箱中执行（无 require / process，2 秒超时）；变量可被后续请求以{' '}
         <code>{'{{变量名}}'}</code> 引用。
       </p>
     </div>

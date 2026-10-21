@@ -20,6 +20,7 @@ import { useRowEditing } from '../../hooks/useRowEditing';
 import { useTableFilter } from '../../hooks/useTableFilter';
 import { createAndOpenApiRequest } from '@/features/api-client/index';
 import { TABLE_COMMENT_EVENT } from '@/features/types';
+import { tableNodeId } from '../../dbTree';
 import { ensureConnected, loadConnection } from '../../store';
 import { useQueryCancel } from '../../hooks/useQueryCancel';
 import { showToast } from '@/utils/toast';
@@ -184,6 +185,9 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         setError(res.ok || res.cancelled ? null : (res.error ?? '查询失败'));
         setHasMore(res.ok && res.rows.length > TABLE_PAGE_SIZE);
         setOffset(0);
+        // 排序/筛选变化后行集已变：选中索引指向的是新数据行，不清空会高亮错位、
+        // 已标记删除的行也会批量误报「行数据已变化」
+        setSelectedRows(new Set());
       } catch (e) {
         if (!cancelled) setError(messageOf(e));
       } finally {
@@ -264,7 +268,9 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         if (cancelled || !res.ok) return;
         const comment = res.comment.trim();
         if (!comment) return;
-        const tabId = `table|${connectionId}|${database}|${schema}|${table}`;
+        // tabId 必须与树节点 id 同一拼装规则（名称段 encodeIdPart 编码）：
+        // 手拼原始名时中文 / | / % 表名与 useTableTabs 的 tab.id 对不上，注释静默丢失
+        const tabId = tableNodeId(connectionId, database, schema, table);
         window.dispatchEvent(new CustomEvent(TABLE_COMMENT_EVENT, { detail: { tabId, comment } }));
       })
       .catch(() => {
@@ -284,8 +290,9 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    // 新代际：作废飞行中的「加载更多」
-    loadGenRef.current += 1;
+    // 新代际：作废飞行中的「加载更多」；捕获本代——刷新飞行中用户改排序/筛选会启动
+    // effect 新查询（代际再 +1），旧刷新的响应不得覆盖新参数下的结果
+    const gen = ++loadGenRef.current;
     try {
       const res = await query(
         buildSelectSql(
@@ -300,6 +307,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
           PAGE_QUERY_LIMIT
         )
       );
+      if (gen !== loadGenRef.current) return;
       const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
       setResult({ ...res, rows, rowCount: rows.length });
       // 被用户中断不算失败：保留已有数据，不弹红色错误
@@ -308,7 +316,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       setOffset(0);
       setSelectedRows(new Set());
     } finally {
-      setRefreshing(false);
+      // 同 gen 守卫：新查询已接管进行中状态时，旧刷新收尾不得清掉它
+      if (gen === loadGenRef.current) setRefreshing(false);
     }
   }, [query, kind, database, table, schema, sort, tableFilter.filter, tableFilter.sqlOrderBy]);
 

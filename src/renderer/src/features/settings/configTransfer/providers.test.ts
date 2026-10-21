@@ -254,16 +254,14 @@ describe('yolenProvider.parse', () => {
   });
 
   it('containsSecrets 为 true 时向导入方再次告警', () => {
-    const plan = yolenProvider.parse(
-      JSON.stringify({ ...yolenBundle(), containsSecrets: true })
-    );
+    const plan = yolenProvider.parse(JSON.stringify({ ...yolenBundle(), containsSecrets: true }));
     expect(plan.warnings.some((w) => w.includes('明文凭据'))).toBe(true);
   });
 
   it('缺少格式标识 / 版本不支持时给出可读错误', () => {
     expect(yolenProvider.parse('{"version":1,"data":{}}').error).toContain('格式标识');
-    expect(
-      yolenProvider.parse('{"format":"yolen-config","version":2,"data":{}}').error
-    ).toContain('版本');
+    expect(yolenProvider.parse('{"format":"yolen-config","version":2,"data":{}}').error).toContain(
+      '版本'
+    );
   });
 });

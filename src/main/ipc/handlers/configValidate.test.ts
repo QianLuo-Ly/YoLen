@@ -74,9 +74,9 @@ describe('collectPlaintextSecretPaths', () => {
   });
 
   it('密文（enc: 前缀）与空值不算泄漏', () => {
-    expect(collectPlaintextSecretPaths({ a: { password: 'enc:abc' }, b: { password: '' } })).toEqual(
-      []
-    );
+    expect(
+      collectPlaintextSecretPaths({ a: { password: 'enc:abc' }, b: { password: '' } })
+    ).toEqual([]);
   });
 
   it('识别驼峰与下划线写法的常见凭据字段名', () => {

@@ -56,7 +56,9 @@ describe('validateForwardInput', () => {
   it('规则名与地址的长度/非空约束', () => {
     expect(validateForwardInput(parseForm(form({ name: '   ' })))).toBe('请填写规则名');
     expect(validateForwardInput(parseForm(form({ name: 'x'.repeat(65) })))).toContain('64');
-    expect(validateForwardInput(parseForm(form({ bindHost: 'h'.repeat(256) })))).toContain('监听地址');
+    expect(validateForwardInput(parseForm(form({ bindHost: 'h'.repeat(256) })))).toContain(
+      '监听地址'
+    );
   });
 
   it('监听端口须为 0-65535 整数；remote 不允许 0（由系统分配会让对端无从连接）', () => {

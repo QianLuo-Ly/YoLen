@@ -284,8 +284,9 @@ export function RequestEditor({ request }: Props) {
             variables: loadEnvVars(),
             request: resolved
           });
-          // 无论成功与否都回写变量（脚本可能已 set 了一部分）
-          saveEnvVars(pre.variables);
+          // 无论成功与否都回写变量（脚本可能已 set 了一部分）；
+          // 失败且返回空表（如 IPC 层异常）不回写，防止覆盖式回写清空整份环境
+          if (pre.ok || pre.variables.length > 0) saveEnvVars(pre.variables);
           if (pre.request) resolved = pre.request;
           if (!pre.ok) showToast(`前置脚本出错：${pre.error ?? '未知错误'}`, 'error');
         } catch (err) {
@@ -313,7 +314,8 @@ export function RequestEditor({ request }: Props) {
                 bodyText: res.bodyText
               }
             });
-            saveEnvVars(post.variables);
+            // 同上：失败且空表不回写
+            if (post.ok || post.variables.length > 0) saveEnvVars(post.variables);
             if (!post.ok) showToast(`后置脚本出错：${post.error ?? '未知错误'}`, 'error');
           } catch (err) {
             showToast(`后置脚本执行失败：${messageOf(err)}`, 'error');

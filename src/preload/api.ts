@@ -61,6 +61,7 @@ import {
   type SshForwardStatus,
   type SftpItem,
   type SftpResult,
+  type SftpUploadResultData,
   type SseEvent,
   type TitleBarThemeColors,
   type UpdateCheckResult,
@@ -344,15 +345,15 @@ export const api = {
   /** SFTP 列出远程目录 */
   sftpList: (connId: string, path: string): Promise<SftpResult<SftpItem[]>> =>
     invoke(IpcChannels.SFTP_LIST, connId, path),
-  /** SFTP 上传本地文件到远程（主进程弹选择框） */
-  sftpUpload: (connId: string, remoteDir: string): Promise<SftpResult<{ uploaded: number }>> =>
+  /** SFTP 上传本地文件到远程（主进程弹选择框；逐文件容错，failed 为失败清单） */
+  sftpUpload: (connId: string, remoteDir: string): Promise<SftpResult<SftpUploadResultData>> =>
     invoke(IpcChannels.SFTP_UPLOAD, connId, remoteDir),
   /** SFTP 按本地路径直传列表（拖拽上传，不弹选择框） */
   sftpUploadPaths: (
     connId: string,
     remoteDir: string,
     localPaths: string[]
-  ): Promise<SftpResult<{ uploaded: number }>> =>
+  ): Promise<SftpResult<SftpUploadResultData>> =>
     invoke(IpcChannels.SFTP_UPLOAD_PATHS, connId, remoteDir, localPaths),
   /** SFTP 下载远程文件到本地（主进程弹保存框） */
   sftpDownload: (

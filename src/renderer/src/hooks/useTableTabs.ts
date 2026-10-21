@@ -7,6 +7,7 @@ import {
   type TableTab
 } from '@/features/types';
 import { loadConnection } from '@/features/database/store';
+import { loadConnectionById } from '@/features/database';
 import { computeTabsAfterClose } from '@/utils/tabClose';
 
 /**
@@ -79,6 +80,9 @@ export function useTableTabs() {
       const database = opts?.database ?? '';
       const schema = opts?.schema ?? '';
       const bound = database ? (schema ? `${database}/${schema}` : database) : '';
+      // 标签按连接的查询语言命名（InfluxDB 用 Flux，其余为 SQL）；连接缺失回退 SQL
+      const kind = loadConnectionById(connId)?.kind;
+      const consoleLabel = kind === 'influxdb' ? 'Flux 控制台' : 'SQL 控制台';
       setTabs((prev) => [
         ...prev,
         {
@@ -87,7 +91,7 @@ export function useTableTabs() {
           database,
           schema,
           table: '',
-          label: bound ? `SQL 控制台 · ${bound}` : 'SQL 控制台',
+          label: bound ? `${consoleLabel} · ${bound}` : consoleLabel,
           type: 'console',
           initialSql: opts?.initialSql
         }

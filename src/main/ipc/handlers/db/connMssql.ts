@@ -31,6 +31,14 @@ export async function createMssqlConnection(config: DbConnectionConfig): Promise
       on: (ev: string, fn: (e: Error) => void) => void;
       close: () => Promise<void>;
     }>;
+    // 事务：导入需要 BEGIN/COMMIT 落在同一物理连接（pool.request() 每次取空闲连接，
+    // 文本事务语句会各落各的连接，事务语义失效）
+    Transaction: new (conn: unknown) => {
+      begin: () => Promise<void>;
+      commit: () => Promise<void>;
+      rollback: () => Promise<void>;
+    };
+    Request: new (conn: unknown) => MssqlRequest;
   };
   const password = config.password ? resolvePassword(config.password) : undefined;
   // TLS 校验策略统一解析（未配置 = 不校验证书链，与历史行为一致；配置 CA 后转为严格校验）
@@ -123,6 +131,24 @@ export async function createMssqlConnection(config: DbConnectionConfig): Promise
       const req = activeRequest;
       if (!req) throw new Error('当前没有正在执行的查询');
       req.cancel();
+    },
+    /** 导入事务：pool.transaction() 绑定同一物理连接（见 util.ts beginTransaction 注释） */
+    beginTransaction: async () => {
+      const tx = new driver.Transaction(pool);
+      await tx.begin();
+      return {
+        query: async (sqlStr, params) => {
+          let req = new driver.Request(tx);
+          if (params) {
+            params.forEach((p, i) => {
+              req = req.input(`p${i}`, p);
+            });
+          }
+          await req.query(sqlStr);
+        },
+        commit: () => tx.commit(),
+        rollback: () => tx.rollback()
+      };
     },
     listDatabases: async () => {
       const r = await pool

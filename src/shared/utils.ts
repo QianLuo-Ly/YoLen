@@ -14,8 +14,17 @@ import type { TlsVerifyMode } from './types/tls';
 export function quoteIdent(kind: DbKind, name: string): string {
   if (isMysqlFamily(kind) || kind === 'clickhouse') return `\`${name.replace(/`/g, '``')}\``;
   if (kind === 'mssql') return `[${name.replace(/]/g, ']]')}]`;
-  // SQLite / PostgreSQL 用双引号包裹标识符（SQLite 也兼容反引号，双引号更符合标准 SQL）
-  return `"${name.replace(/"/g, '""')}"`;
+  // SQLite / PostgreSQL / Oracle 用双引号包裹标识符（SQLite 也兼容反引号，双引号更符合标准 SQL）
+  if (kind === 'postgres' || kind === 'sqlite' || kind === 'oracle') {
+    return `"${name.replace(/"/g, '""')}"`;
+  }
+  // redis / mongodb / es / influxdb 无 SQL 标识符语义，此前静默落进双引号分支，
+  // 把非法调用伪装成「能编译」——显式拒绝
+  if (kind === 'redis' || kind === 'mongodb' || kind === 'es' || kind === 'influxdb') {
+    throw new Error(`数据库类型 ${kind} 无 SQL 标识符引用语义`);
+  }
+  // 新增 DbKind 漏改本函数时编译期直接报错
+  return assertNever(kind, `未处理的数据库类型：${String(kind)}`);
 }
 
 /**
@@ -95,11 +104,36 @@ export function detectJsonFormat(body: string): 'json' | 'text' {
  */
 const ESC_CHAR = String.fromCharCode(27);
 const ANSI_CSI_RE = new RegExp(`${ESC_CHAR}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
-const ANSI_OSC_RE = new RegExp(`${ESC_CHAR}\\]${'[\\s\\S]*?'}(?:\\x07|${ESC_CHAR}\\\\)`, 'g');
 const ANSI_C0_RE = new RegExp(`[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]`, 'g');
 
+/**
+ * 线性扫描剥 OSC/DCS 序列（ESC] ... 以 BEL 或 ESC \ 终止）。
+ * 不用正则：lazy 量词 + 二选一终止符在「大量 ESC] 起点且无终止符」的文本上
+ * 最坏 O(n²)（实测 32k 输入 1.3s，1MB 级会冻结界面数十秒）；indexOf 每段一次、
+ * 段间不重叠，最坏 O(n)。未闭合的 OSC 按吞到串尾处理。
+ */
+function stripOscSequences(text: string): string {
+  const BEL = String.fromCharCode(7);
+  const ST = `${ESC_CHAR}\\`;
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const start = text.indexOf(`${ESC_CHAR}]`, i);
+    if (start === -1) {
+      out += text.slice(i);
+      break;
+    }
+    out += text.slice(i, start);
+    const bel = text.indexOf(BEL, start + 2);
+    const st = text.indexOf(ST, start + 2);
+    if (bel === -1 && st === -1) break; // 未闭合：剩余全部吞掉
+    i = bel === -1 ? st + 2 : st === -1 ? bel + 1 : Math.min(bel + 1, st + 2);
+  }
+  return out;
+}
+
 export function stripAnsi(text: string): string {
-  return text.replace(ANSI_CSI_RE, '').replace(ANSI_OSC_RE, '').replace(ANSI_C0_RE, '');
+  return stripOscSequences(text).replace(ANSI_CSI_RE, '').replace(ANSI_C0_RE, '');
 }
 
 /**
@@ -140,4 +174,75 @@ export async function mapWithLimit<T, R>(
 export function resolveTlsMode(mode: TlsVerifyMode | undefined): TlsVerifyMode {
   if (mode === 'verify' || mode === 'insecure') return mode;
   return 'verify';
+}
+
+/**
+ * Flux 字符串字面量转义（InfluxDB 2.x 查询语言）。
+ * Flux 双引号字符串支持 `\\`、`\"`、`\n`、`\t`、`\$` 转义（Go 风格）；
+ * `${` 在字符串内触发模板插值，`$` 一律转义中和，防用户可控的 Bucket/Measurement 名
+ * 把任意 Flux 表达式注入脚本（与 SQL 转义同级的注入防线）。
+ * 主进程（buckets/measurements 列表脚本）与渲染层（Measurement 预览脚本）共用，单一实现。
+ */
+export function fluxQuote(value: string): string {
+  return `"${value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\$/g, '\\$')
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t')}"`;
+}
+
+/**
+ * 列出指定 Bucket 下全部 Measurement 的 Flux 脚本。
+ * schema.measurements 为官方 schema 包（InfluxDB 2.x），结果列名为 `_value`。
+ */
+export function fluxListMeasurements(bucket: string): string {
+  return `import "influxdata/influxdb/schema"\n  schema.measurements(bucket: ${fluxQuote(bucket)})`;
+}
+
+/** Flux range 起始表达式白名单（相对时间段或 0 = 不限），防脚本注入（配合 fluxQuote 纵深防御） */
+export const FLUX_RANGE_START_RE = /^(?:0|-\d+[hdwm])$/;
+
+/**
+ * Flux tag key 白名单：只允许 ASCII 标识符。
+ * tag key 会以 `r.<key>` 形式直接拼进脚本（无法用 fluxQuote 转义标识符），必须严校验。
+ */
+export const FLUX_TAG_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Measurement 数据预览 Flux 脚本（渲染层 MeasurementView 与主进程共用同一拼装规则）：
+ * 过滤 _measurement 后按 series 分组取最近 N 条（limit 为 per-table 语义，无 group() 合并
+ * ——合并异构 series 列集会触发 Flux schema 冲突错误），全局行数上限由主进程执行层兜底。
+ * start 必须通过 FLUX_RANGE_START_RE 白名单校验，非法值直接抛错（不静默拼接）。
+ *
+ * tagFilter 用于把视图缩窄到单个 series（如只看 host=a）：tag key 过标识符白名单，
+ * 值走 fluxQuote 转义。
+ */
+export function fluxMeasurementPreview(
+  bucket: string,
+  measurement: string,
+  start: string,
+  perSeriesLimit: number,
+  tagFilter?: { tag: string; value: string }
+): string {
+  if (!FLUX_RANGE_START_RE.test(start)) {
+    throw new Error(`非法的 Flux range 起始值：${start}`);
+  }
+  if (!Number.isInteger(perSeriesLimit) || perSeriesLimit < 1 || perSeriesLimit > 10_000) {
+    throw new Error(`非法的 per-series limit：${perSeriesLimit}`);
+  }
+  if (tagFilter && !FLUX_TAG_KEY_RE.test(tagFilter.tag)) {
+    throw new Error(`非法的 Flux tag key：${tagFilter.tag}`);
+  }
+  return [
+    `from(bucket: ${fluxQuote(bucket)})`,
+    `  |> range(start: ${start})`,
+    `  |> filter(fn: (r) => r._measurement == ${fluxQuote(measurement)})`,
+    ...(tagFilter
+      ? [`  |> filter(fn: (r) => r.${tagFilter.tag} == ${fluxQuote(tagFilter.value)})`]
+      : []),
+    `  |> sort(columns: ["_time"], desc: true)`,
+    `  |> limit(n: ${perSeriesLimit})`
+  ].join('\n');
 }

@@ -3,6 +3,9 @@ import {
   assertNever,
   buildQueryString,
   detectJsonFormat,
+  fluxListMeasurements,
+  fluxMeasurementPreview,
+  fluxQuote,
   joinRemotePath,
   messageOf,
   messageOfCause,
@@ -20,9 +23,15 @@ describe('quoteIdent', () => {
   it('mssql 用方括号并双写转义', () => {
     expect(quoteIdent('mssql', 'a]b')).toBe('[a]]b]');
   });
-  it('其余（pg / sqlite）用双引号并双写转义', () => {
+  it('其余（pg / sqlite / oracle）用双引号并双写转义', () => {
     expect(quoteIdent('postgres', 'a"b')).toBe('"a""b"');
     expect(quoteIdent('sqlite', 't')).toBe('"t"');
+    expect(quoteIdent('oracle', 't')).toBe('"t"');
+  });
+  it('无 SQL 标识符语义的类型（redis / mongodb / es / influxdb）显式抛错', () => {
+    for (const kind of ['redis', 'mongodb', 'es', 'influxdb'] as const) {
+      expect(() => quoteIdent(kind, 't')).toThrow(/无 SQL 标识符引用语义/);
+    }
   });
 });
 
@@ -101,7 +110,65 @@ describe('stripAnsi', () => {
   it('剥离其余 C0 控制字符（保留 Tab/换行/回车）', () => {
     expect(stripAnsi(`a${String.fromCharCode(1)}b\tc\nd\r`)).toBe('ab\tc\nd\r');
   });
+  it('多个未闭合 OSC 线性处理（防 O(n²) 回溯），未闭合吞到串尾', () => {
+    const open = `${esc}]0;x`;
+    expect(stripAnsi(`${open}${open}${open}正文`)).toBe('');
+    // 已闭合 + 未闭合混排
+    expect(stripAnsi(`a${esc}]0;t${String.fromCharCode(7)}b${open}c`)).toBe('ab');
+  });
   it('无转义文本原样返回', () => {
     expect(stripAnsi('hello world')).toBe('hello world');
+  });
+});
+
+describe('fluxQuote（InfluxDB Flux 字符串转义，主/渲染共用）', () => {
+  it('普通值包裹双引号', () => {
+    expect(fluxQuote('cpu')).toBe('"cpu"');
+  });
+  it('反斜杠与双引号转义，任意值都能安全闭合字面量', () => {
+    expect(fluxQuote('a\\b"c')).toBe('"a\\\\b\\"c"');
+  });
+  it('$ 一律转义，中和 ${} 模板插值注入', () => {
+    expect(fluxQuote('a${x}b')).toBe('"a\\${x}b"');
+  });
+  it('换行 / 回车 / Tab 转义', () => {
+    expect(fluxQuote('a\nb\rc\td')).toBe('"a\\nb\\rc\\td"');
+  });
+});
+
+describe('fluxListMeasurements / fluxMeasurementPreview', () => {
+  it('measurements 脚本引用导入 schema 包并转义 bucket', () => {
+    expect(fluxListMeasurements('my bucket')).toBe(
+      'import "influxdata/influxdb/schema"\n  schema.measurements(bucket: "my bucket")'
+    );
+  });
+  it('预览脚本按 series 限条数并转义标识符', () => {
+    const script = fluxMeasurementPreview('bkt', 'cpu', '-24h', 100);
+    expect(script).toContain('from(bucket: "bkt")');
+    expect(script).toContain('range(start: -24h)');
+    expect(script).toContain('r._measurement == "cpu"');
+    expect(script).toContain('limit(n: 100)');
+  });
+  it('range 起始值走白名单：非法值抛错不拼接', () => {
+    expect(() => fluxMeasurementPreview('b', 'm', '0', 100)).not.toThrow();
+    expect(() => fluxMeasurementPreview('b', 'm', '-7d', 100)).not.toThrow();
+    expect(() => fluxMeasurementPreview('b', 'm', '-1y', 100)).toThrow();
+    expect(() => fluxMeasurementPreview('b', 'm', 'evil)', 100)).toThrow();
+  });
+  it('per-series limit 越界抛错', () => {
+    expect(() => fluxMeasurementPreview('b', 'm', '-1h', 0)).toThrow();
+    expect(() => fluxMeasurementPreview('b', 'm', '-1h', 10001)).toThrow();
+  });
+  it('tag 筛选：key 过标识符白名单、value 转义', () => {
+    const script = fluxMeasurementPreview('b', 'm', '-1h', 10, { tag: 'host', value: 'a"b' });
+    expect(script).toContain('r.host == "a\\"b"');
+    // 非法 tag key（注入形态）直接抛错
+    expect(() =>
+      fluxMeasurementPreview('b', 'm', '-1h', 10, { tag: 'a or true', value: 'x' })
+    ).toThrow();
+    expect(() => fluxMeasurementPreview('b', 'm', '-1h', 10, { tag: 'a)', value: 'x' })).toThrow();
+    expect(() =>
+      fluxMeasurementPreview('b', 'm', '-1h', 10, { tag: '1abc', value: 'x' })
+    ).toThrow();
   });
 });

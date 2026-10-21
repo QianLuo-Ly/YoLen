@@ -142,7 +142,8 @@ export const settingsModule: ModuleMeta = {
       id: 's-config-transfer',
       name: '配置迁移',
       subtitle: '导出 / 导入配置',
-      description: '把连接、API 请求与界面偏好导出为文件，或从 YoLen 配置 / ssh_config / Postman 集合导入。'
+      description:
+        '把连接、API 请求与界面偏好导出为文件，或从 YoLen 配置 / ssh_config / Postman 集合导入。'
     },
     {
       id: 's-about',

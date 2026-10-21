@@ -107,11 +107,16 @@ export async function loadTablesOf(
     }
     entries = parseTableEntries(kind, result.items);
     if (result.truncated) {
+      // 截断提示按类型族给对应术语：Redis 是 key（SCAN 浏览），InfluxDB 是 Measurement（Flux 浏览）
+      const caps = dbKindCapabilities(kind);
+      const isTs = caps.family === 'ts';
       truncatedHint = [
         {
-          id: `hint|${connId}|${database}|keys-truncated`,
-          name: `仅显示前 ${result.items.length} 个 key`,
-          subtitle: '键较多已截断，可在控制台用 SCAN 精确浏览',
+          id: `hint|${connId}|${database}|list-truncated`,
+          name: `仅显示前 ${result.items.length} 个${isTs ? caps.tableNodeName : ' key'}`,
+          subtitle: isTs
+            ? `${caps.tableNodeName} 过多已截断，可在 Flux 控制台用 schema.measurements 查看全部`
+            : '键较多已截断，可在控制台用 SCAN 精确浏览',
           description: ''
         }
       ];
@@ -140,7 +145,11 @@ export async function loadTablesOf(
       if (!chosen.includes(key)) groups.delete(key);
     }
   }
-  if (groups.size === 0) return hint('该库下没有表', '');
+  const kindCaps = dbKindCapabilities(kind);
+  if (groups.size === 0) {
+    // 术语按类型族（InfluxDB 是 Bucket / Measurement，Redis 是库 / Key）
+    return hint(`该${kindCaps.dbNodeName}下没有${kindCaps.tableNodeName}`, '');
+  }
   // 有 schema 层级概念的类型（PostgreSQL / SQL Server），即使只有一个 schema 也要展示；
   // 其余类型无 schema 概念，单 schema 时平铺表节点
   const hasSchemas = dbKindCapabilities(kind).hasSchemas;

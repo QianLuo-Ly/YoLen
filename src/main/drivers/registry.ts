@@ -34,9 +34,13 @@ export const DB_DRIVERS: Record<DbKind, DriverSpec> = {
   redis: { package: 'ioredis', version: '^6.0.0' },
   mongodb: { package: 'mongodb', version: '^7.5.0' },
   es: { package: '@elastic/elasticsearch', version: '^9.5.0' },
+  // mssql 不在 package.json devDependencies（上述「同步维护」仅指装了的驱动包）：
+  // 本地类型靠 node_modules 的 @types 或驱动自带声明；运行时直装以本范围为单一事实源
   mssql: { package: 'mssql', version: '^12.7.0' },
   // 官方 Node.js 客户端（HTTP 接口 8123；版本范围与 package.json devDependencies 同步维护）
   clickhouse: { package: '@clickhouse/client', version: '^1.10.0' },
+  // 官方 JS 客户端（HTTP 接口 8086，Flux 查询；版本范围与 package.json devDependencies 同步维护）
+  influxdb: { package: '@influxdata/influxdb-client', version: '^1.35.0' },
   // SQLite：纯 JS/WASM 实现（避免原生绑定在 Electron 主进程运行时直装下的 ABI 问题）
   sqlite: { package: 'sql.js', version: '^1.12.0' }
 };

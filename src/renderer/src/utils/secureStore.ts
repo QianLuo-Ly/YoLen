@@ -108,14 +108,25 @@ export function secureSet(key: string, value: string): void {
       if (cache.get(key) !== value) return;
       // 加密不可用（无系统安全存储）时主进程原样返回明文：落盘前给出一会话一次的明确告警
       if (cipher === value && value !== '') warnPlaintextFallback();
-      localStorage.setItem(key, cipher);
+      try {
+        localStorage.setItem(key, cipher);
+      } catch {
+        // 配额超限（如超大 body）：缓存与会话内仍可用，落盘失败不再进入回退分支二次抛错
+        console.warn(`[secureStore] 写入 ${key} 超出 localStorage 配额，本次仅保留在内存`);
+        return;
+      }
       if (fileKey) void window.yolen?.saveStore?.(fileKey, cipher).catch(() => undefined);
     })
     .catch(() => {
       if (cache.get(key) !== value) return;
       // IPC 异常兜底：回退明文，不阻断功能（与加密不可用同等级告警）
       warnPlaintextFallback();
-      localStorage.setItem(key, value);
+      try {
+        localStorage.setItem(key, value);
+      } catch {
+        console.warn(`[secureStore] 明文回退写入 ${key} 超出配额，本次仅保留在内存`);
+        return;
+      }
       if (fileKey) void window.yolen?.saveStore?.(fileKey, value).catch(() => undefined);
     });
 }

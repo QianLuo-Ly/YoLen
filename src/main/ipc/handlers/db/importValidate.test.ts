@@ -42,15 +42,27 @@ describe('checkImportRequest', () => {
   });
   it('mappings 结构校验：空 / 非数组 / 项非法 / 目标列重复 / 全忽略', () => {
     expect(checkImportRequest(valid({ mappings: [] }))).toBe('列映射不能为空');
-    expect(checkImportRequest(valid({ mappings: undefined as unknown as [] }))).toBe('列映射不合法');
+    expect(checkImportRequest(valid({ mappings: undefined as unknown as [] }))).toBe(
+      '列映射不合法'
+    );
     expect(
       checkImportRequest(
-        valid({ mappings: [{ source: 'a', target: 'a' }, { source: 'b', target: 'a' }] })
+        valid({
+          mappings: [
+            { source: 'a', target: 'a' },
+            { source: 'b', target: 'a' }
+          ]
+        })
       )
     ).toBe('目标列重复：a');
     expect(
       checkImportRequest(
-        valid({ mappings: [{ source: 'a', target: '' }, { source: 'b', target: '' }] })
+        valid({
+          mappings: [
+            { source: 'a', target: '' },
+            { source: 'b', target: '' }
+          ]
+        })
       )
     ).toBe('至少需要映射一列');
   });
@@ -66,7 +78,9 @@ describe('checkImportRequest', () => {
       '行数据不合法（每行必须是数组）'
     );
     expect(
-      checkImportRequest(valid({ rows: [['1', 'x', 'extra']] as unknown as DbImportRequest['rows'] }))
+      checkImportRequest(
+        valid({ rows: [['1', 'x', 'extra']] as unknown as DbImportRequest['rows'] })
+      )
     ).toBe('行数据的列数超过映射数量');
   });
   it('行数上限', () => {
@@ -74,11 +88,11 @@ describe('checkImportRequest', () => {
     expect(checkImportRequest(valid({ rows }))).toContain('单次导入行数超限');
   });
   it('单元格类型与长度校验', () => {
-    expect(
-      checkImportRequest(valid({ rows: [[1 as unknown as string, 'x']] }))
-    ).toBe('单元格值类型不合法');
-    expect(
-      checkImportRequest(valid({ rows: [['a'.repeat(1024 * 1024 + 1), 'x']] }))
-    ).toBe('存在超长单元格（上限 1MB）');
+    expect(checkImportRequest(valid({ rows: [[1 as unknown as string, 'x']] }))).toBe(
+      '单元格值类型不合法'
+    );
+    expect(checkImportRequest(valid({ rows: [['a'.repeat(1024 * 1024 + 1), 'x']] }))).toBe(
+      '存在超长单元格（上限 1MB）'
+    );
   });
 });

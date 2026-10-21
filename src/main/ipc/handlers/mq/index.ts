@@ -471,7 +471,12 @@ export function registerMqHandlers(): void {
     async (
       event,
       id: string
-    ): Promise<{ ok: boolean; groups?: MqConsumerGroup[]; truncated?: boolean; error?: string }> => {
+    ): Promise<{
+      ok: boolean;
+      groups?: MqConsumerGroup[];
+      truncated?: boolean;
+      error?: string;
+    }> => {
       requireTrusted(event);
       const err = checkId(id);
       if (err) return { ok: false, error: err };

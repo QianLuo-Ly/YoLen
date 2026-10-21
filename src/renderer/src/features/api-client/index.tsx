@@ -30,7 +30,9 @@ const CollectionModal = lazy(() =>
   import('./components/modals/CollectionModal').then((m) => ({ default: m.CollectionModal }))
 );
 const MoveToCollectionModal = lazy(() =>
-  import('./components/modals/MoveToCollectionModal').then((m) => ({ default: m.MoveToCollectionModal }))
+  import('./components/modals/MoveToCollectionModal').then((m) => ({
+    default: m.MoveToCollectionModal
+  }))
 );
 
 /**

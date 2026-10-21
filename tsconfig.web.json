@@ -20,7 +20,8 @@
     "paths": {
       "@shared/*": ["src/shared/*"],
       "@/*": ["src/renderer/src/*"]
-    }
+    },
+    "types": ["vite/client"]
   },
   "include": [
     "src/renderer/src/**/*.ts",

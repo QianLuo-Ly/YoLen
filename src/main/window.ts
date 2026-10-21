@@ -90,6 +90,9 @@ export function createMainWindow(): BrowserWindow {
   mainWindow.webContents.session.setPermissionRequestHandler(
     (_webContents, _permission, callback) => callback(false)
   );
+  // 权限**检查**同样一律拒绝：navigator.permissions.query 等不触发 request 事件的
+  // 探测路径走这里，Electron 官方建议两个 handler 成对设置（缺一个就是半开的面）
+  mainWindow.webContents.session.setPermissionCheckHandler(() => false);
 
   // 右键编辑菜单：Electron 默认不显示原生右键菜单，导致输入框无法右键粘贴/复制。
   // 这里为可编辑控件（input/textarea/contenteditable）与选中文本补标准编辑菜单

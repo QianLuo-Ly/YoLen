@@ -23,9 +23,12 @@ import { messageOf } from '@shared/utils';
  * kubeconfig 读取本机默认配置（KUBECONFIG 环境变量优先，否则 ~/.kube/config）。
  */
 
-/** 用户点击下载驱动：从官方 npm 源安装官方驱动包 */
-function ensureK8sDriver(): Promise<{ ok: boolean; error?: string }> {
-  return ensureDriver(K8S_DRIVER);
+/** 用户点击下载驱动：从官方 npm 源安装官方驱动包；重装/升级后必须失效模块缓存，
+ *  否则新版本驱动要到重启才生效（重装修复损坏安装的场景同样修不回来） */
+async function ensureK8sDriver(): Promise<{ ok: boolean; error?: string }> {
+  const result = await ensureDriver(K8S_DRIVER);
+  if (result.ok) driverCache = null;
+  return result;
 }
 
 let driverCache: typeof K8s | null = null;

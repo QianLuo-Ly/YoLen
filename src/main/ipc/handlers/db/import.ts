@@ -6,13 +6,13 @@ import {
   type DbImportResult
 } from '@shared/types';
 import { isTrustedSender } from '../../trust';
-import { connections } from './util';
+import { connections, importingConnections, type DbImportTx } from './util';
 import { friendlyDbError } from './errors';
 import { checkImportRequest, SQLITE_IMPORT_ROWS_MAX } from './validate';
 import {
   buildDeleteAllStatement,
   buildImportStatements,
-  clampBatchSize,
+  clampBatchSizeFor,
   effectiveColumns,
   importTableRef,
   importTransaction,
@@ -29,6 +29,11 @@ import {
  *
  * 写入语义：单事务（非 ClickHouse）+ 按 batchSize 分批；任一批失败即 ROLLBACK，
  * 返回 { ok:false, inserted:0, done:<已写入批的行数> }，让用户知道数据可能部分落库。
+ *
+ * 事务实现按连接能力分发：mssql 实现 beginTransaction（pool.transaction() 绑定同一
+ * 物理连接——pool.request() 的文本 BEGIN/COMMIT 会各落各的连接，事务语义失效）；
+ * 其余单连接方言沿用 importTransaction 的控制语句走 conn.query。
+ * 导入期间 importingConnections 挡住同连接 DB_QUERY（见 util.ts 注释）。
  */
 export function registerDbImportHandlers(): void {
   ipcMain.handle(
@@ -57,41 +62,67 @@ export function registerDbImportHandlers(): void {
         };
       }
 
-      const tableRef = importTableRef(kind, request.database ?? '', request.schema ?? '', request.table);
+      const tableRef = importTableRef(
+        kind,
+        request.database ?? '',
+        request.schema ?? '',
+        request.table
+      );
       const txn = importTransaction(kind);
       const multiRow = supportsMultiRowInsert(kind);
-      const batchSize = clampBatchSize(request.batchSize ?? IMPORT_BATCH_DEFAULT);
+      // 批大小 = 入参 clamp + 按列数二次钳制（单条语句参数数 ≈ 行数×列数，低于驱动上限）
+      const batchSize = clampBatchSizeFor(
+        kind,
+        columns.length,
+        request.batchSize ?? IMPORT_BATCH_DEFAULT
+      );
       // 已完成批次的行数（失败时用于提示「已写入 N 行」，语义为已执行到该位置）
       let done = 0;
 
-      try {
-        if (txn.begin) await conn.query(txn.begin);
-      } catch (error) {
-        return { ok: false, inserted: 0, error: friendlyDbError(error, kind) };
+      let tx: DbImportTx | null = null;
+      if (conn.beginTransaction) {
+        try {
+          tx = await conn.beginTransaction();
+        } catch (error) {
+          return { ok: false, inserted: 0, error: friendlyDbError(error, kind) };
+        }
+      } else if (txn.begin) {
+        try {
+          await conn.query(txn.begin);
+        } catch (error) {
+          return { ok: false, inserted: 0, error: friendlyDbError(error, kind) };
+        }
       }
+      // 事务内语句执行器：能力事务走绑定连接；文本事务直接 conn.query（单连接，语义等价）
+      const exec = tx ? tx.query : conn.query;
 
+      importingConnections.add(request.connectionId);
       try {
         if (request.mode === 'truncate') {
           // truncate 已在 UI 二次确认；此处按方言清空（见 importSql.buildDeleteAllStatement 注释）
-          await conn.query(buildDeleteAllStatement(kind, tableRef));
+          await exec(buildDeleteAllStatement(kind, tableRef));
         }
         for (let i = 0; i < request.rows.length; i += batchSize) {
           const slice = request.rows.slice(i, i + batchSize);
           const values = slice.map((row) => projectRow(request.mappings, row));
           const statements = buildImportStatements(kind, tableRef, columns, values, multiRow);
           for (const stmt of statements) {
-            await conn.query(stmt.sql, stmt.params);
+            await exec(stmt.sql, stmt.params);
           }
           done += slice.length;
           // 让出事件循环：大批量导入时保持主进程可响应（其它 IPC / 进度），避免长时间独占
           await new Promise<void>((resolve) => setImmediate(resolve));
         }
-        if (txn.commit) await conn.query(txn.commit);
+        if (tx) await tx.commit();
+        else if (txn.commit) await conn.query(txn.commit);
         return { ok: true, inserted: request.rows.length };
       } catch (error) {
         // 任一批失败：回滚整个事务（ClickHouse 无事务，回滚语句为 null，已写入行无法撤销）
-        if (txn.rollback) await conn.query(txn.rollback).catch(() => undefined);
+        if (tx) await tx.rollback().catch(() => undefined);
+        else if (txn.rollback) await conn.query(txn.rollback).catch(() => undefined);
         return { ok: false, inserted: 0, done, error: friendlyDbError(error, kind) };
+      } finally {
+        importingConnections.delete(request.connectionId);
       }
     }
   );

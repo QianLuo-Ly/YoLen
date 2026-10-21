@@ -12,6 +12,7 @@ export type DbKind =
   | 'es'
   | 'mssql'
   | 'clickhouse'
+  | 'influxdb'
   | 'sqlite';
 
 /**
@@ -24,7 +25,8 @@ export type DbKind =
  *
  * 其余类型的实现方式：PG / MySQL 协议族另开一条临时连接下发取消命令
  * （pg_cancel_backend / KILL QUERY）；SQL Server / Oracle / ClickHouse / Elasticsearch / MongoDB
- * 均使用驱动原生取消能力。
+ * 均使用驱动原生取消能力；InfluxDB 使用驱动 useCancellable 停止消费响应流
+ * （不销毁 TCP，服务端查询自然结束，但客户端立即返回「已取消」）。
  */
 export const CANCELABLE_DB_KINDS = new Set<DbKind>([
   'mysql',
@@ -35,7 +37,8 @@ export const CANCELABLE_DB_KINDS = new Set<DbKind>([
   'mongodb',
   'es',
   'mssql',
-  'clickhouse'
+  'clickhouse',
+  'influxdb'
 ]);
 
 /** 数据库类型元数据（连接表单 / 驱动下载 / 默认端口，主进程与渲染层共用） */
@@ -53,6 +56,12 @@ export interface DbKindMeta {
   needsPassword: boolean;
   /** 用户名输入占位符 */
   userPlaceholder: string;
+  /** 用户名输入标签（缺省「用户名」；InfluxDB 该字段承载 org，标签需直说） */
+  userLabel?: string;
+  /** 密码输入标签（缺省「密码」；InfluxDB 该字段承载 API Token） */
+  passwordLabel?: string;
+  /** 密码输入占位符（缺省圆点） */
+  passwordPlaceholder?: string;
   /** 默认连接名 */
   namePlaceholder: string;
   /** 连接卡片描述 */
@@ -143,6 +152,22 @@ export const DB_KINDS: DbKindMeta[] = [
     userPlaceholder: 'default',
     namePlaceholder: 'ClickHouse 连接',
     description: '端口 8123'
+  },
+  {
+    kind: 'influxdb',
+    label: 'InfluxDB',
+    // 官方 JS 客户端走 HTTP 接口（默认端口 8086），查询语言为 Flux（仅支持 InfluxDB 2.x）；
+    // 「用户名」字段承载 org（组织名，查询 API 必需），密码字段承载 API Token
+    defaultPort: 8086,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'org（组织名）',
+    userLabel: '组织（org）',
+    passwordLabel: 'API Token',
+    passwordPlaceholder: 'InfluxDB API Token',
+    namePlaceholder: 'InfluxDB 连接',
+    description: '端口 8086'
   },
   {
     kind: 'redis',
@@ -414,9 +439,10 @@ export interface DbQueryOptions {
 
 /**
  * 数据库类型族：驱动视图分发 / 树形结构 / 写操作语义的单一事实源。
- * relational=表数据视图（SQL 方言）；redis=Key 视图；doc=文档集合视图（MongoDB/ES 共用）。
+ * relational=表数据视图（SQL 方言）；redis=Key 视图；doc=文档集合视图（MongoDB/ES 共用）；
+ * ts=时序数据只读预览视图（InfluxDB：Flux 方言，无行编辑语义）。
  */
-export type DbFamily = 'relational' | 'redis' | 'doc';
+export type DbFamily = 'relational' | 'redis' | 'doc' | 'ts';
 
 /** 库级节点语义：database=数据库/集合容器 / index=ES 索引 / db-number=Redis db 编号（决定 db 节点右键动作与双击行为） */
 export type DbNodeKind = 'database' | 'index' | 'db-number';
@@ -473,7 +499,8 @@ export const DB_TLS_CERT_KINDS: ReadonlySet<DbKind> = new Set<DbKind>([
   'doris',
   'postgres',
   'mssql',
-  'clickhouse'
+  'clickhouse',
+  'influxdb'
 ]);
 
 /** 全部类型能力矩阵（Record 约束：新增 DbKind 而漏登记时编译期报错） */
@@ -592,6 +619,27 @@ export const DB_KIND_CAPABILITIES: Record<DbKind, DbKindCapabilities> = {
     databaseField: 'database',
     supportsSsl: true,
     connStrSsl: true
+  },
+  // InfluxDB：时序库，Bucket=库节点、Measurement=表节点；查询走 Flux 控制台，
+  // 数据只读预览（时序点不可行内编辑）。Bucket/Measurement 均由写入隐式创建，
+  // 管理操作（建删 Bucket）不在客户端范围（需 InfluxDB UI / CLI / 管理 API）。
+  influxdb: {
+    family: 'ts',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: true,
+    canCreateDatabase: false,
+    canCreateTable: false,
+    canDropDatabase: false,
+    canTruncateTable: false,
+    canDropTable: false,
+    dbNodeName: 'Bucket',
+    tableNodeName: 'Measurement',
+    // 无连接级「数据库」概念：Bucket 在连接后由 buckets() 动态列出，
+    // 不能也不该在连接表单里预填（填了不会生效，属误导）
+    databaseField: 'none',
+    supportsSsl: true,
+    connStrSsl: false
   },
   sqlite: {
     family: 'relational',

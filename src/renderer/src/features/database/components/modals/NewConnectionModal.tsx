@@ -216,7 +216,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       className="db-conn-modal"
       onClose={() => onClose()}
     >
-      {/* 类型选择：一行 4 个的卡片网格；驱动状态靠右与「类型」标签同一行 */}
+      {/* 类型选择：下拉展开分组卡片面板（关系型/分析型/非关系型/时序型）；驱动状态靠右与「类型」标签同一行 */}
       <div className="kind-select-row">
         <span className="setting-field-label">类型</span>
         <DriverStatusRow
@@ -234,7 +234,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
           <input
             className="text-input conn-str-input"
             value={connStr}
-            placeholder="粘贴连接串：jdbc:mysql://… / jdbc:postgresql://… / jdbc:sqlserver://host:1433;databaseName=db / jdbc:clickhouse://… / redis://…"
+            placeholder="粘贴连接串：jdbc:mysql://… / jdbc:postgresql://… / jdbc:sqlserver://host:1433;databaseName=db / jdbc:clickhouse://… / influxdb://org:token@host:8086 / redis://…"
             spellCheck={false}
             onChange={(e) => handleConnStrChange(e.target.value)}
           />
@@ -305,7 +305,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
             </div>
             <div className="modal-field-pair">
               {meta.needsUser && (
-                <FormField label="用户名">
+                <FormField label={meta.userLabel ?? '用户名'}>
                   <input
                     className="text-input"
                     value={config.user}
@@ -317,7 +317,11 @@ export function NewConnectionModal({ onClose, initial }: Props) {
               )}
               <FormField
                 label={
-                  isEdit ? '密码（留空保持不变）' : meta.needsPassword ? '密码' : '密码（可选）'
+                  isEdit
+                    ? `${meta.passwordLabel ?? '密码'}（留空保持不变）`
+                    : meta.needsPassword
+                      ? (meta.passwordLabel ?? '密码')
+                      : '密码（可选）'
                 }
               >
                 <input
@@ -325,7 +329,11 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                   className="text-input"
                   value={config.password}
                   placeholder={
-                    isEdit ? '留空保持不变' : meta.needsPassword ? '••••••••' : '留空表示无认证'
+                    isEdit
+                      ? '留空保持不变'
+                      : meta.needsPassword
+                        ? (meta.passwordPlaceholder ?? '••••••••')
+                        : '留空表示无认证'
                   }
                   autoComplete="new-password"
                   onChange={(e) => update({ password: e.target.value })}

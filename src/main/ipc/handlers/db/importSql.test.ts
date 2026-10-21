@@ -4,6 +4,7 @@ import {
   buildDeleteAllStatement,
   buildImportStatements,
   clampBatchSize,
+  clampBatchSizeFor,
   effectiveColumns,
   IMPORT_BATCH_DEFAULT,
   importTableRef,
@@ -166,6 +167,27 @@ describe('clampBatchSize', () => {
   });
 });
 
+describe('clampBatchSizeFor（按列数二次钳制）', () => {
+  it('mssql 按列数收紧到 2100 参数上限内（200 行 × 11 列 → 190 行）', () => {
+    expect(clampBatchSizeFor('mssql', 11, 200)).toBe(190);
+    expect(clampBatchSizeFor('mssql', 1, 200)).toBe(200); // 单列不收紧
+    expect(clampBatchSizeFor('mssql', 300, 200)).toBe(7); // 7 行 × 300 列 = 2100 恰好合规
+    expect(clampBatchSizeFor('mssql', 3000, 200)).toBe(1); // 列数超过上限本身，保底 1 行
+  });
+  it('mysql 协议族 / postgres 用 65535 上限，普通列宽不触发', () => {
+    expect(clampBatchSizeFor('mysql', 11, 1000)).toBe(1000);
+    expect(clampBatchSizeFor('postgres', 66, 1000)).toBe(992);
+  });
+  it('sqlite 取保守 999', () => {
+    expect(clampBatchSizeFor('sqlite', 1, 1000)).toBe(999);
+    expect(clampBatchSizeFor('sqlite', 10, 1000)).toBe(99);
+  });
+  it('oracle 单行插入 / clickhouse 无硬上限，仅走基础 clamp', () => {
+    expect(clampBatchSizeFor('oracle', 50, 1000)).toBe(1000);
+    expect(clampBatchSizeFor('clickhouse', 50, 1000)).toBe(1000);
+  });
+});
+
 describe('effectiveColumns / projectRow（忽略空 target）', () => {
   it('target 为空的映射被忽略，值按映射下标对齐', () => {
     const mappings = [
@@ -177,7 +199,10 @@ describe('effectiveColumns / projectRow（忽略空 target）', () => {
     expect(projectRow(mappings, ['1', 'IGNORED', 'alice'])).toEqual(['1', 'alice']);
   });
   it('缺值补 null', () => {
-    const mappings = [{ source: 'a', target: 'a' }, { source: 'b', target: 'b' }];
+    const mappings = [
+      { source: 'a', target: 'a' },
+      { source: 'b', target: 'b' }
+    ];
     expect(projectRow(mappings, ['1'])).toEqual(['1', null]);
   });
 });

@@ -34,7 +34,6 @@ function emptyTree(key: string, defaultExpanded: string[] = []): TreeState {
 function isHintOnly(children: ModuleItem[]): boolean {
   return children.length > 0 && children.every((c) => c.id.startsWith('hint|'));
 }
-
 /** 中间列：按当前模块展示已保存的连接 / 会话 / 设置项列表（支持树形展开、右键菜单） */
 export default function Sidebar({ module, items, selectedId, onSelect, onNew }: Props) {
   // 每个模块独立的树状态（展开/加载缓存按模块保留，切换模块不丢失）
@@ -45,6 +44,18 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
   }));
   const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null);
   const [ctxDialog, setCtxDialog] = useState<{ item: ModuleItem; dialogKey?: string } | null>(null);
+  // hint 子节点（连接失败/未连接提示）：不进 loaded 缓存（修复后可重试），但需单独保存才能渲染，
+  // 否则展开失败的连接只有静默空白（曾致「连接失败」提示永不显示）
+  const [hints, setHints] = useState<Record<string, ModuleItem[]>>({});
+
+  const clearHint = useCallback((nodeId: string) => {
+    setHints((prev) => {
+      if (!prev[nodeId]) return prev;
+      const next = { ...prev };
+      delete next[nodeId];
+      return next;
+    });
+  }, []);
 
   // 当前模块的树状态：首次进入时初始化（React 官方派生状态模式）
   const tree = trees[module.key] ?? emptyTree(module.key, defaultExpanded);
@@ -120,12 +131,15 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
         try {
           const children = await loadChildren({ id: nodeId } as ModuleItem);
           // null = 无需异步子节点（schema 等静态 children 节点），不写入缓存以免覆盖静态内容；
-          // hint 节点不缓存：修复配置后重载节点可重新尝试
+          // hint 节点不缓存：修复配置后重载节点可重新尝试（存入 hints 单独渲染）
           if (children !== null && !isHintOnly(children)) {
+            clearHint(nodeId);
             setTree((prev) => ({
               ...prev,
               loaded: { ...prev.loaded, [nodeId]: children ?? [] }
             }));
+          } else if (children !== null) {
+            setHints((prev) => ({ ...prev, [nodeId]: children }));
           }
         } catch {
           // 加载失败保留空子树
@@ -134,7 +148,7 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
     };
     window.addEventListener(SIDEBAR_RELOAD_EVENT, onReload);
     return () => window.removeEventListener(SIDEBAR_RELOAD_EVENT, onReload);
-  }, [module.key, module.loadChildren, setTree]);
+  }, [module.key, module.loadChildren, setTree, clearHint]);
 
   const toggle = async (item: ModuleItem) => {
     if (tree.expanded.has(item.id)) {
@@ -143,6 +157,7 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
         expanded.delete(item.id);
         return { ...prev, expanded };
       });
+      clearHint(item.id);
       return;
     }
 
@@ -154,8 +169,9 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
       try {
         const children = await module.loadChildren(item);
         // null = 无需异步子节点（schema 等静态 children 节点），不写入缓存以免覆盖静态内容；
-        // hint 节点（失败/未连接提示）同样不缓存：修复配置后再次展开可重试
+        // hint 节点（失败/未连接提示）同样不缓存：修复配置后再次展开可重试（存入 hints 渲染）
         if (children !== null && !isHintOnly(children)) {
+          clearHint(item.id);
           setTree((prev) => {
             const loading = new Set(prev.loading);
             loading.delete(item.id);
@@ -166,6 +182,7 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
             };
           });
         } else {
+          if (children !== null) setHints((prev) => ({ ...prev, [item.id]: children }));
           setTree((prev) => {
             const loading = new Set(prev.loading);
             loading.delete(item.id);
@@ -217,6 +234,7 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
                 selectedId={selectedId}
                 onSelect={onSelect}
                 tree={tree}
+                hints={hints}
                 onToggle={toggle}
                 onContextMenu={handleContextMenu}
                 showAction
@@ -264,6 +282,8 @@ interface NodeProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   tree: TreeState;
+  /** hint 子节点（连接失败/未连接提示，不进 loaded 缓存） */
+  hints: Record<string, ModuleItem[]>;
   onToggle: (item: ModuleItem) => void;
   onContextMenu: (item: ModuleItem, x: number, y: number) => void;
   /** 仅一级条目渲染操作按钮（如「选择数据库」），树子节点不渲染 */
@@ -278,6 +298,7 @@ function SidebarNode({
   selectedId,
   onSelect,
   tree,
+  hints,
   onToggle,
   onContextMenu,
   showAction = false
@@ -288,8 +309,9 @@ function SidebarNode({
   const hasArrow =
     item.expandable !== false && (item.children !== undefined || module.loadChildren !== undefined);
   const expanded = tree.expanded.has(item.id);
-  // 静态 children（schema 节点等由加载器一次性下发）优先于异步缓存，避免旧缓存空数组覆盖
-  const children = item.children ?? tree.loaded[item.id] ?? [];
+  // 静态 children（schema 节点等由加载器一次性下发）优先于异步缓存，避免旧缓存空数组覆盖；
+  // hints 高于 loaded：重载后拿到「连接失败」提示时，不能再显示上一次成功加载的旧表列表
+  const children = item.children ?? hints[item.id] ?? tree.loaded[item.id] ?? [];
   const isLoading = tree.loading.has(item.id);
   const active = selectedId === item.id;
 
@@ -388,6 +410,7 @@ function SidebarNode({
             selectedId={selectedId}
             onSelect={onSelect}
             tree={tree}
+            hints={hints}
             onToggle={onToggle}
             onContextMenu={onContextMenu}
             showAction={showAction}

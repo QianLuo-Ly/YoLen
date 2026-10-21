@@ -97,6 +97,9 @@ export function TerminalView({ connId }: Props) {
     });
 
     // 键盘输入 → 主进程 shell stdin（rAF 聚合：逐键合并到下一帧一次性发送，减少 IPC 洪泛）
+    // 大粘贴按 64KB 分块循环发送：主进程对单条输入有 1MB 上限且超限静默丢弃，
+    // 整段一次性发出会让大段粘贴无声消失
+    const SHELL_INPUT_CHUNK = 64 * 1024;
     let pendingInput = '';
     let rafId: number | null = null;
     const flushInput = () => {
@@ -104,9 +107,11 @@ export function TerminalView({ connId }: Props) {
       if (!pendingInput) return;
       const data = pendingInput;
       pendingInput = '';
-      void window.yolen.sshShellInput(connId, data).catch(() => {
-        // 会话可能已断开，忽略
-      });
+      for (let i = 0; i < data.length; i += SHELL_INPUT_CHUNK) {
+        void window.yolen.sshShellInput(connId, data.slice(i, i + SHELL_INPUT_CHUNK)).catch(() => {
+          // 会话可能已断开，忽略
+        });
+      }
     };
     const disposeData = term.onData((data) => {
       pendingInput += data;
@@ -143,11 +148,15 @@ export function TerminalView({ connId }: Props) {
 
     return () => {
       if (rafId != null) cancelAnimationFrame(rafId);
-      // 卸载前补发缓冲中的输入（连接可能仍存活，避免丢键）
+      // 卸载前补发缓冲中的输入（连接可能仍存活，避免丢键；同样分块）
       if (pendingInput) {
-        void window.yolen.sshShellInput(connId, pendingInput).catch(() => {
-          // 会话可能已断开，忽略
-        });
+        for (let i = 0; i < pendingInput.length; i += SHELL_INPUT_CHUNK) {
+          void window.yolen
+            .sshShellInput(connId, pendingInput.slice(i, i + SHELL_INPUT_CHUNK))
+            .catch(() => {
+              // 会话可能已断开，忽略
+            });
+        }
         pendingInput = '';
       }
       if (resizeTimer) clearTimeout(resizeTimer);

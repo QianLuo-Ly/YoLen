@@ -50,6 +50,12 @@ import type {
   SshForwardRule,
   SshForwardStatus
 } from './terminal';
+
+/** SFTP 批量上传结果：逐文件容错，failed 携带失败清单（单个失败不中止整批） */
+export interface SftpUploadResultData {
+  uploaded: number;
+  failed: Array<{ name: string; error: string }>;
+}
 import type {
   MqBinding,
   MqConnectResult,
@@ -217,12 +223,12 @@ export interface YolenApi {
   getPathForFile: (file: File) => string;
   onSshEvent: (listener: (event: SshEvent) => void) => () => void;
   sftpList: (connId: string, path: string) => Promise<SftpResult<SftpItem[]>>;
-  sftpUpload: (connId: string, remoteDir: string) => Promise<SftpResult<{ uploaded: number }>>;
+  sftpUpload: (connId: string, remoteDir: string) => Promise<SftpResult<SftpUploadResultData>>;
   sftpUploadPaths: (
     connId: string,
     remoteDir: string,
     localPaths: string[]
-  ) => Promise<SftpResult<{ uploaded: number }>>;
+  ) => Promise<SftpResult<SftpUploadResultData>>;
   sftpDownload: (
     connId: string,
     remotePath: string

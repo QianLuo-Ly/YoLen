@@ -99,12 +99,35 @@ export interface ActiveConnection {
     index: string,
     payload: unknown
   ) => Promise<{ count: number }>;
+  /**
+   * 类型特有：开启**连接级绑定**的真实事务（仅 mssql 实现）。
+   *
+   * 为什么需要：mssql 的 conn.query 走 pool.request()，每次执行从池里取空闲连接、用完归还——
+   * 用 BEGIN/COMMIT 文本语句做导入事务时，各语句可能落在不同物理连接上（COMMIT 报
+   * 「没有相应的 BEGIN TRANSACTION」，INSERT 脱离事务无法回滚）。node-mssql 必须
+   * 经 pool.transaction() 让语句走绑定的 Transaction 对象。其余方言（mysql/pg/sqlite/oracle）
+   * 都是单连接，文本事务语句没有此问题，不实现本能力。
+   */
+  beginTransaction?: () => Promise<DbImportTx>;
+}
+
+/** 导入事务句柄（beginTransaction 返回；语句/提交/回滚全部绑定同一物理连接） */
+export interface DbImportTx {
+  query: (sql: string, params?: unknown[]) => Promise<void>;
+  commit: () => Promise<void>;
+  rollback: () => Promise<void>;
 }
 
 /** 活跃连接池：id → 连接（主进程常驻，按配置 id 管理） */
 export const connections = new Map<string, ActiveConnection>();
 /** 连接建立中（id → in-flight promise）：并发 connectDb 复用同一建立过程，避免重复建连接泄漏 */
 export const connecting = new Map<string, Promise<void>>();
+/**
+ * 数据导入进行中的连接 id 集合：导入事务与用户查询共用同一连接（mysql/pg/sqlite/oracle
+ * 单会话；mssql 即使事务走独立物理连接，DELETE 清空也在同一库上）。导入期间 DB_QUERY
+ * 直接拒绝，防止用户写入被卷进导入事务（ROLLBACK 连带撤销用户数据 / 用户 COMMIT 截断导入事务）。
+ */
+export const importingConnections = new Set<string>();
 
 /**
  * 运行中查询注册表（`DB_QUERY` 登记 / `DB_CANCEL_QUERY` 取消）：

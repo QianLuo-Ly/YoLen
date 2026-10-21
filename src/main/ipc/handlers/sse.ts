@@ -2,7 +2,7 @@ import { ipcMain, type WebContents } from 'electron';
 import { IpcChannels, type KeyValuePair, type SseEvent } from '@shared/types';
 import { messageOfCause } from '@shared/utils';
 import { assertSafeRequestUrl, isTrustedSender } from '../trust';
-import { onRendererContextLost } from '../lifecycle';
+import { onRendererContextLost, registerQuitCleanup } from '../lifecycle';
 import { proxyFetch } from '../../proxy';
 
 /** 活跃的 SSE 连接（connectionId → 控制句柄） */
@@ -170,6 +170,14 @@ export function registerSseHandlers(): void {
         conn.controller.abort();
         connections.delete(id);
       }
+    }
+  });
+
+  // 应用退出前的清理窗口内中止全部 SSE 流（长连接 fetch，与 WebSocket 同理不靠进程退出兜底）
+  registerQuitCleanup(() => {
+    for (const [id, conn] of connections) {
+      conn.controller.abort();
+      connections.delete(id);
     }
   });
 

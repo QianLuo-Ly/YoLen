@@ -139,6 +139,7 @@ export const DEFAULT_PORTS: Record<DbKind, number> = {
   mongodb: dbKindMeta('mongodb').defaultPort,
   es: dbKindMeta('es').defaultPort,
   clickhouse: dbKindMeta('clickhouse').defaultPort,
+  influxdb: dbKindMeta('influxdb').defaultPort,
   sqlite: dbKindMeta('sqlite').defaultPort
 };
 

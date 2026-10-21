@@ -152,7 +152,17 @@ export function parseSetCookie(
 
   const finalPath = path && path[0] === '/' ? path : defaultCookiePath(requestPath);
 
-  return { domain, path: finalPath, name, value, secure, httpOnly, hostOnly, expires, created: now };
+  return {
+    domain,
+    path: finalPath,
+    name,
+    value,
+    secure,
+    httpOnly,
+    hostOnly,
+    expires,
+    created: now
+  };
 }
 
 /* ===================== 纯函数：匹配 ===================== */
@@ -225,14 +235,28 @@ export function buildCookieHeader(cookies: StoredCookie[]): string {
  * 同名以手填值优先（用户显式配置优先于自动回填）。
  */
 export function mergeCookieHeader(manual: string, jar: string): string {
-  const manualPairs = manual ? manual.split(';').map((s) => s.trim()).filter(Boolean) : [];
-  const manualNames = new Set(manualPairs.map((p) => p.slice(0, p.indexOf('=')).toLowerCase()));
+  // 无 `=` 的片段不是合法的 name=value 对（RFC 6265 cookie-pair 语法），直接透传不参与去重；
+  // 此前 indexOf('=') 为 -1 时 slice(0,-1) 会截出错误键名，误判同名导致 jar cookie 被错误剔除
+  const nameOf = (p: string): string | null => {
+    const eq = p.indexOf('=');
+    return eq <= 0 ? null : p.slice(0, eq).trim().toLowerCase();
+  };
+  const manualPairs = manual
+    ? manual
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const manualNames = new Set(manualPairs.map(nameOf).filter((n): n is string => n !== null));
   const jarPairs = jar
     ? jar
         .split(';')
         .map((s) => s.trim())
         .filter(Boolean)
-        .filter((p) => !manualNames.has(p.slice(0, p.indexOf('=')).toLowerCase()))
+        .filter((p) => {
+          const n = nameOf(p);
+          return n === null || !manualNames.has(n);
+        })
     : [];
   return [...manualPairs, ...jarPairs].join('; ');
 }
@@ -414,6 +438,26 @@ export async function storeSetCookieHeaders(
     const cookies = await loadCookieStore();
     const next = applySetCookieHeaders(cookies, headers, requestUrl, now);
     await saveCookieStore(next);
+  });
+}
+
+/**
+ * 将一条请求链路（含重定向逐跳）收到的 Set-Cookie 合并进持久化表并写盘。
+ * 请求侧持有的是发送时刻的内存 jar 快照；并发请求若各自整体覆盖写盘会
+ * last-writer-wins 丢掉对方写入的 cookie——此处改为在串行队列里把本链路的
+ * Set-Cookie 重放到**最新**持久化状态之上，只合并增量。
+ */
+export async function mergeAndSaveRedirectCookies(
+  hops: Array<{ url: string; headers: string[] }>,
+  now: number = Date.now()
+): Promise<void> {
+  if (hops.length === 0) return;
+  await enqueueMutate(async () => {
+    let cookies = await loadCookieStore();
+    for (const hop of hops) {
+      cookies = applySetCookieHeaders(cookies, hop.headers, hop.url, now);
+    }
+    await saveCookieStore(cookies);
   });
 }
 

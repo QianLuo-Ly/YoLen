@@ -2,7 +2,12 @@ import { useState } from 'react';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
-import { createCollectionId, deleteCollection, loadCollections, saveCollection } from '../../utils/store';
+import {
+  createCollectionId,
+  deleteCollection,
+  loadCollections,
+  saveCollection
+} from '../../utils/store';
 
 interface Props {
   /** 编辑的分组 id；undefined 表示新建 */

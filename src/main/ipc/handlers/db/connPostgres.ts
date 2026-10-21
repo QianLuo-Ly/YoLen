@@ -1,6 +1,12 @@
 import type { DbConnectionConfig } from '@shared/types';
 import { resolveTlsOptions, tlsOptionsFingerprint } from '../../tls';
-import { buildConnectOptions, connections, disconnect, loadDriver, type ActiveConnection } from './util';
+import {
+  buildConnectOptions,
+  connections,
+  disconnect,
+  loadDriver,
+  type ActiveConnection
+} from './util';
 import { normalizeRows } from './serialize';
 
 /**
@@ -55,7 +61,8 @@ export async function createPostgresConnection(
     port: config.port,
     user: config.user,
     // 记录实际绑定库：PG 连接固定单库，供 listTables 校验请求库避免跨库误导
-    database: config.databases[0],
+    //（databases 允许缺省：不填库时依赖服务端按用户默认 search_path 解析）
+    database: Array.isArray(config.databases) ? config.databases[0] : undefined,
     // 记录 SSL 配置：编辑连接后幂等比较发现差异 → 断开重建使新配置生效
     ssl: Boolean(config.ssl),
     tlsFingerprint: tlsOptionsFingerprint(tlsOptions),

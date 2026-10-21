@@ -26,6 +26,7 @@ const DRIVER_FILE: Record<DbKind, string> = {
   es: 'connEs.ts',
   mssql: 'connMssql.ts',
   clickhouse: 'connClickhouse.ts',
+  influxdb: 'connInflux.ts',
   sqlite: 'connSqlite.ts'
 };
 
@@ -42,9 +43,10 @@ describe('可中断类型清单与驱动实现一致性', () => {
 
   it('清单内的类型，驱动均实现了 cancelQuery', () => {
     for (const kind of CANCELABLE_DB_KINDS) {
-      expect(readDriverSource(kind), `${kind}：清单标记为可中断，但驱动未实现 cancelQuery`).toContain(
-        'cancelQuery'
-      );
+      expect(
+        readDriverSource(kind),
+        `${kind}：清单标记为可中断，但驱动未实现 cancelQuery`
+      ).toContain('cancelQuery');
     }
   });
 

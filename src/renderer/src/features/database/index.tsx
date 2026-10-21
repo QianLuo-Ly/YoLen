@@ -9,6 +9,7 @@ import {
   type OpenSqlConsolePayload
 } from '../types';
 import { dbKindCapabilities, dbKindMeta } from '@shared/types';
+import { fluxMeasurementPreview, fluxQuote } from '@shared/utils';
 import type { DbConnectionConfig } from '@shared/types';
 import {
   CheckIcon,
@@ -230,7 +231,7 @@ export const databaseModule: ModuleMeta = {
       const items: ContextMenuItem[] = [];
       if (caps.canSqlConsole) {
         items.push({
-          label: '新建 SQL 控制台',
+          label: caps.family === 'ts' ? '新建 Flux 控制台' : '新建 SQL 控制台',
           icon: <TerminalIcon size={14} />,
           onSelect: () => openSqlConsole(conn.id)
         });
@@ -321,6 +322,23 @@ export const databaseModule: ModuleMeta = {
             icon: <TableIcon size={14} />,
             kind: 'dialog',
             dialogKey: 'create-collection'
+          }
+        ];
+      }
+      // 时序库节点（InfluxDB Bucket）：Bucket/Measurement 由写入隐式创建，无建删语义，
+      // 唯一入口是绑定该 Bucket 的 Flux 控制台（预填 from(bucket:) 骨架，省去手抄 bucket 名）
+      if (caps.family === 'ts') {
+        return [
+          {
+            label: '新建 Flux 控制台',
+            icon: <TerminalIcon size={14} />,
+            onSelect: () =>
+              openSqlConsole(
+                c.id,
+                undefined,
+                undefined,
+                `from(bucket: ${fluxQuote(dbName)})\n  |> range(start: -1h)\n  |> limit(n: 100)`
+              )
           }
         ];
       }
@@ -419,6 +437,23 @@ export const databaseModule: ModuleMeta = {
             danger: true,
             kind: 'dialog',
             dialogKey: 'drop-table'
+          }
+        ];
+      }
+      // 时序表节点（InfluxDB Measurement）：无删改语义，入口为预填模板脚本的 Flux 控制台
+      if (caps.family === 'ts') {
+        return [
+          {
+            label: '新建 Flux 控制台',
+            icon: <TerminalIcon size={14} />,
+            onSelect: () =>
+              openSqlConsole(
+                c.id,
+                undefined,
+                undefined,
+                // 预填可运行的预览脚本（起点，用户可继续改）；构造纯函数已过白名单校验
+                fluxMeasurementPreview(parsed.database, parsed.table, '-24h', 100)
+              )
           }
         ];
       }

@@ -26,9 +26,7 @@ describe('validateForwardRule', () => {
 
   it('动态转发不要求目标地址', () => {
     expect(
-      validateForwardRule(
-        rule({ type: 'dynamic', targetHost: '', targetPort: 0, bindPort: 1080 })
-      )
+      validateForwardRule(rule({ type: 'dynamic', targetHost: '', targetPort: 0, bindPort: 1080 }))
     ).toBeNull();
   });
 

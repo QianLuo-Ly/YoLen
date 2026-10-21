@@ -265,7 +265,10 @@ function buildBodyFromContent(doc: Json, content: unknown): BodyResult {
   if (formKey && isObj(content[formKey])) {
     const schema = deref(doc, (content[formKey] as Record<string, unknown>).schema);
     const example = schemaExample(doc, schema, 0, new Set());
-    return { body: { type: 'form', content: toFormString(example) }, contentType: formKey };
+    // multipart 不回填 Content-Type：带着 multipart 头却发 urlencoded 体（无 boundary）必 400。
+    // 生成 form 体但不声明媒体类型，发送端按 urlencoded 处理；需要真正的 multipart（含文件字段）
+    // 由用户在编辑器里手动切换 body 类型补齐
+    return { body: { type: 'form', content: toFormString(example) } };
   }
   const textKey = keys.find((k) => k.startsWith('text/'));
   if (textKey) {
@@ -488,12 +491,14 @@ function buildOperation(doc: Json, ctx: BuildContext): ParsedOperation {
     bodyResult = { body: { type: 'form', content: toFormString(formFields) } };
   }
 
-  // Content-Type：优先请求体媒体类型，其次 2.0 consumes
+  // Content-Type：优先请求体媒体类型，其次 2.0 consumes（multipart 同样不回填，
+  // 避免无 boundary 的非法 multipart 请求，理由见 buildBodyFromContent 的 form 分支）
   let contentType = bodyResult.contentType;
   if (
     !contentType &&
     Array.isArray(operation.consumes) &&
-    typeof operation.consumes[0] === 'string'
+    typeof operation.consumes[0] === 'string' &&
+    operation.consumes[0] !== 'multipart/form-data'
   ) {
     contentType = operation.consumes[0];
   }

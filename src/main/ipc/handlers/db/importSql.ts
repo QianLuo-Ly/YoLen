@@ -24,6 +24,32 @@ export function clampBatchSize(value: unknown): number {
   return rounded;
 }
 
+/**
+ * 单条语句绑定参数上限（按 kind；null = 无已知硬上限，不钳制）。
+ * mssql RPC 参数上限 2100（200 行 × 11 列的普通宽表即触发）；mysql 协议族 / postgres
+ * 占位符上限 65535；SQLite 取编译期保守值 999（SQLITE_MAX_VARIABLE_NUMBER 随编译配置
+ * 在 999-32766 间浮动，取下限）。oracle 单行插入（multiRow=false）天然不超；clickhouse
+ * 参数无硬上限。
+ */
+export function maxBoundParams(kind: DbKind): number | null {
+  if (kind === 'mssql') return 2100;
+  if (isMysqlFamily(kind) || kind === 'postgres') return 65535;
+  if (kind === 'sqlite') return 999;
+  return null;
+}
+
+/**
+ * 按列数二次钳制批大小：单条多行 INSERT 的参数数 ≈ 行数 × 列数（空值不占位，此为上界），
+ * 必须满足 行数 ≤ floor(参数上限 / 列数)，否则驱动直接报错导入失败。
+ */
+export function clampBatchSizeFor(kind: DbKind, columnCount: number, value: unknown): number {
+  const base = clampBatchSize(value);
+  const limit = maxBoundParams(kind);
+  if (!limit) return base;
+  const perColumn = Math.max(1, Math.floor(limit / Math.max(1, columnCount)));
+  return Math.min(base, perColumn);
+}
+
 /** 一条待执行语句（SQL + 位置参数） */
 export interface ImportSqlStatement {
   sql: string;
@@ -155,10 +181,7 @@ export function effectiveColumns(mappings: DbImportColumnMapping[]): string[] {
  * 按 mappings 投影一行的值：target 为空的映射被忽略，缺值补 null。
  * 返回数组与 effectiveColumns 一一对应（同一过滤条件，保证列值对齐）。
  */
-export function projectRow(
-  mappings: DbImportColumnMapping[],
-  row: string[]
-): (string | null)[] {
+export function projectRow(mappings: DbImportColumnMapping[], row: string[]): (string | null)[] {
   const out: (string | null)[] = [];
   mappings.forEach((m, i) => {
     if (m.target.trim() === '') return;

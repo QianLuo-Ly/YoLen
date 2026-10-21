@@ -49,7 +49,9 @@ export function resolveExtractValues(
   response: ApiResponseResult
 ): ExtractOutcome[] {
   if (!rules || rules.length === 0) return [];
-  const enabled = rules.filter((r) => r.enabled && r.variable.trim() !== '' && r.path.trim() !== '');
+  const enabled = rules.filter(
+    (r) => r.enabled && r.variable.trim() !== '' && r.path.trim() !== ''
+  );
   if (enabled.length === 0) return [];
 
   // 响应体 JSON 只在确需时解析一次

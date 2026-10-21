@@ -3,9 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <title>YoLen</title>
+    <!-- CSP 说明：connect-src 必须保留 ws:/wss:（Socket.IO 面板渲染层直连用户目标主机，是核心功能）。
+         frame-ancestors 在 meta 中按规范被忽略（仅响应头生效），故不写假信心指令。 -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: yolen-bg:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: yolen-bg:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'"
     />
   </head>
   <body>

@@ -100,10 +100,7 @@ export function CommandPalette({ getEntries, onClose }: Props) {
     }));
   }, [entries, query]);
 
-  const total = useMemo(
-    () => groups.reduce((sum, block) => sum + block.rows.length, 0),
-    [groups]
-  );
+  const total = useMemo(() => groups.reduce((sum, block) => sum + block.rows.length, 0), [groups]);
 
   // 选中下标做边界收敛：查询变化或结果增减后不会指向不存在的行
   const selectedIndex = clampIndex(activeIndex, total);

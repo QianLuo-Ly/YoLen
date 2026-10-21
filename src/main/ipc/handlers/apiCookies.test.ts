@@ -56,18 +56,18 @@ describe('parseSetCookie（Set-Cookie 解析）', () => {
   });
 
   it('Expires 内含逗号不被误切分', () => {
-    const c = parseSetCookie(
-      'a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/',
-      URL_BASE,
-      0
-    );
+    const c = parseSetCookie('a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/', URL_BASE, 0);
     expect(c?.expires).toBe(Date.parse('Wed, 21 Oct 2026 07:28:00 GMT'));
     expect(c?.path).toBe('/');
   });
 
   it('Max-Age 优先于 Expires', () => {
     const now = 1_000_000;
-    const c = parseSetCookie('a=1; Expires=Wed, 21 Oct 2030 00:00:00 GMT; Max-Age=60', URL_BASE, now);
+    const c = parseSetCookie(
+      'a=1; Expires=Wed, 21 Oct 2030 00:00:00 GMT; Max-Age=60',
+      URL_BASE,
+      now
+    );
     expect(c?.expires).toBe(now + 60_000);
   });
 
@@ -161,7 +161,10 @@ describe('selectCookiesForUrl（回填选择）', () => {
 
 describe('buildCookieHeader / mergeCookieHeader', () => {
   it('构造 Cookie 头并去重同名', () => {
-    const header = buildCookieHeader([cookie({ name: 'a', value: '1' }), cookie({ name: 'a', value: '2' })]);
+    const header = buildCookieHeader([
+      cookie({ name: 'a', value: '1' }),
+      cookie({ name: 'a', value: '2' })
+    ]);
     expect(header).toBe('a=1');
   });
 
@@ -175,7 +178,9 @@ describe('buildCookieHeader / mergeCookieHeader', () => {
 describe('applySetCookieHeaders（写入表）', () => {
   it('同 domain/path/name 覆盖而非追加', () => {
     const now = 5000;
-    let table = parseSetCookie('sid=old', URL_BASE, now) ? [parseSetCookie('sid=old', URL_BASE, now)!] : [];
+    let table = parseSetCookie('sid=old', URL_BASE, now)
+      ? [parseSetCookie('sid=old', URL_BASE, now)!]
+      : [];
     table = applySetCookieHeaders(table, ['sid=new'], URL_BASE, now);
     expect(table).toHaveLength(1);
     expect(table[0].value).toBe('new');
@@ -192,7 +197,9 @@ describe('applySetCookieHeaders（写入表）', () => {
 describe('pruneExpired / sanitize / toApiCookie / normalizeCookieStore', () => {
   it('pruneExpired 只保留未过期', () => {
     const now = 100;
-    expect(pruneExpired([cookie({ expires: 99 }), cookie({ name: 'y' })], now).map((c) => c.name)).toEqual(['y']);
+    expect(
+      pruneExpired([cookie({ expires: 99 }), cookie({ name: 'y' })], now).map((c) => c.name)
+    ).toEqual(['y']);
   });
 
   it('值脱敏：>4 位保留前 4 位 + ***，否则全隐藏', () => {

@@ -12,6 +12,7 @@ import { isTrustedSender } from '../../trust';
 import {
   connections,
   findRunningQuery,
+  importingConnections,
   registerRunningQuery,
   unregisterRunningQuery
 } from './util';
@@ -157,14 +158,21 @@ export function registerDbOpsHandlers(): void {
           error: '未连接数据库'
         };
       }
+      // 数据导入进行中：导入事务与用户查询共用连接（见 util.importingConnections 注释）
+      if (importingConnections.has(id)) {
+        return {
+          ok: false,
+          fields: [],
+          rows: [],
+          rowCount: 0,
+          durationMs: 0,
+          error: '该连接正在导入数据，请等待导入完成后再执行查询'
+        };
+      }
       // 登记运行中查询：取消通道据连接 id + 发起方标识定位并中断本次查询。
       // 中断回调取自驱动自身实现（未实现的类型为 undefined，取消时返回明确提示），
       // 渲染层是否展示「取消」按钮由 shared 的 CANCELABLE_DB_KINDS 决定。
-      const entry = registerRunningQuery(
-        id,
-        conn.cancelQuery?.bind(conn),
-        options?.cancelKey
-      );
+      const entry = registerRunningQuery(id, conn.cancelQuery?.bind(conn), options?.cancelKey);
       const start = Date.now();
       try {
         // context：非关系型查询上下文（mongodb = "db|collection"，es = index，redis/mysql/pg 忽略）
@@ -204,11 +212,7 @@ export function registerDbOpsHandlers(): void {
   // 不支持中断的类型（SQLite 同步执行 / Redis 无单命令撤销）返回明确提示，而非静默失败。
   ipcMain.handle(
     IpcChannels.DB_CANCEL_QUERY,
-    async (
-      event,
-      id: string,
-      owner?: string
-    ): Promise<{ ok: boolean; error?: string }> => {
+    async (event, id: string, owner?: string): Promise<{ ok: boolean; error?: string }> => {
       if (!isTrustedSender(event)) return { ok: false, error: '拒绝访问：来源不可信' };
       const err = checkId(id) ?? checkOptionalString(owner, '取消标识', 128);
       if (err) return { ok: false, error: err };

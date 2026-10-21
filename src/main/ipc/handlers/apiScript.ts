@@ -303,7 +303,17 @@ function readSandboxRequest(context: vm.Context): unknown {
  */
 export function runApiScript(data: unknown): ApiScriptResult {
   const invalid = checkApiScriptInput(data);
-  if (invalid) return { ok: false, variables: [], logs: [], error: invalid };
+  if (invalid) {
+    // 校验失败 = 脚本一行未执行：原样回传输入中可解析的变量。
+    // 返回空表会让渲染层把整份环境变量清空（回写是覆盖式），数据丢失不可接受
+    const rawVariables = (data as ApiScriptInput | undefined)?.variables;
+    const echoVariables = Array.isArray(rawVariables)
+      ? rawVariables.filter(
+          (v): v is EnvVar => !!v && typeof v === 'object' && typeof v.key === 'string'
+        )
+      : [];
+    return { ok: false, variables: echoVariables, logs: [], error: invalid };
+  }
   const input = data as ApiScriptInput;
 
   // 变量表（脚本可增删改）

@@ -22,6 +22,8 @@ export interface ActiveSsh {
   /** 跳板机连接（经堡垒机中转时存在）：隧道依附其上，必须与目标连接一同关闭 */
   jumpClient?: Client;
   shell?: ClientChannel;
+  /** 最近一次终端尺寸（建 shell 前渲染层可能已发 resize：建连时序上 resize 先于 shell，需缓存待用） */
+  shellSize?: { rows: number; cols: number };
   sftp?: SFTPWrapper;
   /** SFTP 通道建立中（并发操作共用同一次建立，避免重复开通道） */
   sftpPromise?: Promise<SFTPWrapper>;
