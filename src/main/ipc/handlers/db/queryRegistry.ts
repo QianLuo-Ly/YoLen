@@ -26,6 +26,18 @@ export interface RunningQuery {
 /** 连接 id → 待结算查询队列（队首为正在执行的那条） */
 export const runningQueries = new Map<string, RunningQuery[]>();
 
+/**
+ * 取消请求无法作用于目标查询（已结算，或仍在驱动内部排队尚未开始执行）。
+ * 单独分型：调用方据此给出「无法中断」的明确提示并撤销取消标记，
+ * 而不是把它当成「已取消」或「中断失败」——前者会谎报、后者文案误导。
+ */
+export class QueryCancelNotApplicable extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'QueryCancelNotApplicable';
+  }
+}
+
 /** 登记一次查询，返回条目引用（注销时按引用比对，队列允许并发登记） */
 export function registerRunningQuery(
   id: string,
@@ -68,4 +80,39 @@ export function findRunningQuery(id: string, owner?: string): RunningQuery | und
     if (list[i]?.owner === owner) return list[i];
   }
   return undefined;
+}
+
+/**
+ * 生成 registry 条目的取消回调（ops.ts DB_QUERY 接线用），按查询隔离（修复旧「单槽位」缺陷：
+ * 同连接并发查询时取消总是命中最后发起的一条，而不是用户点取消的那条视图的查询）：
+ * - 请求级中断的驱动（clickhouse/es/influxdb/mongodb/mssql）：query 内经 cancelHooks
+ *   注册「本次查询专属」回调（可能晚于本函数调用，故以读取器注入），优先使用；
+ * - 语句击杀型驱动（mysql/pg/oracle）：回退连接级回调，但它只能打掉服务端当前正在
+ *   执行的语句（= 队首条目），故仅队首下发；非队首（驱动内部排队中）**抛
+ *   QueryCancelNotApplicable**——静默返回会让 handler 误报「已取消」，而语句随后照常执行
+ *   （DELETE/UPDATE 尤危）；也不能下发给队首，那会误杀别人的查询还谎称执行失败；
+ * - 两者皆无：抛明确提示（调用方展示「该数据库类型不支持中断查询」）。
+ */
+export function createQueryCancel(opts: {
+  /** 条目所在连接的 id（队首判定用） */
+  id: string;
+  entry: RunningQuery;
+  /** 读取本次查询专属取消回调（per-query 驱动注册；未注册返回 undefined） */
+  getQueryCancel: () => (() => void | Promise<void>) | undefined;
+  /** 连接级语句击杀回调；不支持中断的连接为 undefined */
+  connectionCancel?: () => void | Promise<void>;
+}): () => Promise<void> {
+  return async () => {
+    const perQuery = opts.getQueryCancel();
+    if (perQuery) return perQuery();
+    if (!opts.connectionCancel) throw new Error('该数据库类型不支持中断查询');
+    const list = runningQueries.get(opts.id);
+    if (!list?.includes(opts.entry)) {
+      throw new QueryCancelNotApplicable('该查询已结束，无需取消');
+    }
+    if (list[0] !== opts.entry) {
+      throw new QueryCancelNotApplicable('该查询尚未开始执行（排队中），无法中断；请等待其开始后再取消');
+    }
+    await opts.connectionCancel();
+  };
 }

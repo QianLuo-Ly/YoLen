@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   activeRunningQuery,
+  createQueryCancel,
   findRunningQuery,
+  QueryCancelNotApplicable,
   registerRunningQuery,
   runningQueries,
   unregisterRunningQuery
@@ -117,5 +119,103 @@ describe('按发起方定位待取消的查询', () => {
     const other = registerRunningQuery('c2', undefined, 'console:2');
     expect(findRunningQuery('c1', 'console:2')).toBeUndefined();
     expect(findRunningQuery('c2', 'console:2')).toBe(other);
+  });
+});
+
+describe('取消回调按查询隔离（createQueryCancel）', () => {
+  beforeEach(() => {
+    runningQueries.clear();
+  });
+
+  it('per-query 回调已注册时优先使用（请求级驱动：取消命中发起方自己的查询）', async () => {
+    const entry = registerRunningQuery('c1', undefined, 'console:1');
+    let perQueryCalled = 0;
+    let connectionCancelCalled = 0;
+    const cancel = createQueryCancel({
+      id: 'c1',
+      entry,
+      getQueryCancel: () => () => {
+        perQueryCalled += 1;
+      },
+      connectionCancel: () => {
+        connectionCancelCalled += 1;
+      }
+    });
+    await cancel();
+    expect(perQueryCalled).toBe(1);
+    expect(connectionCancelCalled).toBe(0);
+  });
+
+  it('per-query 驱动的注册窗口期（hooks 未注册且无连接级回调）：抛明确提示，取消标记由 handler 撤销', async () => {
+    const entry = registerRunningQuery('c1', undefined, 'console:1');
+    const cancel = createQueryCancel({
+      id: 'c1',
+      entry,
+      getQueryCancel: () => undefined,
+      connectionCancel: undefined // clickhouse/es/influx/mongo/mssql 已无连接级 cancelQuery
+    });
+    await expect(cancel()).rejects.toThrow('该数据库类型不支持中断查询');
+  });
+
+  it('语句击杀型：队首条目下发连接级回调', async () => {
+    const entry = registerRunningQuery('c1', undefined, 'console:1');
+    let connectionCancelCalled = 0;
+    const cancel = createQueryCancel({
+      id: 'c1',
+      entry,
+      getQueryCancel: () => undefined,
+      connectionCancel: () => {
+        connectionCancelCalled += 1;
+      }
+    });
+    await cancel();
+    expect(connectionCancelCalled).toBe(1);
+  });
+
+  it('语句击杀型：非队首条目（驱动排队中）不下发击杀，抛「无法中断」而非静默成功', async () => {
+    // 队首是别的条目：本条目排在后面，尚未开始执行
+    const head = registerRunningQuery('c1', undefined, 'console:0');
+    const queued = registerRunningQuery('c1', undefined, 'console:1');
+    expect(activeRunningQuery('c1')).toBe(head);
+    let connectionCancelCalled = 0;
+    const cancel = createQueryCancel({
+      id: 'c1',
+      entry: queued,
+      getQueryCancel: () => undefined,
+      connectionCancel: () => {
+        connectionCancelCalled += 1;
+      }
+    });
+    // 关键：静默返回会让 handler 报「已取消」，而语句随后照常执行
+    await expect(cancel()).rejects.toThrow(QueryCancelNotApplicable);
+    await expect(cancel()).rejects.toThrow('尚未开始执行');
+    expect(connectionCancelCalled).toBe(0);
+  });
+
+  it('连接不支持中断时抛明确提示（而非静默失败）', async () => {
+    const entry = registerRunningQuery('c1', undefined, 'console:1');
+    const cancel = createQueryCancel({
+      id: 'c1',
+      entry,
+      getQueryCancel: () => undefined,
+      connectionCancel: undefined
+    });
+    await expect(cancel()).rejects.toThrow('该数据库类型不支持中断查询');
+  });
+
+  it('条目注销后队首易主：旧条目不再被击杀，明确提示查询已结束', async () => {
+    const head = registerRunningQuery('c1', undefined, 'console:1');
+    unregisterRunningQuery('c1', head);
+    let called = 0;
+    const cancel2 = createQueryCancel({
+      id: 'c1',
+      entry: head,
+      getQueryCancel: () => undefined,
+      connectionCancel: () => {
+        called += 1;
+      }
+    });
+    await expect(cancel2()).rejects.toThrow('该查询已结束');
+    expect(called).toBe(0);
   });
 });

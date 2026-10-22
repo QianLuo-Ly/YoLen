@@ -325,26 +325,38 @@ export function MqPanel({ connection }: Props) {
   };
 
   const handleDisconnect = async () => {
-    await window.yolen.disconnectMq(connection.id);
-    setConnected(false);
-    setCurrentConnectionId(null);
-    setDestinations([]);
-    setMessages([]);
-    setView('messages');
+    try {
+      await window.yolen.disconnectMq(connection.id);
+    } finally {
+      // 连接已不成立，无论 IPC 是否报错都回到未连接态（避免残留「已连接」假象）。
+      // 全局「当前连接」标记仅当确实属于本连接时才清——可能属于其他已连接配置
+      // （本面板未连接时点断开，不能误清别人的标记；与上方 closed 事件处理同口径）
+      setConnected(false);
+      setDestinations([]);
+      setMessages([]);
+      setView('messages');
+      if (getCurrentConnectionId() === connection.id) setCurrentConnectionId(null);
+    }
   };
 
   /** 手动连接（首次进入 / 断线重连共用：不自动连接，由用户点击触发） */
   const handleConnect = async () => {
     setConnecting(true);
     setListError(null);
-    const res = await window.yolen.connectMq(connection);
-    setConnecting(false);
-    if (res.ok) {
-      setConnected(true);
-      setCurrentConnectionId(connection.id);
-      // 目的地列表由 useEffect([connected]) 统一加载，这里不再重复请求（此前多发一次）
-    } else {
-      setListError(`连接失败：${res.error ?? '未知错误'}`);
+    try {
+      const res = await window.yolen.connectMq(connection);
+      if (res.ok) {
+        setConnected(true);
+        setCurrentConnectionId(connection.id);
+        // 目的地列表由 useEffect([connected]) 统一加载，这里不再重复请求（此前多发一次）
+      } else {
+        setListError(`连接失败：${res.error ?? '未知错误'}`);
+      }
+    } catch (error) {
+      // IPC 层异常（超时 / 校验拒绝等）：显示文案，按钮复位可重试
+      setListError(`连接失败：${error instanceof Error ? error.message : '未知错误'}`);
+    } finally {
+      setConnecting(false);
     }
   };
 

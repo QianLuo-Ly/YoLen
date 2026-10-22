@@ -335,6 +335,7 @@ export default function App() {
         <CommandPalette
           getEntries={() =>
             buildCommandEntries({
+              activeModule,
               onNavigate: handleCommandNavigate,
               onActivateTableTab: handleCommandActivateTab,
               tabs

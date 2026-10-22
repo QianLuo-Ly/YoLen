@@ -639,7 +639,9 @@ export const DB_KIND_CAPABILITIES: Record<DbKind, DbKindCapabilities> = {
     // 不能也不该在连接表单里预填（填了不会生效，属误导）
     databaseField: 'none',
     supportsSsl: true,
-    connStrSsl: false
+    // 连接串支持 ssl=true/false 显式指定（connectionString.ts 有对应解析分支），必须放行回填，
+    // 否则粘贴带 ?ssl=true 的连接串会静默降级为明文 HTTP 传输 Token
+    connStrSsl: true
   },
   sqlite: {
     family: 'relational',

@@ -1,9 +1,10 @@
-import { app, ipcMain } from 'electron';
+import { app, ipcMain, safeStorage } from 'electron';
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { IpcChannels, type ApiCookie } from '@shared/types';
-import { messageOf } from '@shared/utils';
+import { ENC_PREFIX, messageOf } from '@shared/utils';
 import { isTrustedSender } from '../trust';
+import { SECRET_MAX_CHARS } from '../secret';
 
 /**
  * Cookie jar（主进程维护，按域名存储，发送请求时自动回填）。
@@ -15,7 +16,8 @@ import { isTrustedSender } from '../trust';
  * - 跨域重定向：先剥离手动 Cookie（既有的安全行为），再按新目标域回填其自身 cookie
  *   （等价浏览器行为——域 A 的 cookie 不会跑到域 B，但域 B 已有的 cookie 可以带上）。
  *
- * cookie 值属于凭据：列表接口回渲染层时**一律脱敏**（只留前 4 位 + `***`），不回显明文（AGENTS.md §5.3）。
+ * cookie 值属于凭据：列表接口回渲染层时**一律脱敏**（只留前 4 位 + `***`），不回显明文（AGENTS.md §5.3）；
+ * 落盘前经 safeStorage 加密为 `enc:` 密文（与连接凭据同语义），安全存储不可用时告警后明文落盘、不静默。
  *
  * 存储：落在 userData 下的独立 JSON 文件（与 ssh known_hosts 同思路）。
  * 之所以不走通用键值存储：`store:*` 的 key 白名单在 shared 层（本任务范围内不可改），
@@ -338,7 +340,9 @@ export function normalizeCookieStore(raw: unknown): StoredCookie[] {
       domain: c.domain,
       path: c.path,
       name: c.name,
-      value: c.value.slice(0, MAX_COOKIE_VALUE_LEN),
+      // 值可能是 `enc:` 密文（base64 后比明文长 ~1/3）：此处不做长度截断（会截坏密文），
+      // 明文长度上限在 loadCookieStore 解密后统一 clamp
+      value: c.value,
       secure: c.secure === true,
       httpOnly: c.httpOnly === true,
       hostOnly: c.hostOnly !== false,
@@ -375,6 +379,38 @@ function cookieFile(): string {
   return join(app.getPath('userData'), STORE_FILE);
 }
 
+/* ===== cookie 值加解密（safeStorage；§5.3 凭据禁明文持久化）===== */
+
+/** safeStorage 不可用时的明文落盘告警（每进程一次，与连接凭据的降级策略一致：告警而非静默） */
+let plaintextWarned = false;
+function warnPlaintextOnce(): void {
+  if (plaintextWarned) return;
+  plaintextWarned = true;
+  console.error('[api-cookies] 系统安全存储不可用，cookie 值将以明文保存（重启后登录态仍可用，但磁盘可读）');
+}
+
+/** 明文 → `enc:` 密文；安全存储不可用时告警后原样返回（不静默降级也不中断登录流程） */
+function protectValue(value: string): string {
+  if (!value || !safeStorage.isEncryptionAvailable()) {
+    if (value) warnPlaintextOnce();
+    return value;
+  }
+  return ENC_PREFIX + safeStorage.encryptString(value).toString('base64');
+}
+
+/** `enc:` 密文 → 明文；非密文原样返回。解密失败/密文超限返回 null（由调用方丢弃该条） */
+function unprotectValue(value: string): string | null {
+  if (!value.startsWith(ENC_PREFIX)) return value;
+  const cipher = value.slice(ENC_PREFIX.length);
+  if (cipher.length > SECRET_MAX_CHARS) return null;
+  try {
+    return safeStorage.decryptString(Buffer.from(cipher, 'base64'));
+  } catch {
+    // 解密失败（换机器 / 系统密钥变更）：旧密文无法还原，视同会话失效丢弃，不把密文当值用
+    return null;
+  }
+}
+
 /** 读取 cookie 表（文件不存在/损坏 → 空表；绝不静默覆盖损坏文件） */
 export async function loadCookieStore(): Promise<StoredCookie[]> {
   let raw: string;
@@ -386,24 +422,40 @@ export async function loadCookieStore(): Promise<StoredCookie[]> {
     }
     return [];
   }
+  let stored: StoredCookie[];
   try {
-    return normalizeCookieStore(JSON.parse(raw));
+    stored = normalizeCookieStore(JSON.parse(raw));
   } catch {
     const backup = `${cookieFile()}.corrupt-${Date.now()}.bak`;
     await rename(cookieFile(), backup).catch(() => undefined);
     console.error(`[api-cookies] 存储损坏，已备份为 ${backup}`);
     return [];
   }
+  // 逐条还原：密文解不开的条目丢弃（旧会话无法恢复，视同过期），明文在内存里 clamp 到上限
+  const out: StoredCookie[] = [];
+  for (const c of stored) {
+    const value = unprotectValue(c.value);
+    if (value === null) {
+      console.error(`[api-cookies] cookie 解密失败已丢弃（domain=${c.domain} name=${c.name}）`);
+      continue;
+    }
+    out.push({ ...c, value: value.slice(0, MAX_COOKIE_VALUE_LEN) });
+  }
+  return out;
 }
 
-/** 原子写入 cookie 表（临时文件 → fsync → rename） */
+/** 原子写入 cookie 表（临时文件 → fsync → rename；值先经 safeStorage 加密） */
 export async function saveCookieStore(cookies: StoredCookie[]): Promise<void> {
   await ensureUserDataDir();
   const file = cookieFile();
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   const handle = await open(tmp, 'w');
   try {
-    await handle.writeFile(JSON.stringify({ version: 1, cookies }), 'utf-8');
+    // version 2：值字段由明文改为 `enc:` 密文（version 1 文件读入时按「非 enc: 即明文」兼容）
+    await handle.writeFile(
+      JSON.stringify({ version: 2, cookies: cookies.map((c) => ({ ...c, value: protectValue(c.value) })) }),
+      'utf-8'
+    );
     await handle.sync();
   } finally {
     await handle.close();

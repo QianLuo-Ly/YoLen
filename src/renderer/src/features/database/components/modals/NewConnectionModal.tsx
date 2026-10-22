@@ -87,7 +87,15 @@ export function NewConnectionModal({ onClose, initial }: Props) {
 
   const selectKind = (next: DbKind) => {
     setKind(next);
-    setConfig((prev) => ({ ...prev, kind: next, port: DEFAULT_PORTS[next] }));
+    // databaseField 'none' 的类型（InfluxDB / SQLite / ES）没有库字段：残留旧类型的库名
+    // 会在侧栏卡片描述里冒充「已选库」（连接本身不消费该字段），切换时直接清空
+    const clearDbs = dbKindCapabilities(next).databaseField === 'none';
+    setConfig((prev) => ({
+      ...prev,
+      kind: next,
+      port: DEFAULT_PORTS[next],
+      ...(clearDbs ? { databases: [] } : {})
+    }));
     driver.clearError();
     setTestResult(null);
   };
@@ -105,7 +113,7 @@ export function NewConnectionModal({ onClose, initial }: Props) {
     const parsed = parseConnectionString(trimmed);
     if (!parsed) return;
     const newKind = parsed.kind;
-    // 连接串 SSL 参数解析能力（PG/MSSQL/ClickHouse 的连接串可携带 sslmode/encrypt/ssl；其余类型不覆盖已有设置）
+    // 连接串 SSL 参数解析能力（PG/MSSQL/ClickHouse/InfluxDB 的连接串可携带 sslmode/encrypt/ssl；其余类型不覆盖已有设置）
     const newCaps = dbKindCapabilities(newKind);
     setKind(newKind);
     setConfig((prev) => ({
@@ -115,7 +123,15 @@ export function NewConnectionModal({ onClose, initial }: Props) {
       port: parsed.port,
       user: parsed.user,
       password: parsed.password,
-      databases: parsed.database ? [parsed.database] : prev.databases,
+      // databaseField 'none' 的类型（InfluxDB 等）没有库字段：路径段（Bucket）不生效，
+      // 填进去只会在侧栏卡片描述里造成「已选库」的误导，一律清空；
+      // 否则优先用连接串里的库名，连接串没带库时沿用已填值
+      databases:
+        newCaps.databaseField === 'none'
+          ? []
+          : parsed.database
+            ? [parsed.database]
+            : prev.databases,
       filePath: parsed.filePath ?? prev.filePath,
       ssl: newCaps.connStrSsl ? (parsed.ssl ?? prev.ssl) : prev.ssl
     }));

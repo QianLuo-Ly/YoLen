@@ -165,14 +165,17 @@ const store = createConnectionStore<DbConnectionConfig>({
     markDisconnected(id);
     deleteTreeCache(id);
     // 清理该连接的列宽/列序记忆（useTableColumns 按 widthKey 持久化，删连接后成孤儿数据）：
-    // 表视图 widthKey = <connId>|…，Redis 视图 = redis|<connId>|…，控制台 = console|<connId>|…
+    // 表视图 widthKey = <connId>|…，Redis 视图 = redis|<connId>|…，控制台 = console|<connId>|…，
+    // Measurement（时序）视图 = measurement|<connId>|…
     for (const prefix of [
       `yolen.db.colwidths.${id}|`,
       `yolen.db.colorder.${id}|`,
       `yolen.db.colwidths.console|${id}|`,
       `yolen.db.colorder.console|${id}|`,
       `yolen.db.colwidths.redis|${id}|`,
-      `yolen.db.colorder.redis|${id}|`
+      `yolen.db.colorder.redis|${id}|`,
+      `yolen.db.colwidths.measurement|${id}|`,
+      `yolen.db.colorder.measurement|${id}|`
     ]) {
       removePersistedByPrefix(prefix);
     }

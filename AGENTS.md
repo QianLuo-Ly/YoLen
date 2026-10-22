@@ -258,6 +258,11 @@ ipcMain.handle(IpcChannels.XXX_YYY, async (event, name: string, port: number, ki
 
 - 所有异步路径 catch 且返回结构化 `{ ok: false, error }`，❌ 禁止吞错
   （emit 前确认目标存在——案例：SSE 校验失败时 emit 被静默丢弃致面板卡"连接中"，P2）。
+- **IPC 错误码契约**（@shared/ipcError）：预期业务失败走 `{ ok:false, error }`；
+  需要渲染层**程序化区分失败类型**时主进程 `throw new IpcError(code, message)`
+  （code 枚举见 ipcError.ts），trust.ts 全局包装自动编码、preload 自动解码为 `e.code`，
+  渲染层用 `getIpcErrorCode(e)` 消费。**只给真正需要分型的错误打码**——未打码错误
+  原样透传文案（code 为 undefined），不为"以后可能有用"贴标签。
 - 错误文案给可操作提示（"驱动未安装，请先下载" 优于原始堆栈）；服务端堆栈
   （Jolokia/Java 异常）清洗首行 + 截断（≤120 字符）。
 - 危险操作（删除/清空/覆盖/写操作）必须有确认弹窗或明确提示。

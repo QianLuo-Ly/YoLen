@@ -1,4 +1,5 @@
 import type { MqDestination } from '@shared/types';
+import { IpcError } from '@shared/ipcError';
 import { mapWithLimit, messageOf } from '@shared/utils';
 import { proxyFetch } from '../../../proxy';
 import { tlsDispatcher, type ResolvedTlsOptions } from '../../tls';
@@ -81,7 +82,7 @@ async function jolokiaRequest(
       throw new Error('响应不是合法 JSON');
     }
   } catch (error) {
-    if (controller.signal.aborted) throw new Error('Jolokia 请求超时', { cause: error });
+    if (controller.signal.aborted) throw new IpcError('timeout', 'Jolokia 请求超时');
     throw error;
   } finally {
     clearTimeout(timer);

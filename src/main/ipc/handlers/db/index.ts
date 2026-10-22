@@ -19,6 +19,7 @@ import {
   connectionIdsOwnedBy,
   connections,
   disconnect,
+  disconnectWhileConnecting,
   broadcastConnectedIds,
   dbTlsFingerprint
 } from './util';
@@ -165,6 +166,8 @@ export function registerDatabaseHandlers(): void {
       if (!inflight) {
         inflight = (async () => {
           try {
+            // 本次是新的建连意图：清掉历史断开意向（上一次建连期间断开失败遗留的登记）
+            disconnectWhileConnecting.delete(config.id);
             const conn = await createConnection(config);
             connections.set(config.id, conn);
             // 归属登记：绑定到发起本次连接的渲染上下文。建连期间上下文被销毁（关窗/刷新）时
@@ -173,6 +176,12 @@ export function registerDatabaseHandlers(): void {
             if (owner.isDestroyed()) {
               await disconnect(config.id);
               throw new Error('窗口已关闭，连接已取消');
+            }
+            // 建连期间用户已请求断开：入池后立即回收（否则断开请求被静默吞掉）
+            if (disconnectWhileConnecting.has(config.id)) {
+              disconnectWhileConnecting.delete(config.id);
+              await disconnect(config.id);
+              throw new Error('连接建立期间收到断开请求，连接已取消');
             }
             // 连接池变化推送到渲染层：侧栏状态点立即点亮（不依赖「当前连接」单点语义）
             broadcastConnectedIds();

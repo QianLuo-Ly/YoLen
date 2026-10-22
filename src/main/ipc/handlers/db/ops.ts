@@ -11,8 +11,10 @@ import { messageOf } from '@shared/utils';
 import { isTrustedSender } from '../../trust';
 import {
   connections,
+  createQueryCancel,
   findRunningQuery,
   importingConnections,
+  QueryCancelNotApplicable,
   registerRunningQuery,
   unregisterRunningQuery
 } from './util';
@@ -170,13 +172,24 @@ export function registerDbOpsHandlers(): void {
         };
       }
       // 登记运行中查询：取消通道据连接 id + 发起方标识定位并中断本次查询。
-      // 中断回调取自驱动自身实现（未实现的类型为 undefined，取消时返回明确提示），
       // 渲染层是否展示「取消」按钮由 shared 的 CANCELABLE_DB_KINDS 决定。
-      const entry = registerRunningQuery(id, conn.cancelQuery?.bind(conn), options?.cancelKey);
+      // 取消回调按查询隔离（单槽位缺陷修复，语义见 createQueryCancel 注释）。
+      const entry = registerRunningQuery(id, undefined, options?.cancelKey);
+      let queryCancel: (() => void | Promise<void>) | undefined;
+      entry.cancel = createQueryCancel({
+        id,
+        entry,
+        getQueryCancel: () => queryCancel,
+        connectionCancel: conn.cancelQuery?.bind(conn)
+      });
       const start = Date.now();
       try {
         // context：非关系型查询上下文（mongodb = "db|collection"，es = index，redis/mysql/pg 忽略）
-        const result = await conn.query(sql, context ? [context] : undefined, options);
+        const result = await conn.query(sql, context ? [context] : undefined, options, {
+          registerCancel: (cancel) => {
+            queryCancel = cancel;
+          }
+        });
         return { ok: true, ...result, durationMs: Date.now() - start };
       } catch (error) {
         const durationMs = Date.now() - start;
@@ -221,15 +234,23 @@ export function registerDbOpsHandlers(): void {
       if (!entry) {
         return { ok: false, error: owner ? '该查询已结束' : '当前没有正在执行的查询' };
       }
+      // 类型收窄（RunningQuery.cancel 为可选字段）：生产路径上 entry.cancel 恒为
+      // createQueryCancel 的返回值，实际不会命中此分支
       if (!entry.cancel) return { ok: false, error: '该数据库类型不支持中断查询' };
+      // 幂等：已受理过取消请求（第一次中断已下发、查询尚未结算）时直接返回成功。
+      // 否则重复点「取消」会再次调用中断回调（如已关闭的 cursor 再 close 抛错），
+      // 撤销 cancelled 标记，把「用户取消」误报成「执行失败」。
+      if (entry.cancelled) return { ok: true };
       // 先置取消标记再下发中断：查询的 catch 分支据此把「中断导致的驱动报错」识别为「已取消」
       entry.cancelled = true;
       try {
         await entry.cancel();
         return { ok: true };
       } catch (error) {
-        // 中断指令本身失败（如另开的取消连接握手不上）：撤销标记，让原查询按真实错误返回
+        // 中断未生效（查询已结束 / 仍在驱动排队）：撤销标记并如实说明，不能报「已取消」
         entry.cancelled = false;
+        if (error instanceof QueryCancelNotApplicable) return { ok: false, error: error.message };
+        // 中断指令本身失败（如另开的取消连接握手不上）：撤销标记，让原查询按真实错误返回
         return { ok: false, error: `中断失败：${messageOf(error)}` };
       }
     }

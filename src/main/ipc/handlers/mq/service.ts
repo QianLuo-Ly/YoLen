@@ -62,6 +62,13 @@ export async function testMqConnection(cfg: MqConnectionConfig): Promise<MqConne
  */
 const connectingMq = new Map<string, Promise<void>>();
 
+/**
+ * 建连期间的断开请求：disconnectMq 落在 buildDriver await 中时 connections 里还没有
+ * 该 id，disconnect 是空操作，建连完成后连接照常入池（断开被静默吞掉）。
+ * 此处登记意图，connectMq 入池后检查并立即回收。
+ */
+const disconnectWhileMqConnecting = new Set<string>();
+
 export async function connectMq(
   cfg: MqConnectionConfig,
   owner?: WebContents
@@ -70,12 +77,20 @@ export async function connectMq(
   if (!inflight) {
     inflight = (async () => {
       try {
+        // 本次是新的建连意图：清掉历史断开意向（上一次建连期间断开失败遗留的登记）
+        disconnectWhileMqConnecting.delete(cfg.id);
         await disconnectMq(cfg.id); // 已存在连接先断开（重新连接）
         const driver = await withMqTimeout(
           () => buildDriver(cfg, () => handleMqClosed(cfg.id, cfg.name)),
           '连接超时：主机不可达或端口未开放'
         );
         connections.set(cfg.id, driver);
+        // 建连期间用户已请求断开：入池后立即回收（否则断开请求被静默吞掉）
+        if (disconnectWhileMqConnecting.has(cfg.id)) {
+          disconnectWhileMqConnecting.delete(cfg.id);
+          await disconnectMq(cfg.id);
+          throw new Error('连接建立期间收到断开请求，连接已关闭');
+        }
       } catch (error) {
         // 连接失败不留半死连接（可能与并发登记的旧连接并发删除，delete 幂等无害）
         connections.delete(cfg.id);
@@ -104,7 +119,12 @@ export async function connectMq(
 
 export async function disconnectMq(id: string): Promise<void> {
   const driver = connections.get(id);
-  if (!driver) return;
+  if (!driver) {
+    // 建连进行中收到断开：登记意图（见 disconnectWhileMqConnecting 注释）
+    if (connectingMq.has(id)) disconnectWhileMqConnecting.add(id);
+    return;
+  }
+  disconnectWhileMqConnecting.delete(id);
   connections.delete(id);
   bindConnectionOwner(id, undefined);
   try {

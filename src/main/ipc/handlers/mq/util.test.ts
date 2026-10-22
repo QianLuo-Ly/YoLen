@@ -22,8 +22,8 @@ describe('safeString（错误信息提取）', () => {
     expect(safeString(undefined)).toBeUndefined();
   });
 
-  it('Error / 普通值 → 字符串', () => {
-    expect(safeString(new Error('boom'))).toBe('Error: boom');
+  it('Error 取 message（不带类名）/ 普通值 → 字符串', () => {
+    expect(safeString(new Error('boom'))).toBe('boom');
     expect(safeString(42)).toBe('42');
   });
 });

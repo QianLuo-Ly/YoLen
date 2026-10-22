@@ -1,4 +1,5 @@
 import { type WebContents } from 'electron';
+import { IpcError } from '@shared/ipcError';
 import { MQ_DRIVERS, type DriverSpec } from '../../../drivers/registry';
 import { ensureDriver, isDriverInstalled } from '../../../drivers/install';
 import { loadDriverModule } from '../../../drivers/loader';
@@ -130,7 +131,8 @@ export function withMqTimeout<T>(run: () => Promise<T>, fallbackError: string): 
   return Promise.race([
     run(),
     new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(fallbackError)), MQ_OP_TIMEOUT_MS);
+      // 超时打 IpcError('timeout')：渲染层可程序化区分超时与其他失败（@shared/ipcError）
+      timer = setTimeout(() => reject(new IpcError('timeout', fallbackError)), MQ_OP_TIMEOUT_MS);
     })
   ]).finally(() => {
     // 竞速已完成：清理定时器，避免高频操作下事件循环堆积滞留定时器
@@ -197,7 +199,9 @@ export function loadMqDriver(kind: MqKind): unknown {
 
 export function safeString(v: unknown): string | undefined {
   if (v === null || v === undefined) return undefined;
-  return String(v);
+  // Error 取 message 而非 String(v)：String 会带上「Error:」/「IpcError:」等内部类名，
+  // 经 friendlyMqError 兜底直接进用户可见文案（泄漏实现细节，且类名会随重构变化）
+  return v instanceof Error ? v.message : String(v);
 }
 
 /**

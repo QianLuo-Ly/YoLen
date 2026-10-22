@@ -13,6 +13,8 @@ function tableNodeId(connId: string, database: string, schema: string, table: st
 }
 
 export interface CommandEntryContext {
+  /** 当前激活模块（数据表条目判断「已在数据库模块则不再重置侧栏选中项」） */
+  activeModule: ModuleKey;
   /** 跳转到模块（可附带要选中的条目；terminal 模块会同时打开对应会话标签） */
   onNavigate: (moduleKey: ModuleKey, itemId?: string) => void;
   /** 激活已打开的表/控制台标签（调用方负责切到数据库模块） */
@@ -31,7 +33,7 @@ export interface CommandEntryContext {
  * - 已打开的标签：补上模块条目之外的当前标签，便于快速切回。
  */
 export function buildCommandEntries(ctx: CommandEntryContext): CommandEntry[] {
-  const { onNavigate, onActivateTableTab, tabs } = ctx;
+  const { activeModule, onNavigate, onActivateTableTab, tabs } = ctx;
   const entries: CommandEntry[] = [];
 
   // ── 模块 ──
@@ -74,12 +76,17 @@ export function buildCommandEntries(ctx: CommandEntryContext): CommandEntry[] {
           hint: `${conn.name} · ${database}${parsed.schema ? `.${parsed.schema}` : ''}`,
           group: '数据表',
           keywords: `${conn.kind} ${database} ${parsed.schema} ${conn.name}`,
-          run: () =>
+          run: () => {
+            // 先切到数据库模块再打开表：否则在其他模块下搜索回车时，
+            // 标签被静默创建但 activeModule 不变，表现为「点了没反应」。
+            // 已在数据库模块则跳过导航，避免把侧栏选中项重置成第一个连接。
+            if (activeModule !== 'database') onNavigate('database');
             window.dispatchEvent(
               new CustomEvent(LEAF_OPEN_EVENT, {
                 detail: tableNodeId(conn.id, database, parsed.schema, parsed.table)
               })
-            )
+            );
+          }
         });
       }
     }

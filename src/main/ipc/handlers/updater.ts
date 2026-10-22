@@ -205,6 +205,10 @@ async function streamDownloadToFile(
       }
       await file.close();
     } catch (error) {
+      // 中止底层 HTTP 连接：catch 时 totalTimer/idleTimer 尚未被 finally 清理之外的
+      // 机制触发（写盘失败/读流出错时定时器可能还挂着很久），不 abort 的话
+      // 90MB 级响应的 socket 会滞留到服务端超时；reader.cancel 由 abort 联动触发
+      controller.abort();
       await file.close().catch(() => {});
       // 中断/异常：清理半成品文件，避免下次下载被残留文件干扰
       await rm(targetPath, { force: true }).catch(() => {});

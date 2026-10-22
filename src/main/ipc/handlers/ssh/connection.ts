@@ -4,6 +4,7 @@ import type { Duplex } from 'node:stream';
 import type { Client, ConnectConfig } from 'ssh2';
 import { lazyRequire } from '../../../lazyRequire';
 import { messageOf } from '@shared/utils';
+import { IpcError } from '@shared/ipcError';
 import {
   type SshConnectResult,
   type SshConnectionConfig,
@@ -57,7 +58,7 @@ function dial(target: ConnectConfig): Promise<Client> {
     // readyTimeout 超时只触发 timeout 事件（不触发 error），补监听防 promise 永久 pending
     client.once('timeout', () => {
       client.end();
-      reject(new Error('SSH 连接超时'));
+      reject(new IpcError('timeout', 'SSH 连接超时'));
     });
     client.once('close', () => reject(new Error('SSH 连接已关闭')));
     client.connect(target);

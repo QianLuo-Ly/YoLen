@@ -70,6 +70,7 @@ import {
   type WebSocketEvent,
   type YolenApi
 } from '@shared/types';
+import { decodeIpcErrorMessage } from '@shared/ipcError';
 import { messageOf } from '@shared/utils';
 
 /**
@@ -84,15 +85,18 @@ const INVOKE_ERROR_PREFIX = /^Error invoking remote method '[^']*':\s*/;
 const ERROR_PREFIX = /^Error:\s*/;
 
 /**
- * 剥离 Electron 的 IPC 包装前缀。
+ * 剥离 Electron 的 IPC 包装前缀，并解码错误码信封（@shared/ipcError）。
  * 渲染层大量位置直接把错误文案弹给用户（`String(e)` / `messageOf(e)`），若原样透传，
  * 界面上会出现「Error invoking remote method 'db:test-connection': Error: 连接被拒绝…」
  * 这类噪音 —— 用户看不懂，也不是我们的文案。在唯一的桥接层收口，业务文案原样上屏。
+ * 主进程打了码的错误（IpcError）在此还原为 `e.code`，未打码的原样透传（code 为 undefined）。
  */
 function cleanIpcError(error: unknown): Error {
   const raw = messageOf(error);
   const message = raw.replace(INVOKE_ERROR_PREFIX, '').replace(ERROR_PREFIX, '').trim();
-  const cleaned = new Error(message || '操作失败');
+  const decoded = decodeIpcErrorMessage(message);
+  const cleaned = new Error(decoded ? decoded.message : message || '操作失败');
+  if (decoded) (cleaned as Error & { code?: string }).code = decoded.code;
   // 保留原始堆栈（排查用），只替换对外文案
   if (error instanceof Error && error.stack) cleaned.stack = error.stack;
   return cleaned;

@@ -127,15 +127,16 @@ async function writeKey(key: string, value: unknown): Promise<void> {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   const handle = await open(tmp, 'w');
   try {
-    await handle.writeFile(JSON.stringify({ k: key, v: value }), 'utf-8');
-    // 先落盘再改名：否则断电时可能 rename 已生效而数据仍在页缓存，得到空文件
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
+    try {
+      await handle.writeFile(JSON.stringify({ k: key, v: value }), 'utf-8');
+      // 先落盘再改名：否则断电时可能 rename 已生效而数据仍在页缓存，得到空文件
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await rename(tmp, file);
   } catch (error) {
+    // 写盘/同步/rename 任一步失败都清掉临时文件（磁盘满时每次写入残留一个 .tmp 会越积越多）
     await unlink(tmp).catch(() => undefined);
     throw error;
   }

@@ -66,7 +66,13 @@ export function SocketIoPanel({ url, onChange }: Props) {
     // 复用连接前先断开旧实例：连接失败的 socket 会持续自动重连，不断开就泄漏（每点一次连接多一个）
     socketRef.current?.disconnect();
     const vars = loadEnvVars();
-    const socket = io(resolveEnvText(urlDraft.trim(), vars), { transports: ['websocket'] });
+    // 显式关闭自动重连：默认 attempts=Infinity，服务端断开后 socket 在后台无限重试，
+    // 消息列表自行增长、状态在「已断开/错误」间闪跳，与「停止就是停止」的面板语义冲突
+    // （重连交给用户手点「连接」，与 WS/SSE 面板行为一致）
+    const socket = io(resolveEnvText(urlDraft.trim(), vars), {
+      transports: ['websocket'],
+      reconnection: false
+    });
     socketRef.current = socket;
 
     socket.on('connect', () => {

@@ -121,6 +121,13 @@
   position: relative;
 }
 
+/* 跨模块会话保活：SSH 区块固定渲染在同一 React 位置，非终端模块下整体隐藏
+   （xterm 常驻收流、远端 shell 不被重建；须排在 .module-page--full 之后源序，
+   同权重下后者覆盖前者的 display:flex） */
+.ssh-keepalive-hidden {
+  display: none;
+}
+
 .ssh-tab-pane {
   position: absolute;
   inset: 0;

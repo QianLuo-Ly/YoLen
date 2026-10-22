@@ -79,8 +79,6 @@ export async function createMongoConnection(config: DbConnectionConfig): Promise
     }
     return filter;
   };
-  /** 当前查询游标：取消长查询用（每次查询新建，settle 后按引用清理） */
-  let activeCursor: MongoFindCursor | null = null;
   return {
     kind: 'mongodb',
     host: config.host,
@@ -90,7 +88,7 @@ export async function createMongoConnection(config: DbConnectionConfig): Promise
     ping: async () => {
       await client.db().command({ ping: 1 });
     },
-    query: async (filterJson, params, options) => {
+    query: async (filterJson, params, options, cancelHooks) => {
       const [dbName = '', collection = ''] = String(params?.[0] ?? '').split('|');
       if (!dbName || !collection) throw new Error('请选择集合后再查询');
       // _id 查询还原 ObjectId（与写路径 toBsonId 一致），否则按 _id 查文档永远匹配不到
@@ -107,15 +105,10 @@ export async function createMongoConnection(config: DbConnectionConfig): Promise
         .maxTimeMS(30_000)
         .skip(offset)
         .limit(limit + 1);
-      // 登记当前游标：cancelQuery 通过它中止查询（同一连接串行执行，单槽位足够）
-      activeCursor = cursor;
-      let docs: Record<string, unknown>[];
-      try {
-        docs = await cursor.toArray();
-      } finally {
-        // 按引用比对清理：前一次查询的 finally 不得抹掉后一次登记的游标
-        if (activeCursor === cursor) activeCursor = null;
-      }
+      // 注册到本次查询专属的取消通道（ops.ts 按 registry 条目定位），不用连接级单槽位：
+      // 关闭游标（服务端随之中止该查询；MongoDB 无语句级 kill，这是驱动唯一中断手段）
+      cancelHooks?.registerCancel(() => cursor.close());
+      const docs = await cursor.toArray();
       const hasMore = docs.length > limit;
       const page = docs.slice(0, limit);
       // 文档归一化：顶层字段并集为列
@@ -137,15 +130,8 @@ export async function createMongoConnection(config: DbConnectionConfig): Promise
         hasMore
       };
     },
-    /**
-     * 取消当前查询：关闭游标（服务端随之中止该查询），连接保持可用。
-     * MongoDB 没有语句级 kill，关闭游标是驱动提供的唯一中断手段。
-     */
-    cancelQuery: async () => {
-      const cursor = activeCursor;
-      if (!cursor) throw new Error('当前没有正在执行的查询');
-      await cursor.close();
-    },
+    // （请求级取消已由 query 内 registerCancel 按 per-query 注册：
+    //  registry 取消回调按发起方精确定位，旧连接级单槽实现已删除）
     listDatabases: async () => {
       // admin() 是 Db 的方法（mongodb 驱动），MongoClient 无此方法
       const res = await client.db().admin().listDatabases();

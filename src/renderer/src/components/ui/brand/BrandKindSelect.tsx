@@ -71,13 +71,18 @@ export function BrandKindSelect<K extends string>({
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key !== 'Escape') return;
+      // Esc 只收起下拉，不关闭所在弹窗：Modal 的 Esc 监听同为 window 冒泡且先注册，
+      // 若让事件继续传播，会先把整个弹窗关掉（已填表单全丢），下拉自身的 setOpen 落在已卸载组件上。
+      // capture 阶段 stopPropagation 可阻断后续捕获/冒泡（含 Modal 的冒泡监听）。
+      e.stopPropagation();
+      setOpen(false);
     };
     window.addEventListener('click', onDocClick, true);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('click', onDocClick, true);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [open]);
 

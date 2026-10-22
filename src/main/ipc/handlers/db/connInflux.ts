@@ -45,7 +45,7 @@ interface InfluxClient {
   getQueryApi: (org: string) => InfluxQueryApi;
 }
 
-/** 一次 Flux 查询的执行状态：用户取消标记 + 驱动 cancellable（cancelQuery 经此下发） */
+/** 一次 Flux 查询的执行状态：用户取消标记 + 驱动 cancellable（查询期取消经此下发） */
 interface FluxQueryState {
   userCancelled: boolean;
   cancellable: InfluxCancellable | null;
@@ -176,9 +176,6 @@ export async function createInfluxConnection(
   // 建连即探活：HTTP 无独立握手，首查校验可达性 / org / Token，失败在连接阶段暴露
   await runFluxQuery(queryApi, PROBE_FLUX, 1, { userCancelled: false, cancellable: null });
 
-  // 当前查询状态（每查询独立，按引用清理：后一次登记不得被前一次的 finally 抹掉）
-  let activeQuery: FluxQueryState | null = null;
-
   return {
     kind: 'influxdb',
     host: config.host,
@@ -197,24 +194,19 @@ export async function createInfluxConnection(
         cancellable: null
       });
     },
-    query: async (sql) => {
+    query: async (sql, _params, _options, cancelHooks) => {
       const state: FluxQueryState = { userCancelled: false, cancellable: null };
-      activeQuery = state;
-      try {
-        // 收集上限 = 行数上限 + 1（多查 1 行供 normalizeRows 判定 hasMore）
-        const res = await runFluxQuery(queryApi, sql, QUERY_ROW_LIMIT + 1, state);
-        // fields 取行对象键并集（Flux 多表结果列集可异构）
-        return normalizeRows(res.rows, unionFields(res.rows));
-      } finally {
-        if (activeQuery === state) activeQuery = null;
-      }
-    },
-    cancelQuery: async () => {
-      const active = activeQuery;
-      if (!active) throw new Error('当前没有正在执行的查询');
-      // 先置标记再下发取消：complete 分支据此 reject（ops.ts 识别为「已取消」）
-      active.userCancelled = true;
-      active.cancellable?.cancel();
+      // 注册到本次查询专属的取消通道（ops.ts 按 registry 条目定位），不用连接级单槽位。
+      // cancellable 由驱动的 useCancellable 异步赋值：先到的取消置标记（complete 分支据此
+      // reject「查询已取消」），后到的 cancel() 调用在查询结束后是空操作
+      cancelHooks?.registerCancel(() => {
+        state.userCancelled = true;
+        state.cancellable?.cancel();
+      });
+      // 收集上限 = 行数上限 + 1（多查 1 行供 normalizeRows 判定 hasMore）
+      const res = await runFluxQuery(queryApi, sql, QUERY_ROW_LIMIT + 1, state);
+      // fields 取行对象键并集（Flux 多表结果列集可异构）
+      return normalizeRows(res.rows, unionFields(res.rows));
     },
     listDatabases: async () => {
       const res = await runFluxQuery(queryApi, 'buckets()', BUCKETS_MAX, {

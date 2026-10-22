@@ -111,19 +111,27 @@ export default function ModuleContent({
     };
   };
 
-  // 终端多会话标签页：多个连接同时在线，标签切换（会话视图常驻，CSS 隐藏保活 xterm 内容）
-  if (module.key === 'terminal' && activeSshTabId) {
-    const sshTabMeta = sshTabs.map((id) => {
-      const cfg = loadSshConnection(id);
-      return {
-        id,
-        label: cfg?.name || id,
-        badge: cfg ? formatConnAddress(cfg.host, cfg.port, cfg.user) : undefined
-      };
-    });
-    return (
+  // ── SSH 会话跨模块保活 ──
+  // 此前 ssh-tab-panes 只在终端模块分支内渲染：切到其他模块整个子树卸载，返回终端时
+  // SshSessionView 重挂 → startSshShell 让主进程销毁并重建远端 shell（vim / htop /
+  // tail -f 等前台进程被杀、scrollback 全丢）。现在会话区块固定渲染在同一 React 位置，
+  // 非终端模块下整体 display:none 保活（xterm 常驻收流、滚动缓冲不丢），切回终端只是
+  // 恢复可见性——与模块内切标签的保活机制完全一致。
+  const sshVisible = module.key === 'terminal' && activeSshTabId !== null;
+  const sshTabMeta = sshTabs.map((id) => {
+    const cfg = loadSshConnection(id);
+    return {
+      id,
+      label: cfg?.name || id,
+      badge: cfg ? formatConnAddress(cfg.host, cfg.port, cfg.user) : undefined
+    };
+  });
+  const sshSection =
+    sshTabs.length > 0 ? (
       <ViewSuspense>
-        <section className="module-page module-page--full">
+        <section
+          className={`module-page module-page--full${sshVisible ? '' : ' ssh-keepalive-hidden'}`}
+        >
           <TabBar
             tabs={sshTabMeta}
             activeId={activeSshTabId}
@@ -141,146 +149,157 @@ export default function ModuleContent({
           </div>
         </section>
       </ViewSuspense>
-    );
-  }
+    ) : null;
 
-  // SQL 控制台标签：大编辑区 + 结果区（无表名标题行）
-  if (activeTab?.type === 'console') {
-    return (
-      <ViewSuspense>
-        <section className="module-page module-page--full">
-          <TabBar
-            tabs={tabs.map(toTabMeta)}
-            activeId={activeTabId}
-            onActivate={onActivateTab}
-            onClose={onCloseTab}
-            onCloseOthers={onCloseOthers}
-            onCloseAll={onCloseAll}
-          />
-          {/* 控制台同样保活：切标签不丢未执行的 SQL 草稿、已执行结果与滚动位置 */}
-          <div className="keepalive-panes">
-            {tabs
-              .filter((t) => t.type === 'console')
-              .map((tab) => (
-                <div
-                  key={tab.id}
-                  className={`keepalive-pane${tab.id === activeTab.id ? ' active' : ''}`}
-                >
-                  <SqlConsoleView
-                    connectionId={tab.connId}
-                    database={tab.database || undefined}
-                    schema={tab.schema || undefined}
-                    consoleId={tab.id}
-                    initialSql={tab.initialSql}
-                  />
-                </div>
-              ))}
-          </div>
-        </section>
-      </ViewSuspense>
-    );
-  }
-
-  if (activeTab) {
-    const conn = loadConnectionById(activeTab.connId);
-    const connName = conn?.name ?? '';
-    const kind = conn?.kind;
-
-    // 每个 pane 各自按所属连接的 family 分发：不同标签可能来自不同类型的连接，
-    // 不能沿用「全局 activeTab 的 family」一次性决定（保活后同时存在多个视图）
-    const renderTabView = (tab: TableTab) => {
-      const tabKind = loadConnectionById(tab.connId)?.kind;
-      const tabFamily = tabKind ? dbKindCapabilities(tabKind).family : 'relational';
-      if (tabFamily === 'redis') {
-        return (
-          <RedisKeyView connectionId={tab.connId} database={tab.database} keyName={tab.table} />
-        );
-      }
-      if (tabFamily === 'doc' && (tabKind === 'mongodb' || tabKind === 'es')) {
-        return (
-          <DocCollectionView
-            connectionId={tab.connId}
-            kind={tabKind}
-            database={tab.database}
-            resource={tab.table}
-          />
-        );
-      }
-      if (tabFamily === 'ts' && tabKind === 'influxdb') {
-        return (
-          <MeasurementView connectionId={tab.connId} database={tab.database} table={tab.table} />
-        );
-      }
-      if (tabFamily === 'relational') {
-        return (
-          <TableDataView
-            connectionId={tab.connId}
-            database={tab.database}
-            schema={tab.schema}
-            table={tab.table}
-          />
-        );
-      }
-      return null;
-    };
-    return (
-      <ViewSuspense>
-        <section className="module-page module-page--full">
-          {/* 表名标题行：当前激活表名 + 连接徽章 + 表注释（薄版，紧贴标签栏） */}
-          <header className="table-view-header">
-            <div className="table-view-title">
-              <span className="table-view-name">{activeTab.table}</span>
-              {connName && (
-                <span className={`db-kind-badge db-kind--${kind}`}>
-                  {kind && <DbBrandIcon kind={kind} size={16} />}
-                  {connName}
-                </span>
-              )}
-              {activeTab.comment && <span className="table-view-desc">{activeTab.comment}</span>}
+  /** 非终端会话内容（数据库标签视图 / 模块自定义视图 / 叶子视图 / 空状态） */
+  const renderRest = () => {
+    // SQL 控制台标签：大编辑区 + 结果区（无表名标题行）
+    if (activeTab?.type === 'console') {
+      return (
+        <ViewSuspense>
+          <section className="module-page module-page--full">
+            <TabBar
+              tabs={tabs.map(toTabMeta)}
+              activeId={activeTabId}
+              onActivate={onActivateTab}
+              onClose={onCloseTab}
+              onCloseOthers={onCloseOthers}
+              onCloseAll={onCloseAll}
+            />
+            {/* 控制台同样保活：切标签不丢未执行的 SQL 草稿、已执行结果与滚动位置 */}
+            <div className="keepalive-panes">
+              {tabs
+                .filter((t) => t.type === 'console')
+                .map((tab) => (
+                  <div
+                    key={tab.id}
+                    className={`keepalive-pane${tab.id === activeTab.id ? ' active' : ''}`}
+                  >
+                    <SqlConsoleView
+                      connectionId={tab.connId}
+                      database={tab.database || undefined}
+                      schema={tab.schema || undefined}
+                      consoleId={tab.id}
+                      initialSql={tab.initialSql}
+                    />
+                  </div>
+                ))}
             </div>
-          </header>
-          <TabBar
-            tabs={tabs.map(toTabMeta)}
-            activeId={activeTabId}
-            onActivate={onActivateTab}
-            onClose={onCloseTab}
-            onCloseOthers={onCloseOthers}
-            onCloseAll={onCloseAll}
-          />
-          {/* 表/集合视图保活：切标签不丢排序、分页、已加载行，也不再重新建连重查 */}
-          <div className="keepalive-panes">
-            {tabs
-              .filter((t) => t.type !== 'console')
-              .map((tab) => (
-                <div
-                  key={tab.id}
-                  className={`keepalive-pane${tab.id === activeTab.id ? ' active' : ''}`}
-                >
-                  {renderTabView(tab)}
-                </div>
-              ))}
-          </div>
-        </section>
-      </ViewSuspense>
-    );
-  }
-
-  if (!item) {
-    // 树形叶子节点（不在顶层 items）由模块 renderSelected 自定义渲染
-    if (selectedId) {
-      const leafContent = module.renderSelected?.(selectedId);
-      if (leafContent != null) {
-        return <section className="module-page module-page--full">{leafContent}</section>;
-      }
+          </section>
+        </ViewSuspense>
+      );
     }
-    // 右侧无展示内容：保持空白（全项目统一，不显示提示文案）
-    return <section className="module-page module-page--empty" />;
-  }
 
-  // 模块自定义内容优先（如设置-外观页）；无内容时右侧保持空白
-  const customContent = module.renderItem?.(item);
-  if (customContent != null) {
-    return <section className="module-page">{customContent}</section>;
-  }
-  return <section className="module-page module-page--empty" />;
+    if (activeTab) {
+      const conn = loadConnectionById(activeTab.connId);
+      const connName = conn?.name ?? '';
+      const kind = conn?.kind;
+
+      // 每个 pane 各自按所属连接的 family 分发：不同标签可能来自不同类型的连接，
+      // 不能沿用「全局 activeTab 的 family」一次性决定（保活后同时存在多个视图）
+      const renderTabView = (tab: TableTab) => {
+        const tabKind = loadConnectionById(tab.connId)?.kind;
+        const tabFamily = tabKind ? dbKindCapabilities(tabKind).family : 'relational';
+        if (tabFamily === 'redis') {
+          return (
+            <RedisKeyView connectionId={tab.connId} database={tab.database} keyName={tab.table} />
+          );
+        }
+        if (tabFamily === 'doc' && (tabKind === 'mongodb' || tabKind === 'es')) {
+          return (
+            <DocCollectionView
+              connectionId={tab.connId}
+              kind={tabKind}
+              database={tab.database}
+              resource={tab.table}
+            />
+          );
+        }
+        if (tabFamily === 'ts' && tabKind === 'influxdb') {
+          return (
+            <MeasurementView connectionId={tab.connId} database={tab.database} table={tab.table} />
+          );
+        }
+        if (tabFamily === 'relational') {
+          return (
+            <TableDataView
+              connectionId={tab.connId}
+              database={tab.database}
+              schema={tab.schema}
+              table={tab.table}
+            />
+          );
+        }
+        return null;
+      };
+      return (
+        <ViewSuspense>
+          <section className="module-page module-page--full">
+            {/* 表名标题行：当前激活表名 + 连接徽章 + 表注释（薄版，紧贴标签栏） */}
+            <header className="table-view-header">
+              <div className="table-view-title">
+                <span className="table-view-name">{activeTab.table}</span>
+                {connName && (
+                  <span className={`db-kind-badge db-kind--${kind}`}>
+                    {kind && <DbBrandIcon kind={kind} size={16} />}
+                    {connName}
+                  </span>
+                )}
+                {activeTab.comment && <span className="table-view-desc">{activeTab.comment}</span>}
+              </div>
+            </header>
+            <TabBar
+              tabs={tabs.map(toTabMeta)}
+              activeId={activeTabId}
+              onActivate={onActivateTab}
+              onClose={onCloseTab}
+              onCloseOthers={onCloseOthers}
+              onCloseAll={onCloseAll}
+            />
+            {/* 表/集合视图保活：切标签不丢排序、分页、已加载行，也不再重新建连重查 */}
+            <div className="keepalive-panes">
+              {tabs
+                .filter((t) => t.type !== 'console')
+                .map((tab) => (
+                  <div
+                    key={tab.id}
+                    className={`keepalive-pane${tab.id === activeTab.id ? ' active' : ''}`}
+                  >
+                    {renderTabView(tab)}
+                  </div>
+                ))}
+            </div>
+          </section>
+        </ViewSuspense>
+      );
+    }
+
+    if (!item) {
+      // 树形叶子节点（不在顶层 items）由模块 renderSelected 自定义渲染
+      if (selectedId) {
+        const leafContent = module.renderSelected?.(selectedId);
+        if (leafContent != null) {
+          return <section className="module-page module-page--full">{leafContent}</section>;
+        }
+      }
+      // 右侧无展示内容：保持空白（全项目统一，不显示提示文案）
+      return <section className="module-page module-page--empty" />;
+    }
+
+    // 模块自定义内容优先（如设置-外观页）；无内容时右侧保持空白
+    const customContent = module.renderItem?.(item);
+    if (customContent != null) {
+      return <section className="module-page">{customContent}</section>;
+    }
+    return <section className="module-page module-page--empty" />;
+  };
+
+  // sshSection 必须始终占据同一 React 位置（子节点 0）：跨模块切换时实例不卸载。
+  // 终端会话可见时其余内容不渲染；其余内容可见时会话区块整体 display:none。
+  return (
+    <>
+      {sshSection}
+      {sshVisible ? null : renderRest()}
+    </>
+  );
 }

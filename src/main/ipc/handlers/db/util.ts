@@ -32,6 +32,11 @@ export function dbTlsFingerprint(config: DbConnectionConfig): string {
  *  实现与其他模块共用 src/main/ipc/secret.ts（此前 db / mq / ssh 三份实现已出现漂移） */
 export const resolvePassword = resolveSecret;
 
+/** 查询期取消钩子：query 实现经此注册「本次查询专属」的中断回调（ops.ts 传入） */
+export interface DbQueryCancelHooks {
+  registerCancel: (cancel: () => void | Promise<void>) => void;
+}
+
 export interface ActiveConnection {
   kind: DbKind;
   /** 连接配置快照（幂等重连比较用） */
@@ -59,17 +64,24 @@ export interface ActiveConnection {
   /** 活性探测：重连/复用前验证连接真实可用（未实现则视为可用） */
   ping?: () => Promise<void>;
   /**
-   * 中断该连接上正在执行的查询。
+   * 连接级查询中断（语句击杀型：mysql KILL QUERY / pg_cancel_backend / oracle break）。
+   * 这类中断只能打掉**服务端当前正在执行的语句**（即注册表队首），无法按发起方精确定位；
+   * ops.ts 仅对队首条目下发本方法，非队首（驱动内部排队中）不下发，避免误杀。
    *
-   * 未实现 = 该类型不支持中断（SQLite 同步执行、Redis 无单命令撤销，见 shared 的
-   * CANCELABLE_DB_KINDS）；调用方（ops.ts）在登记运行中查询时读取本方法，
-   * 缺失则在取消请求时返回明确提示，而不是静默失败。
+   * 支持**请求级**中断的驱动（clickhouse/es/influxdb/mongodb/mssql）不实现本方法，
+   * 改在 query 内经 DbQueryCancelHooks 注册「本次查询专属」的取消回调——
+   * 并发查询各自持有取消句柄，取消按发起方精确定位。
+   *
+   * 两者都未提供 = 该类型不支持中断（SQLite 同步执行、Redis 无单命令撤销，
+   * 见 shared 的 CANCELABLE_DB_KINDS）；取消请求时返回明确提示而非静默失败。
    */
   cancelQuery?: () => void | Promise<void>;
   query: (
     sql: string,
     params?: unknown[],
-    options?: DbQueryOptions
+    options?: DbQueryOptions,
+    /** 查询期取消钩子：per-query 取消注册（ops.ts 传入，连接级驱动可忽略） */
+    cancelHooks?: DbQueryCancelHooks
   ) => Promise<{
     fields: string[];
     rows: Record<string, unknown>[];
@@ -135,7 +147,9 @@ export const importingConnections = new Set<string>();
  */
 export {
   activeRunningQuery,
+  createQueryCancel,
   findRunningQuery,
+  QueryCancelNotApplicable,
   registerRunningQuery,
   runningQueries,
   unregisterRunningQuery,
@@ -178,9 +192,17 @@ export function loadDriver(kind: DbKind): unknown {
   return loadDriverModule(DB_DRIVERS[kind]);
 }
 
+/**
+ * 建连期间的断开请求：DB_DISCONNECT 落在 createConnection await 中时 connections
+ * 里还没有该 id，disconnect 是空操作，建连完成后连接照常入池（断开被静默吞掉）。
+ * 此处登记意图，connect 的 inflight 入池后检查并立即回收。
+ */
+export const disconnectWhileConnecting = new Set<string>();
+
 export async function disconnect(id: string): Promise<void> {
   const conn = connections.get(id);
   if (conn) {
+    disconnectWhileConnecting.delete(id);
     connections.delete(id);
     connectionOwners.delete(id);
     // 连接池变化推送到渲染层：服务端掉线/主动断开后，侧栏状态点实时熄灭（杜绝假活）
@@ -190,6 +212,8 @@ export async function disconnect(id: string): Promise<void> {
     } catch {
       // 忽略关闭异常
     }
+  } else if (connecting.has(id)) {
+    disconnectWhileConnecting.add(id);
   }
 }
 

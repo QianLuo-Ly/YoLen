@@ -116,9 +116,6 @@ export async function createClickhouseConnection(
   // 建连即探活：HTTP 无独立握手，首次请求完成鉴权/可达性校验，失败在连接阶段暴露
   await drainQuery(client, 'SELECT 1');
 
-  // 当前请求的中断控制器：ClickHouse 走 HTTP，驱动把 abort_signal 透传到该请求，abort 即断开
-  let activeAbort: AbortController | null = null;
-
   return {
     kind: 'clickhouse',
     host: config.host,
@@ -131,44 +128,34 @@ export async function createClickhouseConnection(
     ping: async () => {
       await drainQuery(client, 'SELECT 1');
     },
-    query: async (sql, params, options) => {
+    query: async (sql, params, options, cancelHooks) => {
       const queryParams = toQueryParams(params);
       const sessionId = options?.sessionId;
-      // 每次查询独占一个中断控制器：abort 时驱动断开该 HTTP 请求，不影响后续查询
+      // 每次查询独占一个中断控制器：abort 时驱动断开该 HTTP 请求，不影响其他并发查询。
+      // 注册到本次查询专属的取消通道（ops.ts 按 registry 条目定位），不用连接级单槽位
       const abort = new AbortController();
-      activeAbort = abort;
-      try {
-        if (isResultQuery(sql)) {
-          const rs = await client.query({
-            query: sql,
-            format: 'JSON',
-            query_params: queryParams,
-            session_id: sessionId,
-            abort_signal: abort.signal
-          });
-          const parsed = (await rs.json()) as ClickHouseJsonResult;
-          const fields = (parsed.meta ?? []).map((m) => m.name);
-          return normalizeRows(parsed.data ?? [], fields);
-        }
-        // 非结果集语句：rowCount = 写入行数（INSERT 的 written_rows；DDL 为 0）
-        const res = await client.command({
+      cancelHooks?.registerCancel(() => abort.abort());
+      if (isResultQuery(sql)) {
+        const rs = await client.query({
           query: sql,
+          format: 'JSON',
           query_params: queryParams,
           session_id: sessionId,
           abort_signal: abort.signal
         });
-        const written = Number(res.summary?.['written_rows'] ?? 0);
-        return { fields: [], rows: [], rowCount: Number.isFinite(written) ? written : 0 };
-      } finally {
-        // 按引用比对清理：前一次查询的 finally 不得抹掉后一次登记的控制器
-        if (activeAbort === abort) activeAbort = null;
+        const parsed = (await rs.json()) as ClickHouseJsonResult;
+        const fields = (parsed.meta ?? []).map((m) => m.name);
+        return normalizeRows(parsed.data ?? [], fields);
       }
-    },
-    /** 取消当前查询：断开该 HTTP 请求（无持久连接，不影响后续查询） */
-    cancelQuery: async () => {
-      const abort = activeAbort;
-      if (!abort) throw new Error('当前没有正在执行的查询');
-      abort.abort();
+      // 非结果集语句：rowCount = 写入行数（INSERT 的 written_rows；DDL 为 0）
+      const res = await client.command({
+        query: sql,
+        query_params: queryParams,
+        session_id: sessionId,
+        abort_signal: abort.signal
+      });
+      const written = Number(res.summary?.['written_rows'] ?? 0);
+      return { fields: [], rows: [], rowCount: Number.isFinite(written) ? written : 0 };
     },
     listDatabases: async () => {
       // 过滤系统库（system / INFORMATION_SCHEMA 两种大小写变体），与 mysql/pg/mssql 的系统对象过滤一致

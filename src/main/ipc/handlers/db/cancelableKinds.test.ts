@@ -33,6 +33,24 @@ const DRIVER_FILE: Record<DbKind, string> = {
 const readDriverSource = (kind: DbKind): string =>
   readFileSync(resolve(process.cwd(), 'src/main/ipc/handlers/db', DRIVER_FILE[kind]), 'utf8');
 
+/** 请求级中断驱动：query 内经 cancelHooks.registerCancel 注册 per-query 取消（可按发起方精确定位） */
+const PER_QUERY_CANCEL: ReadonlySet<DbKind> = new Set<DbKind>([
+  'clickhouse',
+  'es',
+  'influxdb',
+  'mongodb',
+  'mssql'
+]);
+
+/** 语句击杀型驱动：连接级 cancelQuery（KILL QUERY / pg_cancel_backend / break），只能打队首 */
+const KILL_STATEMENT_CANCEL: ReadonlySet<DbKind> = new Set<DbKind>([
+  'mysql',
+  'mariadb',
+  'doris',
+  'postgres',
+  'oracle'
+]);
+
 describe('可中断类型清单与驱动实现一致性', () => {
   // 上方 DRIVER_FILE 已由 Record<DbKind, string> 保证编译期穷尽；
   // 此处再对能力表做一次运行时比对，防新增类型只补了一处
@@ -41,22 +59,43 @@ describe('可中断类型清单与驱动实现一致性', () => {
     expect(Object.keys(DRIVER_FILE).sort()).toEqual(allKinds);
   });
 
-  it('清单内的类型，驱动均实现了 cancelQuery', () => {
+  it('两类取消通道的归类合集 = CANCELABLE_DB_KINDS（防新增类型漏归类）', () => {
+    expect(new Set([...PER_QUERY_CANCEL, ...KILL_STATEMENT_CANCEL])).toEqual(
+      new Set(CANCELABLE_DB_KINDS)
+    );
+  });
+
+  it('清单内的类型：per-query 驱动注册 registerCancel，击杀型驱动实现 cancelQuery', () => {
     for (const kind of CANCELABLE_DB_KINDS) {
-      expect(
-        readDriverSource(kind),
-        `${kind}：清单标记为可中断，但驱动未实现 cancelQuery`
-      ).toContain('cancelQuery');
+      const src = readDriverSource(kind);
+      if (PER_QUERY_CANCEL.has(kind)) {
+        expect(
+          src,
+          `${kind}：应经 cancelHooks.registerCancel 注册请求级取消（按发起方精确定位）`
+        ).toContain('registerCancel');
+        expect(
+          src,
+          `${kind}：请求级驱动不应再保留连接级 cancelQuery（旧单槽位实现已删除）`
+        ).not.toContain('cancelQuery');
+      } else if (KILL_STATEMENT_CANCEL.has(kind)) {
+        expect(src, `${kind}：应实现连接级 cancelQuery（语句击杀型）`).toContain('cancelQuery');
+      } else {
+        throw new Error(`${kind} 在 CANCELABLE_DB_KINDS 中但未归类到任何取消通道`);
+      }
     }
   });
 
-  it('清单外的类型，驱动不提供 cancelQuery', () => {
+  it('清单外的类型，驱动不提供任何取消通道', () => {
     for (const kind of Object.keys(DB_KIND_CAPABILITIES) as DbKind[]) {
       if (CANCELABLE_DB_KINDS.has(kind)) continue;
+      const src = readDriverSource(kind);
       expect(
-        readDriverSource(kind),
+        src,
         `${kind}：驱动已实现 cancelQuery，但未登记进 CANCELABLE_DB_KINDS（界面不会显示取消入口）`
       ).not.toContain('cancelQuery');
+      expect(src, `${kind}：驱动实现了 registerCancel，但未登记进 CANCELABLE_DB_KINDS`).not.toContain(
+        'registerCancel'
+      );
     }
   });
 });

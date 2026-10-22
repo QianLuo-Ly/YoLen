@@ -98,15 +98,17 @@ export function SftpPanel({ connId }: Props) {
     [fetchList, applyList]
   );
 
-  // 初始加载：当前目录
+  // 初始加载：当前目录。与 loadDir 共用 seq 代际守卫——初始 / 请求较慢而用户已进入
+  // 子目录时，晚到的根目录响应不得覆盖新目录（仅 cancelled 守卫防不住这种乱序）
   useEffect(() => {
+    const seq = ++loadSeqRef.current;
     let cancelled = false;
     void fetchList('/')
       .then((list) => {
-        if (!cancelled) applyList('/', list);
+        if (!cancelled && seq === loadSeqRef.current) applyList('/', list);
       })
       .catch((e) => {
-        if (!cancelled) setError(messageOf(e));
+        if (!cancelled && seq === loadSeqRef.current) setError(messageOf(e));
       });
     return () => {
       cancelled = true;

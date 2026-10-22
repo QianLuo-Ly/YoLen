@@ -237,14 +237,23 @@ describe('connInflux 集成冒烟（真实模块 + mock InfluxDB HTTP）', () =>
     await conn.close();
   });
 
-  it('取消：cancelQuery 后飞行中的 query 以「查询已取消」结束', async () => {
+  it('取消：查询期注册的取消回调命中飞行中的 query，以「查询已取消」结束', async () => {
     const conn = await createInfluxConnection(config());
+    let cancel: (() => void) | undefined;
     const pending = conn.query!(
-      'from(bucket: "my-bucket") |> filter(fn: (r) => r._measurement == "slow")'
+      'from(bucket: "my-bucket") |> filter(fn: (r) => r._measurement == "slow")',
+      undefined,
+      undefined,
+      {
+        registerCancel: (fn) => {
+          cancel = fn;
+        }
+      }
     );
     // 等待查询发出并收到首行（服务端挂起流）
     await new Promise((r) => setTimeout(r, 300));
-    await conn.cancelQuery!();
+    expect(cancel, 'query 应在飞行中注册本次查询专属的取消回调').toBeTypeOf('function');
+    await cancel!();
     await expect(pending).rejects.toThrow('查询已取消');
     await conn.close();
   });

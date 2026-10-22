@@ -133,15 +133,21 @@ export function ForwardPanel({ connId }: Props) {
     };
   }, [connId]);
 
-  // 自动重连期间的状态同步：连接断开时主进程已回收该连接的全部转发监听
-  // （closeForwardsOf），故 reconnecting 立即清空活跃状态（不谎报「运行中」）；
-  // 重连成功/放弃后重新拉取主进程真实状态（转发不自动重启，结果应为空）。
+  // 连接状态变化时的同步：连接断开时主进程已回收该连接的全部转发监听（closeForwardsOf），
+  // 故 reconnecting 立即清空活跃状态（不谎报「运行中」）；重连成功/放弃、会话退出、
+  // 连接错误后重新拉取主进程真实状态——exit/error 不一定是连接关闭（可能只是 shell
+  // 通道退出），拉真实状态比臆测清空更可靠，转发仍在运行时列表保持正确。
   useEffect(() => {
     return window.yolen.onSshEvent((event) => {
       if (event.connId !== connId) return;
       if (event.type === 'reconnecting') {
         setStatuses([]);
-      } else if (event.type === 'reconnected' || event.type === 'reconnect-failed') {
+      } else if (
+        event.type === 'reconnected' ||
+        event.type === 'reconnect-failed' ||
+        event.type === 'exit' ||
+        event.type === 'error'
+      ) {
         void refresh();
       }
     });

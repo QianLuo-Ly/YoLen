@@ -68,8 +68,6 @@ export async function createEsConnection(config: DbConnectionConfig): Promise<Ac
     await client.close().catch(() => undefined);
     throw error;
   }
-  // 当前 search 请求的中断控制器：取消长查询用（每次查询新建，settle 后按引用清理）
-  let activeAbort: AbortController | null = null;
   return {
     kind: 'es',
     host: config.host,
@@ -79,7 +77,7 @@ export async function createEsConnection(config: DbConnectionConfig): Promise<Ac
     ping: async () => {
       await client.ping();
     },
-    query: async (dslJson, params, options) => {
+    query: async (dslJson, params, options, cancelHooks) => {
       const index = String(params?.[0] ?? '');
       if (!index) throw new Error('请选择索引后再查询');
       const body = dslJson.trim()
@@ -88,48 +86,38 @@ export async function createEsConnection(config: DbConnectionConfig): Promise<Ac
       // 分页：每页 200，多取 1 条探测是否还有更多
       const offset = options?.offset ?? 0;
       const size = 200;
-      // 每次查询独占一个中断控制器：abort 时客户端断开该请求，不影响后续查询
+      // 每次查询独占一个中断控制器：abort 时客户端断开该请求，不影响其他并发查询。
+      // 注册到本次查询专属的取消通道（ops.ts 按 registry 条目定位），不用连接级单槽位
       const abort = new AbortController();
-      activeAbort = abort;
-      try {
-        const res = await client.search({
-          index,
-          body,
-          from: offset,
-          size: size + 1,
-          signal: abort.signal
-        });
-        const hasMore = res.hits.hits.length > size;
-        const hits = res.hits.hits.slice(0, size);
-        const keys = new Set<string>(['_id']);
-        hits.forEach((h) => Object.keys(h._source ?? {}).forEach((k) => keys.add(k)));
-        return {
-          fields: [...keys],
-          rows: hits.map((h) => {
-            const src = h._source ?? {};
-            const row: Record<string, unknown> = { _id: h._id };
-            for (const k of keys) {
-              if (k !== '_id') row[k] = src[k];
-            }
-            return sanitize(row) as Record<string, unknown>;
-          }),
-          // 聚合 DSL（aggs）的桶结果透传展示，避免被静默丢弃
-          aggregations: res.aggregations
-            ? (sanitize(res.aggregations) as Record<string, unknown>)
-            : undefined,
-          rowCount: hits.length,
-          hasMore
-        };
-      } finally {
-        // 按引用比对清理：前一次查询的 finally 不得抹掉后一次登记的控制器
-        if (activeAbort === abort) activeAbort = null;
-      }
-    },
-    /** 取消当前查询：中断该 search 请求（ES 无会话概念，不影响连接可用性） */
-    cancelQuery: async () => {
-      const abort = activeAbort;
-      if (!abort) throw new Error('当前没有正在执行的查询');
-      abort.abort();
+      cancelHooks?.registerCancel(() => abort.abort());
+      const res = await client.search({
+        index,
+        body,
+        from: offset,
+        size: size + 1,
+        signal: abort.signal
+      });
+      const hasMore = res.hits.hits.length > size;
+      const hits = res.hits.hits.slice(0, size);
+      const keys = new Set<string>(['_id']);
+      hits.forEach((h) => Object.keys(h._source ?? {}).forEach((k) => keys.add(k)));
+      return {
+        fields: [...keys],
+        rows: hits.map((h) => {
+          const src = h._source ?? {};
+          const row: Record<string, unknown> = { _id: h._id };
+          for (const k of keys) {
+            if (k !== '_id') row[k] = src[k];
+          }
+          return sanitize(row) as Record<string, unknown>;
+        }),
+        // 聚合 DSL（aggs）的桶结果透传展示，避免被静默丢弃
+        aggregations: res.aggregations
+          ? (sanitize(res.aggregations) as Record<string, unknown>)
+          : undefined,
+        rowCount: hits.length,
+        hasMore
+      };
     },
     listDatabases: async () => {
       const res = await client.cat.indices({ format: 'json' });

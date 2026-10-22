@@ -2,6 +2,8 @@ import type { IpcMainInvokeEvent } from 'electron';
 import { ipcMain } from 'electron';
 import { dirname, join, normalize, sep } from 'path';
 import { fileURLToPath } from 'url';
+import { encodeIpcError, IpcError } from '@shared/ipcError';
+import { messageOf } from '@shared/utils';
 
 /** 已安装全局守卫标记（防重复包装） */
 let guardInstalled = false;
@@ -84,10 +86,38 @@ export function assertSafeRequestUrl(rawUrl: string, kind: 'http' | 'ws'): strin
 }
 
 /**
+ * 错误码出桥编码：IpcError（显式打了码）→ 信封文本，preload 解码后渲染层可读 `e.code`；
+ * 普通错误原样透传（只跨文案，不打码）——见 @shared/ipcError 的契约说明。
+ * Electron invoke 只序列化 Error.message，自定义字段过不了桥，故走信封通道。
+ */
+function toTransportError(error: unknown): Error {
+  if (error instanceof IpcError) {
+    return new Error(encodeIpcError(error.code, error.message));
+  }
+  return error instanceof Error ? error : new Error(messageOf(error));
+}
+
+/** 包一层 listener 结果：同步 throw 与 Promise reject 统一走编码。转换后必须 rethrow（catch 的返回值会被当成 resolve 值） */
+function runGuarded(listener: (...args: unknown[]) => unknown, event: IpcMainInvokeEvent, args: unknown[]): unknown {
+  try {
+    const result = listener(event, ...args);
+    if (result instanceof Promise) {
+      return result.catch((error: unknown) => {
+        throw toTransportError(error);
+      });
+    }
+    return result;
+  } catch (error) {
+    throw toTransportError(error);
+  }
+}
+
+/**
  * 给 ipcMain.handle 统一安装「可信来源」守卫：
  * 所有 IPC 通道（含未来新增）一律要求调用方是应用自身渲染层，
  * 避免 XSS / 恶意导航后利用已建立连接执行任意 SQL / 删文件 / 删 Pod 等。
  * 各 handler 内手写的 isTrustedSender 校验保留，作为双保险（语义一致）。
+ * 同时承担 IPC 错误码的出桥编码（IpcError → 信封，见 @shared/ipcError）。
  */
 export function installIpcTrustGuard(): void {
   if (guardInstalled) return;
@@ -96,9 +126,9 @@ export function installIpcTrustGuard(): void {
   ipcMain.handle = ((channel: string, listener: (...args: unknown[]) => unknown) => {
     rawHandle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       if (!isTrustedSender(event)) {
-        throw new Error('IPC 调用来源不可信');
+        throw toTransportError(new IpcError('untrusted', 'IPC 调用来源不可信'));
       }
-      return (listener as (...a: unknown[]) => unknown)(event, ...args);
+      return runGuarded(listener as (...a: unknown[]) => unknown, event, args);
     });
   }) as typeof ipcMain.handle;
   // handleOnce 同样包装：守卫只盖 handle 会留一个「一次性通道」绕过面。
@@ -107,9 +137,9 @@ export function installIpcTrustGuard(): void {
   ipcMain.handleOnce = ((channel: string, listener: (...args: unknown[]) => unknown) => {
     rawHandleOnce(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       if (!isTrustedSender(event)) {
-        throw new Error('IPC 调用来源不可信');
+        throw toTransportError(new IpcError('untrusted', 'IPC 调用来源不可信'));
       }
-      return (listener as (...a: unknown[]) => unknown)(event, ...args);
+      return runGuarded(listener as (...a: unknown[]) => unknown, event, args);
     });
   }) as typeof ipcMain.handleOnce;
 }

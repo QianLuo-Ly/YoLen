@@ -21,10 +21,13 @@ const NewConnectionModal = lazy(() =>
   import('./components/NewConnectionModal').then((m) => ({ default: m.NewConnectionModal }))
 );
 
-/** 断开连接并清除当前连接标记 */
+/** 断开连接并清除当前连接标记（断开失败也照常清理本地标记，避免残留「在线」假象） */
 async function disconnectConn(id: string): Promise<void> {
-  await window.yolen.disconnectMq(id);
-  if (getCurrentConnectionId() === id) setCurrentConnectionId(null);
+  try {
+    await window.yolen.disconnectMq(id);
+  } finally {
+    if (getCurrentConnectionId() === id) setCurrentConnectionId(null);
+  }
 }
 
 /** 删除连接（先断开再移除配置） */
