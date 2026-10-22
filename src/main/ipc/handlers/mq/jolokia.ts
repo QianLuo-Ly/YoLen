@@ -2,7 +2,7 @@ import type { MqDestination } from '@shared/types';
 import { IpcError } from '@shared/ipcError';
 import { mapWithLimit, messageOf } from '@shared/utils';
 import { proxyFetch } from '../../../proxy';
-import { tlsDispatcher, type ResolvedTlsOptions } from '../../tls';
+import { tlsDispatcher, type ResolvedTlsOptions } from '../../security/tls';
 
 /** Artemis 临时 topic 订阅队列名（UUID）：订阅断开即删，列表无意义，须过滤 */
 const AMQ_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

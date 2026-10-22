@@ -1,5 +1,5 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
-import { isTrustedSender } from '../../trust';
+import { isTrustedSender } from '../../security/trust';
 import { onRendererContextLost, registerQuitCleanup } from '../../lifecycle';
 import { clearDriverCache } from '../../../drivers/loader';
 import {

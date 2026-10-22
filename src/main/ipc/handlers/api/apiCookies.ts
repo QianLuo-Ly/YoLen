@@ -3,8 +3,8 @@ import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { IpcChannels, type ApiCookie } from '@shared/types';
 import { ENC_PREFIX, messageOf } from '@shared/utils';
-import { isTrustedSender } from '../trust';
-import { SECRET_MAX_CHARS } from '../secret';
+import { isTrustedSender } from '../../security/trust';
+import { SECRET_MAX_CHARS } from '../../secret';
 
 /**
  * Cookie jar（主进程维护，按域名存储，发送请求时自动回填）。

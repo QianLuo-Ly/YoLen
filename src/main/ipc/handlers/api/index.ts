@@ -1,8 +1,8 @@
 import { dialog, BrowserWindow } from 'electron';
 import { promises as fs } from 'node:fs';
-import { assertSafeRequestUrl } from '../trust';
+import { assertSafeRequestUrl } from '../../security/trust';
 import { checkApiRequest } from './apiValidate';
-import { proxyFetch } from '../../proxy';
+import { proxyFetch } from '../../../proxy';
 import type {
   ApiAuth,
   ApiFileResult,

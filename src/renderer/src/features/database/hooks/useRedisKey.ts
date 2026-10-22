@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DbQueryResult } from '@shared/types';
-import { pairHashRows, pairZsetRows, redisArg, redisValueCommand } from '../redis';
+import { pairHashRows, pairZsetRows, redisArg, redisValueCommand } from '../utils/redis';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { dbNodeId } from '../dbTree';
 import { showToast } from '@/utils/toast';

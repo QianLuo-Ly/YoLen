@@ -1,7 +1,7 @@
 import * as https from 'node:https';
 import { CLICKHOUSE_SYSTEM_DBS } from '@shared/types';
 import type { DbConnectionConfig } from '@shared/types';
-import { resolveTlsOptions, tlsOptionsFingerprint } from '../../tls';
+import { resolveTlsOptions, tlsOptionsFingerprint } from '../../security/tls';
 import { loadDriver, QUERY_TIMEOUT_MS, resolvePassword, type ActiveConnection } from './util';
 import { normalizeRows } from './serialize';
 import { isResultQuery } from './sqlClassify';

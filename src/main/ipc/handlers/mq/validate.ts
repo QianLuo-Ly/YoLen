@@ -1,5 +1,5 @@
 import { isKafkaSaslMechanism, MQ_KINDS, type MqKind, type MqOffsetResetMode } from '@shared/types';
-import { checkTlsFields } from '../../tlsValidate';
+import { checkTlsFields } from '../../security/tlsValidate';
 import {
   checkId,
   checkName,

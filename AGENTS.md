@@ -20,14 +20,17 @@ src/
 │   ├── net/         #   backoff（退避曲线单一来源）· reconnectScheduler（可注入定时器的重连）
 │   ├── drivers/     #   registry（驱动→官方包映射）· install（按需直装）· loader
 │   └── ipc/
-│       ├── index.ts     # 注册中心（先装 trust.ts 可信来源守卫）
+│       ├── index.ts     # 注册中心（先装 security/trust 可信来源守卫）
 │       ├── lifecycle.ts # 常驻连接回收钩子（见 §5.4）
 │       ├── secret.ts    # 解密统一入口（勿在模块内另写）
-│       └── handlers/    # db/ · ssh/ · mq/ 为子目录，其余一模块一文件
+│       ├── validateCommon.ts # 通用入参校验（checkId / checkPort / isPlainObject）
+│       ├── security/    # trust（IPC 来源守卫）· tls / tlsOptions / tlsValidate · sshFingerprint
+│       └── handlers/    # api/ · db/ · mq/ · ssh/ 为子目录，其余一模块一文件
 ├── preload/         # contextBridge：api.ts（受 shared 类型约束）+ index.ts
 └── renderer/src/    # React 渲染进程
     ├── main.tsx · App.tsx（应用壳：布局 + 顶层状态）
     ├── app/         #   TopNav / Sidebar / ModuleContent
+    ├── assets/      #   icon.png + brand/{db,mq}/（运行必备品牌图标，候选图标见 §1 末）
     ├── components/  #   icons/（SVG 图标库）· ui/（含 ui/driver、ui/brand）
     ├── providers/ hooks/ utils/   # ThemeProvider · 通用 hooks · toast/format/persist/connectionStore
     ├── features/    #   业务模块，一模块一目录（注册见 features/index.ts 的 MODULES）
@@ -35,7 +38,7 @@ src/
     │   ├── database/    #   12 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES/时序测量 视图
     │   ├── api-client/  #   HTTP/WS/SSE/Socket.IO/GraphQL + 压测 + 代码生成
     │   ├── mq/          #   RabbitMQ / Kafka / ActiveMQ
-    │   ├── k8s/         #   ⚠️ 代码完整但未在 MODULES 登记（界面隐藏，1.0 收口）
+    │   ├── k8s/         #   ⚠️ 仅 K8sPanel.tsx 占位壳（429 行），未在 MODULES 登记、界面隐藏
     │   ├── settings/    #   外观 / 代理 / 字体 / 关于 / 更新日志
     │   └── types.ts     #   ModuleMeta
     └── styles/global.css  # 18 个分片 @import 汇总，勿调 import 顺序
@@ -51,12 +54,20 @@ src/
 | 全局状态（主题等） | `src/renderer/src/providers/` |
 | 某模块专属组件/hooks/页面 | `src/renderer/src/features/<module>/` |
 | 主进程窗口/服务逻辑 | `src/main/`（按职责拆文件，勿堆进 index.ts） |
+| IPC 安全原语（来源守卫 / TLS / 指纹） | `src/main/ipc/security/` |
+| 在用品牌图标 | `src/renderer/src/assets/brand/{db,mq}/`，接入新类型时移入并补 `ui/brand/*BrandIcon` 的映射表 |
+| 未接入的候选品牌图标 | 项目根 `assets/brand-candidates/`（源码外，不进构建） |
+
+> **`src/renderer/src/assets/` 只放正在被 import 的资源**。零引用图标一律归档到
+> `assets/brand-candidates/`——留着不会进产物（Vite 只打包被 import 的文件），
+> 但会让目录检索变成考古现场。
 
 ## 2. 新增模块 / 功能的标准流程
 
 1. **建目录**：`features/<module>/`，导出 `ModuleMeta`
 2. **登记**：`features/index.ts` 的 `MODULES`
-3. **主进程能力**：`main/ipc/handlers/<module>.ts` 注册 handler（通道名进 `shared/types` 的
+3. **主进程能力**：`main/ipc/handlers/<module>/` 注册 handler（单文件模块可直接平铺，成组能力建子目录，
+   参照 `api/` `db/` `mq/` `ssh/`；通道名进 `shared/types` 的
    `IpcChannels`）→ 在 `shared/types/preload.ts` 的 `YolenApi` 上声明方法 →
    `preload/api.ts` 用 `invoke()` 实现（`satisfies YolenApi` 双向校验）
 4. **驱动**：模块依赖 npm 驱动包时（DB/MQ/K8s），在 `main/drivers/registry.ts` 登记
@@ -109,7 +120,7 @@ src/
   并在两个清理钩子里用**快照副本**遍历（`[...map]`，取消会在迭代中删键）。
 - **`node:vm` 沙箱：`codeGeneration` 只管沙箱域，管不住宿主域对象**。凡把宿主对象注入 `vm`
   上下文都等于开后门（`x.constructor.constructor('return process')()`）。做法：沙箱域内自建
-  global（`main/ipc/handlers/apiScript.ts` 的 `SANDBOX_BOOTSTRAP`），跨域只传**原型为 null 的
+  global（`main/ipc/handlers/api/apiScript.ts` 的 `SANDBOX_BOOTSTRAP`），跨域只传**原型为 null 的
   bridge**（函数亦 `setPrototypeOf(fn, null)`），数据传 **JSON 文本**，并加
   `microtaskMode:'afterEvaluate'`（否则 `Promise.then` 里的死循环会逃出 `timeout`）。
   **安全断言必须自己实测复现，不能读注释或依赖「测试全绿」**。
@@ -168,7 +179,7 @@ src/
 
 ### 5.2 IPC 通道（每个 handler 必过 5 项）
 
-> 可信来源守卫（trust.ts）只解决"谁在调"，不解决"传了什么"。每个 handler 必须自校验参数。
+> 可信来源守卫（`security/trust.ts`）只解决"谁在调"，不解决"传了什么"。每个 handler 必须自校验参数。
 
 | # | 校验项 | 规则 |
 |---|---|---|
@@ -260,7 +271,7 @@ ipcMain.handle(IpcChannels.XXX_YYY, async (event, name: string, port: number, ki
   （emit 前确认目标存在——案例：SSE 校验失败时 emit 被静默丢弃致面板卡"连接中"，P2）。
 - **IPC 错误码契约**（@shared/ipcError）：预期业务失败走 `{ ok:false, error }`；
   需要渲染层**程序化区分失败类型**时主进程 `throw new IpcError(code, message)`
-  （code 枚举见 ipcError.ts），trust.ts 全局包装自动编码、preload 自动解码为 `e.code`，
+  （code 枚举见 ipcError.ts），`security/trust.ts` 全局包装自动编码、preload 自动解码为 `e.code`，
   渲染层用 `getIpcErrorCode(e)` 消费。**只给真正需要分型的错误打码**——未打码错误
   原样透传文案（code 为 undefined），不为"以后可能有用"贴标签。
 - 错误文案给可操作提示（"驱动未安装，请先下载" 优于原始堆栈）；服务端堆栈

@@ -1,16 +1,16 @@
 import type { ReactNode } from 'react';
-import { SIDEBAR_RELOAD_EVENT, decodeIdPart, parseTableTab } from '../types';
+import { SIDEBAR_RELOAD_EVENT, decodeIdPart, parseTableTab } from '../../types';
 import type { ModuleItem } from '@shared/types';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
-import { CreateCollectionModal } from './components/modals/CreateCollectionModal';
-import { CreateDatabaseModal } from './components/modals/CreateDatabaseModal';
-import { CreateTableModal } from './components/modals/CreateTableModal';
-import { NewConnectionModal } from './components/modals/NewConnectionModal';
-import { NewRedisKeyModal } from './components/modals/NewRedisKeyModal';
-import { escapeSql, tableRef, quoteIdent } from './components/sql/sql';
-import { dbNodeId } from './dbTree';
-import { redisArg } from './redis';
-import { loadConnection } from './store';
+import { CreateCollectionModal } from './modals/CreateCollectionModal';
+import { CreateDatabaseModal } from './modals/CreateDatabaseModal';
+import { CreateTableModal } from './modals/CreateTableModal';
+import { NewConnectionModal } from './modals/NewConnectionModal';
+import { NewRedisKeyModal } from './modals/NewRedisKeyModal';
+import { escapeSql, tableRef, quoteIdent } from './sql/sql';
+import { dbNodeId } from '../dbTree';
+import { redisArg } from '../utils/redis';
+import { loadConnection } from '../store';
 
 /**
  * 右键菜单 dialog 弹窗渲染：新建数据库 / 新建集合 / 新建 Key / 删除集合 / 删除索引 / 删除库 / 编辑连接。

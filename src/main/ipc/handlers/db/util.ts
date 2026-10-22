@@ -11,7 +11,7 @@ import { DB_DRIVERS } from '../../../drivers/registry';
 import { loadDriverModule } from '../../../drivers/loader';
 import { broadcastToAll } from '../../lifecycle';
 import { resolveSecret } from '../../secret';
-import { resolveTlsOptions, tlsOptionsFingerprint } from '../../tls';
+import { resolveTlsOptions, tlsOptionsFingerprint } from '../../security/tls';
 
 /**
  * 该连接配置的 TLS 摘要（连接池幂等比较用）。

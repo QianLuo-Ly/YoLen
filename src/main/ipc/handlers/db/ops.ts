@@ -8,7 +8,7 @@ import {
   type MongoWriteResult
 } from '@shared/types';
 import { messageOf } from '@shared/utils';
-import { isTrustedSender } from '../../trust';
+import { isTrustedSender } from '../../security/trust';
 import {
   connections,
   createQueryCancel,

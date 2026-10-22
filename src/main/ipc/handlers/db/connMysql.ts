@@ -1,5 +1,5 @@
 import { isMysqlFamily, type DbConnectionConfig } from '@shared/types';
-import { resolveTlsOptions, tlsOptionsFingerprint } from '../../tls';
+import { resolveTlsOptions, tlsOptionsFingerprint } from '../../security/tls';
 import {
   buildConnectOptions,
   connections,

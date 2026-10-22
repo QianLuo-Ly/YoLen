@@ -13,10 +13,10 @@ import {
   pickApiTextFile,
   sendApiRequest
 } from './handlers/api';
-import { registerApiCookieHandlers } from './handlers/apiCookies';
-import { registerApiScriptHandlers } from './handlers/apiScript';
-import { registerWebSocketHandlers } from './handlers/websocket';
-import { registerSseHandlers } from './handlers/sse';
+import { registerApiCookieHandlers } from './handlers/api/apiCookies';
+import { registerApiScriptHandlers } from './handlers/api/apiScript';
+import { registerWebSocketHandlers } from './handlers/api/websocket';
+import { registerSseHandlers } from './handlers/api/sse';
 import { registerDatabaseHandlers } from './handlers/db';
 import { registerSshHandlers } from './handlers/ssh';
 import { registerStoreHandlers } from './handlers/store';
@@ -25,7 +25,7 @@ import { registerK8sHandlers } from './handlers/k8s';
 import { getBackground, removeBackground, saveBackground } from './handlers/bg';
 import { exportConfigBundle, pickConfigFileText } from './handlers/config';
 import { checkUpdate, downloadUpdate, installUpdate, openUpdatePage } from './handlers/updater';
-import { installIpcTrustGuard } from './trust';
+import { installIpcTrustGuard } from './security/trust';
 import { installQuitCleanup } from './lifecycle';
 import { initProxy, testProxyConnectivity } from '../proxy';
 import { messageOf } from '@shared/utils';

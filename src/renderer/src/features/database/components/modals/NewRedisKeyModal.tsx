@@ -4,7 +4,7 @@ import { FormField, FormFieldRow } from '@/components/ui/FormField';
 import { Select } from '@/components/ui/Select';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { dbNodeId } from '../../dbTree';
-import { redisArg } from '../../redis';
+import { redisArg } from '../../utils/redis';
 import { messageOf } from '@shared/utils';
 
 interface Props {

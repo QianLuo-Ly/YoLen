@@ -1,5 +1,5 @@
 import type { MqConnectionConfig } from '@shared/types';
-import { resolveTlsOptions } from '../../tls';
+import { resolveTlsOptions } from '../../security/tls';
 import { resolveSecret } from './util';
 import { jolokiaExec, jolokiaExecOnce, jolokiaSearch, type JolokiaAuth } from './jolokia';
 

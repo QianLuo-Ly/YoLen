@@ -1,6 +1,6 @@
 import type { SshKnownHosts } from '@shared/types';
 import { messageOf } from '@shared/utils';
-import { hostKeyId, sanitizeKnownHosts } from '../../sshFingerprint';
+import { hostKeyId, sanitizeKnownHosts } from '../../security/sshFingerprint';
 import { readStoreValue, writeStoreValue } from '../store';
 
 /**

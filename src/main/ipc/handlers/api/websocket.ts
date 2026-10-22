@@ -1,9 +1,9 @@
 import { ipcMain, type WebContents } from 'electron';
 import { IpcChannels, type WebSocketEvent } from '@shared/types';
 import { messageOfCause } from '@shared/utils';
-import { assertSafeRequestUrl, isTrustedSender } from '../trust';
-import { onRendererContextLost, registerQuitCleanup } from '../lifecycle';
-import { getProxyDispatcher } from '../../proxy';
+import { assertSafeRequestUrl, isTrustedSender } from '../../security/trust';
+import { onRendererContextLost, registerQuitCleanup } from '../../lifecycle';
+import { getProxyDispatcher } from '../../../proxy';
 
 /** 活跃的 WebSocket 连接（connectionId → 连接实例 + 目标窗口） */
 const sockets = new Map<string, { socket: WebSocket; target: WebContents }>();

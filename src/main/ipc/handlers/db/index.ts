@@ -1,7 +1,7 @@
 import { BrowserWindow, dialog, ipcMain, safeStorage } from 'electron';
 import { resolve, isAbsolute } from 'path';
 import { ENC_PREFIX, messageOf } from '@shared/utils';
-import { isTrustedSender } from '../../trust';
+import { isTrustedSender } from '../../security/trust';
 import { onRendererContextLost, registerQuitCleanup } from '../../lifecycle';
 import { DB_DRIVERS } from '../../../drivers/registry';
 import { ensureDriver, isDriverInstalled } from '../../../drivers/install';

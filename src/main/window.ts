@@ -1,7 +1,7 @@
 import { app, shell, BrowserWindow, Menu } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { join } from 'path';
-import { isTrustedUrl } from './ipc/trust';
+import { isTrustedUrl } from './ipc/security/trust';
 import { PERF_ENABLED, perfLog } from './perf';
 
 /** 解析应用图标路径：dev 读项目根 build/，打包后读 resources 目录（extraResources 注入） */

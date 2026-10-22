@@ -1,23 +1,23 @@
 import type { DbKind } from '@shared/types';
 import { useTheme } from '@/providers/ThemeProvider';
-import sqlServerLogo from '@/assets/db-logos/sqlServer.svg';
-import elasticLogo from '@/assets/db-logos/elasticsearch.svg';
-import mariadbLogo from '@/assets/db-logos/mariadb.svg';
-import mariadbDarkLogo from '@/assets/db-logos/mariadb_dark.svg';
-import mysqlLogo from '@/assets/db-logos/mysql.svg';
-import mysqlDarkLogo from '@/assets/db-logos/mysql_dark.svg';
-import dorisLogo from '@/assets/db-logos/doris.svg';
-import postgresqlLogo from '@/assets/db-logos/postgresql.svg';
-import postgresqlDarkLogo from '@/assets/db-logos/postgresql_dark.svg';
-import redisLogo from '@/assets/db-logos/redis.svg';
-import redisDarkLogo from '@/assets/db-logos/redis_dark.svg';
-import mongoLogo from '@/assets/db-logos/mongoDB.svg';
-import clickHouseLogo from '@/assets/db-logos/clickHouse.svg';
-import influxDbLogo from '@/assets/db-logos/influxDB.svg';
-import influxDbDarkLogo from '@/assets/db-logos/influxDB_dark.svg';
-import sqliteLogo from '@/assets/db-logos/sqlite.svg';
-import sqliteDarkLogo from '@/assets/db-logos/sqlite_dark.svg';
-import oracleLogo from '@/assets/db-logos/oracle.svg';
+import sqlServerLogo from '@/assets/brand/db/sqlServer.svg';
+import elasticLogo from '@/assets/brand/db/elasticsearch.svg';
+import mariadbLogo from '@/assets/brand/db/mariadb.svg';
+import mariadbDarkLogo from '@/assets/brand/db/mariadb_dark.svg';
+import mysqlLogo from '@/assets/brand/db/mysql.svg';
+import mysqlDarkLogo from '@/assets/brand/db/mysql_dark.svg';
+import dorisLogo from '@/assets/brand/db/doris.svg';
+import postgresqlLogo from '@/assets/brand/db/postgresql.svg';
+import postgresqlDarkLogo from '@/assets/brand/db/postgresql_dark.svg';
+import redisLogo from '@/assets/brand/db/redis.svg';
+import redisDarkLogo from '@/assets/brand/db/redis_dark.svg';
+import mongoLogo from '@/assets/brand/db/mongoDB.svg';
+import clickHouseLogo from '@/assets/brand/db/clickHouse.svg';
+import influxDbLogo from '@/assets/brand/db/influxDB.svg';
+import influxDbDarkLogo from '@/assets/brand/db/influxDB_dark.svg';
+import sqliteLogo from '@/assets/brand/db/sqlite.svg';
+import sqliteDarkLogo from '@/assets/brand/db/sqlite_dark.svg';
+import oracleLogo from '@/assets/brand/db/oracle.svg';
 
 /**
  * 数据库品牌图标（DataGrip providers 图标集，正式采用）

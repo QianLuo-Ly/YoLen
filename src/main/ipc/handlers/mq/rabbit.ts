@@ -1,7 +1,7 @@
 import type * as Amqp from 'amqplib';
 import type { MqConnectionConfig, MqMessage } from '@shared/types';
 import { detectJsonFormat } from '@shared/utils';
-import { resolveTlsOptions } from '../../tls';
+import { resolveTlsOptions } from '../../security/tls';
 import { loadMqDriver, MQ_OP_TIMEOUT_MS, resolveSecret, safeString, type MqDriver } from './util';
 import { closeChannel, createRabbitMgmt } from './rabbitAdmin';
 

@@ -1,7 +1,7 @@
 import * as https from 'node:https';
 import { fluxListMeasurements } from '@shared/utils';
 import type { DbConnectionConfig } from '@shared/types';
-import { resolveTlsOptions, tlsOptionsFingerprint } from '../../tls';
+import { resolveTlsOptions, tlsOptionsFingerprint } from '../../security/tls';
 import { loadDriver, QUERY_TIMEOUT_MS, resolvePassword, type ActiveConnection } from './util';
 import { normalizeRows, QUERY_ROW_LIMIT } from './serialize';
 import { toFluxRow, unionFields, type FluxTableMetaLike } from './fluxResult';

@@ -68,7 +68,7 @@ export default tseslint.config(
   {
     files: [
       'src/renderer/src/features/*/index.tsx',
-      'src/renderer/src/features/database/renderDialogs.tsx'
+      'src/renderer/src/features/**/renderDialogs.tsx'
     ],
     rules: {
       'react-refresh/only-export-components': 'off'

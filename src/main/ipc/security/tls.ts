@@ -1,8 +1,8 @@
 import { resolveTlsMode } from '@shared/utils';
 import { TLS_PEM_CIPHER_MAX_LEN, TLS_PEM_MAX_LEN, type TlsConfigFields } from '@shared/types';
-import { resolveSecret } from './secret';
+import { resolveSecret } from '../secret';
 import type { ResolvedTlsOptions } from './tlsOptions';
-import { lazyRequire } from '../lazyRequire';
+import { lazyRequire } from '../../lazyRequire';
 
 /**
  * TLS 连接配置统一解析（数据库 / 消息队列 / 后续 API 客户端 mTLS 共用）。

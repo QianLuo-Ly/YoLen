@@ -14,7 +14,7 @@ import {
 } from '@shared/types';
 // 凭据解密实现在 secret.ts（与 db / mq 共用，含密文长度上限）：此前三份实现已出现漂移
 import { resolveSecret } from '../../secret';
-import { fingerprintOf, hostKeyId } from '../../sshFingerprint';
+import { fingerprintOf, hostKeyId } from '../../security/sshFingerprint';
 import { friendlySshError } from './errors';
 import { loadKnownHosts, rememberHostKey } from './knownHosts';
 import { withTimeout } from './runtime';

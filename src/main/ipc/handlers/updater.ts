@@ -5,7 +5,7 @@ import { dirname, join } from 'path';
 import { lazyRequire } from '../../lazyRequire';
 import { proxyFetch } from '../../proxy';
 import { messageOf } from '@shared/utils';
-import { assertSafeRequestUrl } from '../trust';
+import { assertSafeRequestUrl } from '../security/trust';
 import { buildSignatureCheckScript } from './updaterSignature';
 import {
   IpcChannels,

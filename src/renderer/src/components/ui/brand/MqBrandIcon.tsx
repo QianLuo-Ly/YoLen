@@ -1,11 +1,11 @@
 import type { MqKind } from '@shared/types';
 import { useTheme } from '@/providers/ThemeProvider';
-import rabbitmqLogo from '@/assets/mq-logos/rabbitMQ.svg';
-import kafkaLogo from '@/assets/mq-logos/kafka.svg';
-import kafkaDarkLogo from '@/assets/mq-logos/kafka_dark.svg';
-import activemqLogo from '@/assets/mq-logos/activeMQ.svg';
-import rocketmqLogo from '@/assets/mq-logos/rocketmq.svg';
-import pulsarLogo from '@/assets/mq-logos/pulsar.svg';
+import rabbitmqLogo from '@/assets/brand/mq/rabbitMQ.svg';
+import kafkaLogo from '@/assets/brand/mq/kafka.svg';
+import kafkaDarkLogo from '@/assets/brand/mq/kafka_dark.svg';
+import activemqLogo from '@/assets/brand/mq/activeMQ.svg';
+import rocketmqLogo from '@/assets/brand/mq/rocketmq.svg';
+import pulsarLogo from '@/assets/brand/mq/pulsar.svg';
 
 /**
  * 消息队列品牌图标（与数据库图标同源：DataGrip providers 图标集）

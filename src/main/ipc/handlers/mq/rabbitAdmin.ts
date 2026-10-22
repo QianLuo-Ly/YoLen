@@ -1,6 +1,6 @@
 import type { MqBinding, MqConnectionConfig, MqDestination, MqExchangeType } from '@shared/types';
 import { proxyFetch } from '../../../proxy';
-import { resolveTlsOptions, tlsDispatcher, type ResolvedTlsOptions } from '../../tls';
+import { resolveTlsOptions, tlsDispatcher, type ResolvedTlsOptions } from '../../security/tls';
 import { safeString } from './util';
 
 // ── RabbitMQ Management API 辅助 ─────────────────────────────────────

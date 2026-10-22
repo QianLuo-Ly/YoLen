@@ -4,7 +4,7 @@ import { StringDecoder } from 'string_decoder';
 import type { ClientChannel, SFTPWrapper } from 'ssh2';
 import { registerSshTunnelProvider } from '../../../net/forwardRegistry';
 import { messageOf } from '@shared/utils';
-import { isTrustedSender } from '../../trust';
+import { isTrustedSender } from '../../security/trust';
 import { onRendererContextLost, registerQuitCleanup } from '../../lifecycle';
 import {
   IpcChannels,

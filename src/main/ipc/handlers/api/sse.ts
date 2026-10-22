@@ -1,9 +1,9 @@
 import { ipcMain, type WebContents } from 'electron';
 import { IpcChannels, type KeyValuePair, type SseEvent } from '@shared/types';
 import { messageOfCause } from '@shared/utils';
-import { assertSafeRequestUrl, isTrustedSender } from '../trust';
-import { onRendererContextLost, registerQuitCleanup } from '../lifecycle';
-import { proxyFetch } from '../../proxy';
+import { assertSafeRequestUrl, isTrustedSender } from '../../security/trust';
+import { onRendererContextLost, registerQuitCleanup } from '../../lifecycle';
+import { proxyFetch } from '../../../proxy';
 
 /** 活跃的 SSE 连接（connectionId → 控制句柄） */
 const connections = new Map<string, { controller: AbortController; target: WebContents }>();

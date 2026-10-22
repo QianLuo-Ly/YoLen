@@ -5,7 +5,7 @@ import {
   type DbImportRequest,
   type DbImportResult
 } from '@shared/types';
-import { isTrustedSender } from '../../trust';
+import { isTrustedSender } from '../../security/trust';
 import { connections, importingConnections, type ActiveConnection, type DbImportTx } from './util';
 import { friendlyDbError } from './errors';
 import { checkImportRequest, SQLITE_IMPORT_ROWS_MAX } from './validate';

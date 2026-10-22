@@ -1,6 +1,6 @@
 import { dbKindMeta, type DbKind } from '@shared/types';
 import { DB_DRIVERS } from '../../../drivers/registry';
-import { checkTlsFields } from '../../tlsValidate';
+import { checkTlsFields } from '../../security/tlsValidate';
 import { checkId, checkName, checkPort, isPlainObject, optionalString } from '../../validateCommon';
 
 // 公共原语直接转出：调用方（各 db handler）一直从本文件导入，无需跟着改

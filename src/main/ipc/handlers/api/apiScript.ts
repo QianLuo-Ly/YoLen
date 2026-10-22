@@ -11,7 +11,7 @@ import {
   type KeyValuePair
 } from '@shared/types';
 import { messageOf } from '@shared/utils';
-import { isTrustedSender } from '../trust';
+import { isTrustedSender } from '../../security/trust';
 import {
   MAX_PAIR_KEY_LEN,
   MAX_PAIR_VALUE_LEN,

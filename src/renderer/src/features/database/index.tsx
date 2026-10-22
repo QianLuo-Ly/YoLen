@@ -53,7 +53,7 @@ const NewConnectionModal = lazy(() =>
   import('./components/modals/NewConnectionModal').then((m) => ({ default: m.NewConnectionModal }))
 );
 const DbContextDialog = lazy(() =>
-  import('./renderDialogs').then((m) => ({ default: m.DbContextDialog }))
+  import('./components/renderDialogs').then((m) => ({ default: m.DbContextDialog }))
 );
 
 /**

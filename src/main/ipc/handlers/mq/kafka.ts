@@ -9,7 +9,7 @@ import {
   type MqMessage
 } from '@shared/types';
 import { detectJsonFormat } from '@shared/utils';
-import { resolveTlsOptions } from '../../tls';
+import { resolveTlsOptions } from '../../security/tls';
 import {
   aggregatePartitionLags,
   assignmentLabels,
