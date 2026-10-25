@@ -224,6 +224,12 @@
   text-overflow: ellipsis;
 }
 
+/* 网格卡片内的 Beta 徽标：推到卡片右端（名称居左省略，不参与压缩） */
+.kind-grid-item .kind-select-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
 /* ===== 数据库连接弹窗：固定尺寸 =====
    切换类型时表单字段会增减（SQLite 换文件路径、SSL 展开证书区、Oracle 换 Service Name、
    是否展示 SSH 隧道…），若高度随内容变化，弹窗会一跳一跳。
@@ -462,13 +468,15 @@
 
 .kind-select-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 3 列而非 4 列：Elasticsearch + Beta 徽标在 4 列下被省略号截断（卡片约 150px 放不下
+     图标 + 全名 + 徽标）。3 列后卡片约 200px；关系型 6 类型 3/4 列都是 2 行，面板高度不变 */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 
 .kind-select-grid .kind-grid-item {
-  padding: 6px 8px;
-  font-size: 12px;
+  padding: 7px 10px;
+  font-size: 13px;
 }
 
 /* 驱动下载区（新建连接弹窗） */

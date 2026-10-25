@@ -25,7 +25,7 @@ export interface BrandKindGroup<K extends string> {
 interface Props<K extends string> {
   value: K;
   options?: BrandKindOption<K>[];
-  /** 分组网格模式：菜单按组分区，每组一行 4 个卡片（数据库类型用；卡片复用 kind-grid-item 样式） */
+  /** 分组网格模式：菜单按组分区，每组一行 3 个卡片（数据库类型用；卡片复用 kind-grid-item 样式） */
   groups?: BrandKindGroup<K>[];
   /** 渲染类型图标（kind → ReactNode） */
   renderIcon: (kind: K, size: number) => ReactNode;
@@ -137,6 +137,7 @@ export function BrandKindSelect<K extends string>({
                     >
                       <span className="kind-select-icon">{renderIcon(o.kind, 18)}</span>
                       <span className="kind-grid-label">{o.label}</span>
+                      {o.badge && <span className="kind-select-badge">{o.badge}</span>}
                     </button>
                   ))}
                 </div>
