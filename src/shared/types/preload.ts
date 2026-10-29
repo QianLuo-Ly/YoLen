@@ -264,7 +264,9 @@ export interface YolenApi {
     headers?: Record<string, string>,
     key?: string,
     destType?: 'queue' | 'topic' | 'exchange',
-    persist?: boolean
+    persist?: boolean,
+    /** 延迟/定时投递毫秒数（仅 RocketMQ 生效） */
+    delayMs?: number
   ) => Promise<MqPublishResult>;
   purgeMq: (id: string, destination: string) => Promise<MqPublishResult>;
   deleteMqMessage: (id: string, destination: string, body: string) => Promise<MqDeleteResult>;

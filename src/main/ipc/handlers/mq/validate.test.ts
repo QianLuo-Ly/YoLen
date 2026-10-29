@@ -148,6 +148,37 @@ describe('checkConnectConfig（连接配置结构校验，§5.2）', () => {
   });
 });
 
+describe('checkConnectConfig：RocketMQ 分支', () => {
+  const rocket = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    ...validConfig(),
+    kind: 'rocketmq',
+    port: 8081,
+    ...extra
+  });
+
+  it('基础配置 / ssl 布尔 / 消费组均通过', () => {
+    expect(checkConnectConfig(rocket())).toBeNull();
+    expect(checkConnectConfig(rocket({ ssl: true }))).toBeNull();
+    expect(checkConnectConfig(rocket({ consumerGroup: 'yolen-preview' }))).toBeNull();
+    expect(checkConnectConfig(rocket({ ssl: false, consumerGroup: '' }))).toBeNull();
+  });
+
+  it('ssl 非布尔拒绝', () => {
+    expect(checkConnectConfig(rocket({ ssl: 'yes' }))).toContain('SSL');
+  });
+
+  it('自定义 CA / 客户端证书显式拒绝（驱动 createSsl() 不支持，收了参数就是误导）', () => {
+    expect(checkConnectConfig(rocket({ tlsCa: 'enc:CA==' }))).toContain('不支持自定义 CA');
+    expect(checkConnectConfig(rocket({ tlsClientCert: 'enc:C==' }))).toContain('不支持自定义 CA');
+    expect(checkConnectConfig(rocket({ tlsClientKey: 'enc:K==' }))).toContain('不支持自定义 CA');
+  });
+
+  it('消费组类型 / 控制字符拒绝', () => {
+    expect(checkConnectConfig(rocket({ consumerGroup: 42 }))).toContain('消费组');
+    expect(checkConnectConfig(rocket({ consumerGroup: 'g\nroup' }))).toContain('控制字符');
+  });
+});
+
 describe('checkBindingParams（绑定参数）', () => {
   it('合法通过；任一项超长拒绝', () => {
     expect(checkBindingParams('ex', 'q', 'rk')).toBeNull();

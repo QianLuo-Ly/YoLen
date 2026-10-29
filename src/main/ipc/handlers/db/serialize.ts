@@ -16,6 +16,12 @@ export const QUERY_ROW_LIMIT = 1000;
 const CELL_MAX_BYTES = 64 * 1024;
 /** 截断标记中保留的前缀长度：Buffer 保留 CELL_PREFIX_LEN/2 字节的 hex（64 字符），字符串保留 64 字符 */
 const CELL_PREFIX_LEN = 64;
+/**
+ * 单个 UTF-16 单元（`String#length` 的计数单位）在 UTF-8 下最多占几字节。
+ * 最坏情况是 BMP 内的 3 字节字符（如汉字）；补充平面字符 4 字节但占 2 个单元，仍是 2 字节/单元。
+ * 用于「不实际编码也能给出字节数上界」，避免为每个短字符串调用 Buffer.byteLength。
+ */
+const UTF8_MAX_BYTES_PER_UNIT = 3;
 
 /** 行数据安全序列化：BigInt/Date/Buffer 等转为 IPC 可克隆的值 */
 export function sanitize(value: unknown, transform?: (v: unknown) => unknown): unknown {
@@ -44,9 +50,16 @@ export function sanitize(value: unknown, transform?: (v: unknown) => unknown): u
   if (typeof value === 'string') {
     // 超长文本截断：>64KB 的单元格只保留标记 + 前缀，防 IPC 大包
     // （大值单元格在展示层明确标注已截断，编辑/导出如需原值请用 SQL 单独拉取）
-    if (value.length > CELL_MAX_BYTES) {
+    //
+    // 单位必须一致：CELL_MAX_BYTES 是**字节**，而 value.length 是 UTF-16 单元数。
+    // 此前直接拿 length 比字节数，导致 64K 个中文字符（≈192KB）被判为「没超限」全量过 IPC。
+    // 快路径先做上界估算（任意字符 UTF-8 编码 ≤ 3 字节/单元，含代理对的 4 字节/2 单元情形），
+    // 只有可能越界时才真正算 byteLength —— 短单元格零额外开销。
+    if (value.length * UTF8_MAX_BYTES_PER_UNIT > CELL_MAX_BYTES) {
       const bytes = Buffer.byteLength(value);
-      return `[BLOB 已截断: ${bytes} bytes] ${value.slice(0, CELL_PREFIX_LEN)}…`;
+      if (bytes > CELL_MAX_BYTES) {
+        return `[文本已截断: ${bytes} bytes] ${value.slice(0, CELL_PREFIX_LEN)}…`;
+      }
     }
     return value;
   }

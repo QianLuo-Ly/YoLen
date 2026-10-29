@@ -14,7 +14,15 @@ vi.mock('electron', () => ({
   }
 }));
 
-import { friendlyMqError, resolveSecret, safeString, withMqTimeout } from './util';
+import {
+  friendlyMqError,
+  friendlyMqOperateError,
+  registerConnectionKind,
+  resolveSecret,
+  safeString,
+  unregisterConnectionKind,
+  withMqTimeout
+} from './util';
 
 describe('safeString（错误信息提取）', () => {
   it('null / undefined → undefined', () => {
@@ -48,6 +56,44 @@ describe('friendlyMqError（错误人性化映射）', () => {
   it('未匹配错误：保留原始信息兜底（比空提示更有排查价值）', () => {
     expect(friendlyMqError('some unknown driver error')).toBe('some unknown driver error');
     expect(friendlyMqError(undefined)).toBe('操作失败');
+  });
+
+  it('RocketMQ gRPC 状态码映射（仅 rocketmq 生效，不误伤其他类型）', () => {
+    expect(friendlyMqError('12 UNIMPLEMENTED: ...', 'rocketmq')).toContain('5.x proxy');
+    expect(friendlyMqError('14 UNAVAILABLE: ...', 'rocketmq')).toContain('UNAVAILABLE');
+    expect(friendlyMqError('PERMISSION_DENIED', 'rocketmq')).toContain('AccessKey');
+    expect(friendlyMqError('topic not exist', 'rocketmq')).toContain('主题不存在');
+    // DEADLINE_EXCEEDED：通用超时匹配接不住（文本不含 "timeout"），须单独映射
+    expect(friendlyMqError('4 DEADLINE_EXCEEDED: deadline exceeded', 'rocketmq')).toContain(
+      '请求超时'
+    );
+    // 相同关键词出现在其他类型错误中：不命中 gRPC 映射（permission denied 走通用认证提示）
+    expect(friendlyMqError('permission denied for user', 'rabbitmq')).not.toContain('AccessKey');
+  });
+
+  it('RocketMQ 环境缺口映射：消费组不存在 / 主题不支持定时消息（实测 5.5.0 结论）', () => {
+    expect(friendlyMqError('telemetryCommand failed. group not found: g1', 'rocketmq')).toContain(
+      '消费组不存在'
+    );
+    expect(
+      friendlyMqError('message type not match with topic accept message types', 'rocketmq')
+    ).toContain('定时消息');
+  });
+
+  it('friendlyMqOperateError：按登记的 kind 映射，未登记透传原始信息', () => {
+    registerConnectionKind('t1', 'rocketmq');
+    try {
+      expect(friendlyMqOperateError('t1', new Error('7 PERMISSION_DENIED: ...'))).toContain(
+        'AccessKey'
+      );
+      expect(friendlyMqOperateError('t1', new Error('something blew up'))).toBe('something blew up');
+    } finally {
+      unregisterConnectionKind('t1');
+    }
+    // 未登记（断开后调用）：不再吃 rocketmq 映射，避免给已断开连接错误引导
+    expect(friendlyMqOperateError('t1', new Error('7 PERMISSION_DENIED: ...'))).toBe(
+      '7 PERMISSION_DENIED: ...'
+    );
   });
 });
 

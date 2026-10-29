@@ -237,6 +237,13 @@ export const IpcChannels = {
   CONFIG_IMPORT_FILE: 'config:import-file'
 } as const;
 
+/**
+ * 通道名的字面量联合类型（`'app:get-info' | 'db:query' | …`）。
+ * 用途：`preload` 的统一 `invoke` 用它约束首参，拼错通道名在**编译期**报错，
+ * 而不是等到运行时 `ipcRenderer.invoke` 抛「No handler registered for 'xxx'」。
+ */
+export type IpcChannelName = (typeof IpcChannels)[keyof typeof IpcChannels];
+
 /** 应用信息：运行时信息 + 应用版本 */
 export interface AppInfo extends RuntimeInfo {
   version: string;

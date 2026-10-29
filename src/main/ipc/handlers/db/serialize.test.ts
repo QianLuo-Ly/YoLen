@@ -20,9 +20,22 @@ describe('sanitize', () => {
   it('超长字符串（>64KB）→ 截断标记 + 保留前缀', () => {
     const big = 'x'.repeat(64 * 1024 + 1);
     const out = sanitize(big) as string;
-    expect(out.startsWith('[BLOB 已截断: 65537 bytes]')).toBe(true);
+    expect(out.startsWith('[文本已截断: 65537 bytes]')).toBe(true);
     expect(out.slice(0, 120)).toContain('xxx');
     expect(out.length).toBeLessThan(200);
+  });
+  it('多字节文本按**字节**判限：3 万汉字（≈90KB）虽不足 64K 字符也必须截断', () => {
+    // 回归：旧实现拿 value.length（UTF-16 单元）比 CELL_MAX_BYTES（字节），
+    // 中文每字 3 字节，长度判据永远不触发，导致 ≈90KB 的单元格全量过 IPC
+    const cjk = '中'.repeat(30_000);
+    expect(cjk.length).toBeLessThan(64 * 1024); // 字符数没超
+    expect(Buffer.byteLength(cjk)).toBeGreaterThan(64 * 1024); // 字节数超了
+    const out = sanitize(cjk) as string;
+    expect(out.startsWith('[文本已截断: 90000 bytes]')).toBe(true);
+  });
+  it('未超字节上限的多字节文本原样返回（不误伤）', () => {
+    const cjk = '中'.repeat(1000); // 3000 字节
+    expect(sanitize(cjk)).toBe(cjk);
   });
   it('嵌套对象 / 数组递归处理', () => {
     expect(sanitize({ a: 1n, b: [new Date(0)] })).toEqual({

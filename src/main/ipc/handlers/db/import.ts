@@ -85,7 +85,12 @@ async function runDbImport(
     };
   }
 
-  const tableRef = importTableRef(kind, request.database ?? '', request.schema ?? '', request.table);
+  const tableRef = importTableRef(
+    kind,
+    request.database ?? '',
+    request.schema ?? '',
+    request.table
+  );
   const txn = importTransaction(kind);
   const multiRow = supportsMultiRowInsert(kind);
   // 批大小 = 入参 clamp + 按列数二次钳制（单条语句参数数 ≈ 行数×列数，低于驱动上限）

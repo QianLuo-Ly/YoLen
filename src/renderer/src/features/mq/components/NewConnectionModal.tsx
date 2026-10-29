@@ -5,6 +5,7 @@ import { ModalActions } from '@/components/ui/ModalActions';
 import { Select } from '@/components/ui/Select';
 import {
   KAFKA_SASL_MECHANISMS,
+  ROCKETMQ_DEFAULT_CONSUMER_GROUP,
   mqKindMeta,
   type KafkaSaslMechanism,
   type MqConnectionConfig,
@@ -50,6 +51,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
   const [adminPort, setAdminPort] = useState(String(initial?.adminPort ?? 8161));
   const [adminPath, setAdminPath] = useState(initial?.adminPath ?? '');
   const [adminSsl, setAdminSsl] = useState(initial?.adminSsl ?? false);
+  // RocketMQ 消费组（拉取消息用；留空走默认预览组 yolen-preview）
+  const [consumerGroup, setConsumerGroup] = useState(initial?.consumerGroup ?? '');
   // TLS 证书字段：已存值为密文不回显（留空 = 保持不变，与密码同规则）
   const [tlsMode, setTlsMode] = useState<TlsModeValue>(initial?.tlsMode ?? 'auto');
   const [tlsCa, setTlsCa] = useState('');
@@ -120,12 +123,19 @@ export function NewConnectionModal({ onClose, initial }: Props) {
     user: user.trim(),
     // 留空时用已保存密文（主进程连接时解密）
     password: password || (initial?.password ?? ''),
-    // RabbitMQ 额外 vhost；RabbitMQ / Kafka 共用 TLS 开关（Kafka 走 SSL/SASL_SSL 监听端口）
+    // RabbitMQ 额外 vhost；RabbitMQ / Kafka / RocketMQ 共用 TLS 开关
+    // （Kafka 走 SSL/SASL_SSL 监听端口；RocketMQ 走 gRPC SSL 端口）
     ...(kind === 'rabbitmq'
       ? { vhost: vhost.trim() || '/', ssl }
       : kind === 'kafka'
         ? { ssl }
-        : {}),
+        : kind === 'rocketmq'
+          ? {
+              ssl,
+              // 消费组：留空不写入（主进程回退默认预览组 yolen-preview）
+              ...(consumerGroup.trim() ? { consumerGroup: consumerGroup.trim() } : {})
+            }
+          : {}),
     // Kafka SASL 机制（仅在有用户名时生效；旧配置缺省为 plain）
     ...(kind === 'kafka' ? { saslMechanism } : {}),
     // ActiveMQ 管理端口（Jolokia）：留空/非法值不写入，主进程自动降级为手工输入队列名
@@ -360,6 +370,35 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                 <span>
                   管理 API 使用 HTTPS（Jolokia 控制台启用 TLS 时勾选，避免账号密码明文传输；
                   本地未启用 TLS 时请勿勾选）
+                </span>
+              </label>
+            </FormField>
+          </>
+        )}
+
+        {kind === 'rocketmq' && (
+          <>
+            <FormField label="消费组（可选，拉取消息时使用）">
+              <input
+                className="text-input"
+                value={consumerGroup}
+                placeholder={ROCKETMQ_DEFAULT_CONSUMER_GROUP}
+                spellCheck={false}
+                onChange={(e) => setConsumerGroup(e.target.value)}
+              />
+              <span className="settings-hint">
+                拉取消息以独立的 SimpleConsumer 消费并立即确认，不推进业务消费组的位点；
+                留空使用默认预览组 {ROCKETMQ_DEFAULT_CONSUMER_GROUP}
+                。消费组需已在集群创建（实测 gRPC 客户端无法自动创建，需 mqadmin / 控制台预建）。
+                ACL 受限集群请填入已授权的消费组名。
+              </span>
+            </FormField>
+            <FormField label="TLS/SSL">
+              <label className="mq-form-check">
+                <input type="checkbox" checked={ssl} onChange={(e) => setSsl(e.target.checked)} />
+                <span>
+                  使用 TLS 加密连接（gRPC SSL 端口，如 proxy TLS 监听 8081；本地未启用 TLS
+                  时请勿勾选）。暂不支持自定义 CA / 客户端证书。
                 </span>
               </label>
             </FormField>

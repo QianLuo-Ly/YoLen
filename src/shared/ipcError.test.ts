@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  decodeIpcErrorMessage,
-  encodeIpcError,
-  getIpcErrorCode,
-  IpcError
-} from './ipcError';
+import { decodeIpcErrorMessage, encodeIpcError, getIpcErrorCode, IpcError } from './ipcError';
 
 describe('ipcError 信封编解码', () => {
   it('round-trip：编码后可完整解码回 code + message', () => {

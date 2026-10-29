@@ -93,9 +93,10 @@ describe('可中断类型清单与驱动实现一致性', () => {
         src,
         `${kind}：驱动已实现 cancelQuery，但未登记进 CANCELABLE_DB_KINDS（界面不会显示取消入口）`
       ).not.toContain('cancelQuery');
-      expect(src, `${kind}：驱动实现了 registerCancel，但未登记进 CANCELABLE_DB_KINDS`).not.toContain(
-        'registerCancel'
-      );
+      expect(
+        src,
+        `${kind}：驱动实现了 registerCancel，但未登记进 CANCELABLE_DB_KINDS`
+      ).not.toContain('registerCancel');
     }
   });
 });

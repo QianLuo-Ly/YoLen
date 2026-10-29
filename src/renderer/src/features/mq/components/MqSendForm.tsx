@@ -7,6 +7,8 @@ interface Props {
   isExchange: boolean;
   /** RabbitMQ 才显示「持久化」勾选 */
   isRabbit: boolean;
+  /** RocketMQ：提示 key → keys、tag 头 → 消息 Tag 的映射约定 */
+  isRocket: boolean;
   /** 已加载的队列/主题列表（发送区下拉选择用；仅列消息落点，不含交换机） */
   destinations: MqDestination[];
   /** 从下拉选择目的地：填入目标名（不触发拉取） */
@@ -16,6 +18,8 @@ interface Props {
   sendBody: string;
   sendHeaders: string;
   sendPersist: boolean;
+  /** 延迟投递秒数（字符串以兼容输入框中间态；仅 RocketMQ 显示） */
+  sendDelay: string;
   sending: boolean;
   sendError: string | null;
   onTargetChange: (v: string) => void;
@@ -23,6 +27,7 @@ interface Props {
   onBodyChange: (v: string) => void;
   onHeadersChange: (v: string) => void;
   onPersistChange: (v: boolean) => void;
+  onDelayChange: (v: string) => void;
   onPublish: () => void;
 }
 
@@ -30,6 +35,7 @@ interface Props {
 export function MqSendForm({
   isExchange,
   isRabbit,
+  isRocket,
   destinations,
   onPickDest,
   sendTarget,
@@ -37,6 +43,7 @@ export function MqSendForm({
   sendBody,
   sendHeaders,
   sendPersist,
+  sendDelay,
   sending,
   sendError,
   onTargetChange,
@@ -44,6 +51,7 @@ export function MqSendForm({
   onBodyChange,
   onHeadersChange,
   onPersistChange,
+  onDelayChange,
   onPublish
 }: Props) {
   // 下拉仅列消息落点（队列/主题，不含交换机）；目标名与列表项一致时回显选中态
@@ -82,6 +90,12 @@ export function MqSendForm({
           目标为交换机：消息按 key（路由键）转发，需队列已绑定该交换机，否则会被丢弃
         </div>
       )}
+      {isRocket && (
+        <div className="mq-send-hint">
+          RocketMQ：key 作为消息 keys；自定义头中可用 tag=xxx 指定消息
+          Tag（消费过滤用），其余头进入消息属性
+        </div>
+      )}
       <textarea
         className="mq-send-body"
         value={sendBody}
@@ -102,6 +116,17 @@ export function MqSendForm({
             />
             持久化
           </label>
+        )}
+        {isRocket && (
+          <input
+            className="text-input mq-send-delay"
+            value={sendDelay}
+            inputMode="numeric"
+            placeholder="延迟秒数（可选，定时投递）"
+            title="大于 0 时按定时消息投递（deliveryTimestamp），broker 到点才对消费者可见；上限 3 天。要求主题为定时/延时（DELAY）类型，普通主题会拒发"
+            spellCheck={false}
+            onChange={(e) => onDelayChange(e.target.value)}
+          />
         )}
         <input
           className="text-input mq-send-headers"

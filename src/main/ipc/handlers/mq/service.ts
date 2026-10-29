@@ -5,12 +5,15 @@ import {
   connections,
   friendlyMqError,
   handleMqClosed,
+  registerConnectionKind,
+  unregisterConnectionKind,
   withMqTimeout,
   type MqDriver
 } from './util';
 import { connectActiveMq } from './activemq';
 import { connectKafka } from './kafka';
 import { connectRabbit } from './rabbit';
+import { connectRocketMq } from './rocketmq';
 
 // ── 连接生命周期 ─────────────────────────────────────────────────────
 
@@ -26,7 +29,7 @@ export async function buildDriver(
     case 'activemq':
       return connectActiveMq(cfg, onClose);
     case 'rocketmq':
-      throw new Error('RocketMQ 暂无可用纯 JS 驱动，开发中。');
+      return connectRocketMq(cfg);
     case 'pulsar':
       throw new Error('Apache Pulsar 暂无可用纯 JS 驱动，开发中。');
     default:
@@ -85,6 +88,8 @@ export async function connectMq(
           '连接超时：主机不可达或端口未开放'
         );
         connections.set(cfg.id, driver);
+        // 操作期错误映射依赖 kind：建连成功即登记（断开/断线/失败三处都有对应清理）
+        registerConnectionKind(cfg.id, cfg.kind);
         // 建连期间用户已请求断开：入池后立即回收（否则断开请求被静默吞掉）
         if (disconnectWhileMqConnecting.has(cfg.id)) {
           disconnectWhileMqConnecting.delete(cfg.id);
@@ -94,6 +99,7 @@ export async function connectMq(
       } catch (error) {
         // 连接失败不留半死连接（可能与并发登记的旧连接并发删除，delete 幂等无害）
         connections.delete(cfg.id);
+        unregisterConnectionKind(cfg.id);
         bindConnectionOwner(cfg.id, undefined);
         throw error;
       }
@@ -126,6 +132,7 @@ export async function disconnectMq(id: string): Promise<void> {
   }
   disconnectWhileMqConnecting.delete(id);
   connections.delete(id);
+  unregisterConnectionKind(id);
   bindConnectionOwner(id, undefined);
   try {
     // 半死连接的 close() 可能挂起（amqplib conn.close 等待服务器响应），超时兜底不阻塞

@@ -207,6 +207,20 @@ function cloneRequestForSandbox(base: ApiRequestData): Omit<ApiRequestData, 'aut
 /* ===================== 沙箱引导（安全关键，改动前先读注释） ===================== */
 
 /**
+ * 请求快照导出的规模上限（字符）。
+ *
+ * 诚实边界（改动前必读）：`vm` **没有**内存配额，脚本自身写 `'x'.repeat(5e8)` 那一步
+ * 就已经在主进程堆里分配了内存，宿主侧任何检查都拦不住第一个副本。本上限能做到的是
+ * 不给它第二次机会——若不做预检，`JSON.stringify` 会再复制一份（大对象还要额外拼装中间
+ * 字符串，峰值 2~3 倍）。所以这里在**序列化之前**先走一遍结构累加长度，超限直接放弃导出，
+ * 用一次廉价的遍历换掉一次灾难性的复制。
+ */
+const MAX_EXPORT_CHARS = 8 * 1024 * 1024;
+
+/** 导出预检的遍历深度上限：请求快照正常只有 4 层（request → body → content），8 层足够宽松 */
+const MAX_EXPORT_DEPTH = 8;
+
+/**
  * 沙箱引导脚本：在**沙箱 realm 内部**创建 `pm` 与 `console`，宿主只通过一个无原型的桥对象传函数。
  *
  * 为什么必须绕这一圈（本模块最关键、且曾经实际可逃逸的细节）：
@@ -253,9 +267,34 @@ const SANDBOX_BOOTSTRAP = `
   // 若改由宿主侧读 pm.request 再逐字段取值，那些都是沙箱对象的属性求值（getter / Proxy trap），
   // 而此刻 runInContext 已返回、timeout 与 microtaskMode 全部失效 ——
   // 脚本装一个 get(){while(1){}} 就能把主进程永久挂死（codeGeneration 只管代码生成，不管属性求值）。
+  //
+  // 序列化前先走一遍规模预检（总字符数 + 嵌套深度）：超限返回哨兵，不做 stringify。
+  // 预检本身也在 timeout 窗口内，故 Proxy trap 死循环同样会被掐断。
   globalThis.__yolen_export = function () {
     try {
-      return JSON.stringify({ request: globalThis.pm ? globalThis.pm.request : undefined });
+      var req = globalThis.pm ? globalThis.pm.request : undefined;
+      var total = 0;
+      var over = false;
+      var walk = function (v, depth) {
+        if (over) return;
+        if (depth > ${MAX_EXPORT_DEPTH}) {
+          over = true;
+          return;
+        }
+        var t = typeof v;
+        if (t === 'string') {
+          total += v.length;
+          if (total > ${MAX_EXPORT_CHARS}) over = true;
+          return;
+        }
+        if (v && t === 'object') {
+          var keys = Object.keys(v);
+          for (var i = 0; i < keys.length; i++) walk(v[keys[i]], depth + 1);
+        }
+      };
+      walk(req, 0);
+      if (over) return '{"__exportSkipped":true}';
+      return JSON.stringify({ request: req });
     } catch (e) {
       return JSON.stringify({ error: String((e && e.message) || e) });
     }
@@ -267,9 +306,6 @@ const SANDBOX_BOOTSTRAP = `
 })();
 `;
 
-/** 导出结果长度上限（字符）：脚本可以把请求体放大，宿主侧必须有一道闸 */
-const MAX_EXPORT_CHARS = 8 * 1024 * 1024;
-
 /**
  * 读回执行后的请求快照 —— **必须让沙箱自己序列化**。
  *
@@ -278,15 +314,19 @@ const MAX_EXPORT_CHARS = 8 * 1024 * 1024;
  * microtaskMode 都已失效。脚本只要定义一个返回死循环的 getter，主进程就会 100% CPU 永久卡死
  * —— 与本文件「timeout 防死循环冻结主进程」的承诺正好相反（沙箱逃逸防住了，读回这一步漏了）。
  *
- * 现在：在沙箱内 JSON.stringify 成字符串（受 timeout 与 microtaskMode 约束），
- * 宿主只拿字符串，再用宿主自己的 JSON.parse 重建结构 —— 之后所有字段访问都是宿主对象，
+ * 现在：在沙箱内先做规模预检、再 JSON.stringify 成字符串（两步都受 timeout 与 microtaskMode
+ * 约束），宿主只拿字符串，再用宿主自己的 JSON.parse 重建结构 —— 之后所有字段访问都是宿主对象，
  * 顺带也修掉了「沙箱改写 Array.prototype.slice 影响 normalizePairs」这类隐患。
+ *
+ * 预检超限时沙箱返回 `{__exportSkipped:true}`（没有 request 字段）→ 本函数返回 undefined，
+ * 调用方按「脚本未改写请求」处理并保留原始请求 —— 宁可丢一次改写，也不让主进程为它复制一份巨型结构。
  */
 function readSandboxRequest(context: vm.Context): unknown {
   const raw: unknown = vm.runInContext('__yolen_export()', context, {
     timeout: SCRIPT_TIMEOUT_MS,
     filename: 'api-script-export.js'
   });
+  // 长度兜底：预检已在上游拦截，这里防的是预检漏判（如宿主侧 typeof 与沙箱不一致的极端情况）
   if (typeof raw !== 'string' || raw.length > MAX_EXPORT_CHARS) return undefined;
   try {
     return (JSON.parse(raw) as { request?: unknown }).request;

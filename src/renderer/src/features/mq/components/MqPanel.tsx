@@ -52,6 +52,8 @@ export function MqPanel({ connection }: Props) {
   const [sendError, setSendError] = useState<string | null>(null);
   // 持久化消息（deliveryMode=2；仅 RabbitMQ 显示勾选，broker 重启后保留）
   const [sendPersist, setSendPersist] = useState(false);
+  // RocketMQ 延迟投递秒数（字符串兼容输入框中间态；空/0 = 立即投递）
+  const [sendDelay, setSendDelay] = useState('');
   // 当前选中的目的地（复合键 `${type}:${name}`：队列与交换机允许同名，仅用 name 会误判类型）
   const selectedDest = destinations.find((d) => `${d.type}:${d.name}` === selected);
   // 清空队列确认弹窗目标（非 null 时显示）
@@ -204,12 +206,15 @@ export function MqPanel({ connection }: Props) {
         Object.keys(headers).length > 0 ? headers : undefined,
         sendKey.trim() || undefined,
         destType,
-        sendPersist
+        sendPersist,
+        // 延迟投递：秒 → 毫秒（非法值/0 = 立即投递；主进程再钳 1~3 天）
+        Number(sendDelay) > 0 ? Math.round(Number(sendDelay) * 1000) : undefined
       );
       if (res.ok) {
         showToast(`已发送到 ${dest}`);
         setSendBody('');
         setSendKey('');
+        setSendDelay('');
         // 仅当发送目标就是当前查看的队列/主题时才本地回显；否则（发送到其他队列/交换机）
         // 回显会混入当前列表造成误导，只 toast 提示即可
         const echoTarget =
@@ -570,6 +575,7 @@ export function MqPanel({ connection }: Props) {
           <MqSendForm
             isExchange={selectedDest?.type === 'exchange'}
             isRabbit={connection.kind === 'rabbitmq'}
+            isRocket={connection.kind === 'rocketmq'}
             destinations={destinations}
             onPickDest={handlePickDest}
             sendTarget={sendTarget}
@@ -577,6 +583,7 @@ export function MqPanel({ connection }: Props) {
             sendBody={sendBody}
             sendHeaders={sendHeaders}
             sendPersist={sendPersist}
+            sendDelay={sendDelay}
             sending={sending}
             sendError={sendError}
             onTargetChange={setSendTarget}
@@ -584,6 +591,7 @@ export function MqPanel({ connection }: Props) {
             onBodyChange={setSendBody}
             onHeadersChange={setSendHeaders}
             onPersistChange={setSendPersist}
+            onDelayChange={setSendDelay}
             onPublish={() => void handlePublish()}
           />
         </div>

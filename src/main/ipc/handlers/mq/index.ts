@@ -19,8 +19,8 @@ import {
   connectionIdsOwnedBy,
   connections,
   ensureMqDriver,
+  friendlyMqOperateError,
   listMqDrivers,
-  safeString,
   withMqTimeout
 } from './util';
 import { connectMq, disconnectMq, testMqConnection } from './service';
@@ -109,7 +109,7 @@ export function registerMqHandlers(): void {
         '读取列表超时：连接可能已断开，请重新连接'
       );
     } catch (error) {
-      return { destinations: [], error: safeString(error) ?? '读取列表失败' };
+      return { destinations: [], error: friendlyMqOperateError(id, error) };
     }
   });
   ipcMain.handle(
@@ -139,7 +139,7 @@ export function registerMqHandlers(): void {
         );
         return { ok: true, messages };
       } catch (error) {
-        return { ok: false, messages: [], error: safeString(error) ?? '拉取失败' };
+        return { ok: false, messages: [], error: friendlyMqOperateError(id, error) };
       }
     }
   );
@@ -153,9 +153,12 @@ export function registerMqHandlers(): void {
       headers?: Record<string, string>,
       key?: string,
       destType?: 'queue' | 'exchange',
-      persist?: boolean
+      persist?: boolean,
+      /** 延迟/定时投递毫秒数（仅 RocketMQ 生效；上限 3 天对齐 broker timerMaxDelaySec 默认值） */
+      delayMs?: number
     ): Promise<MqPublishResult> => {
       requireTrusted(event);
+      const DELAY_MS_MAX = 3 * 24 * 60 * 60 * 1000;
       const err =
         checkId(id) ??
         checkDestName(destination) ??
@@ -165,19 +168,20 @@ export function registerMqHandlers(): void {
         (destType !== undefined && destType !== 'queue' && destType !== 'exchange'
           ? '目的地类型不合法'
           : null) ??
-        (persist !== undefined && typeof persist !== 'boolean' ? '持久化标记类型不合法' : null);
+        (persist !== undefined && typeof persist !== 'boolean' ? '持久化标记类型不合法' : null) ??
+        checkOptionalNumber(delayMs, '延迟投递', 1, DELAY_MS_MAX);
       if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };
       try {
         await withMqTimeout(
-          () => driver.publish(destination, body, headers, key, destType, persist),
+          () => driver.publish(destination, body, headers, key, destType, persist, delayMs),
           // 超时后消息可能已实际入队（写入成功但响应丢失）：提示先检查队列，避免盲目重发造成重复
           '发送超时：连接可能已断开；消息可能已发出，请先到队列确认再决定是否重发'
         );
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: safeString(error) ?? '发送失败' };
+        return { ok: false, error: friendlyMqOperateError(id, error) };
       }
     }
   );
@@ -200,7 +204,7 @@ export function registerMqHandlers(): void {
         );
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: safeString(error) ?? '清空失败' };
+        return { ok: false, error: friendlyMqOperateError(id, error) };
       }
     }
   );
@@ -227,7 +231,7 @@ export function registerMqHandlers(): void {
         );
         return { ok: true, deleted };
       } catch (error) {
-        return { ok: false, deleted: false, error: safeString(error) ?? '删除失败' };
+        return { ok: false, deleted: false, error: friendlyMqOperateError(id, error) };
       }
     }
   );
@@ -253,7 +257,7 @@ export function registerMqHandlers(): void {
         );
         return { ok: true, bindings };
       } catch (error) {
-        return { ok: false, error: safeString(error) ?? '读取绑定失败' };
+        return { ok: false, error: friendlyMqOperateError(id, error) };
       }
     }
   );
@@ -282,7 +286,7 @@ export function registerMqHandlers(): void {
         );
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: safeString(error) ?? '绑定失败' };
+        return { ok: false, error: friendlyMqOperateError(id, error) };
       }
     }
   );
@@ -311,7 +315,7 @@ export function registerMqHandlers(): void {
         );
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: safeString(error) ?? '解除绑定失败' };
+        return { ok: false, error: friendlyMqOperateError(id, error) };
       }
     }
   );
@@ -363,7 +367,7 @@ export function registerMqHandlers(): void {
         );
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: safeString(error) ?? '创建队列失败' };
+        return { ok: false, error: friendlyMqOperateError(id, error) };
       }
     }
   );
@@ -390,7 +394,7 @@ export function registerMqHandlers(): void {
         );
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: safeString(error) ?? '删除队列失败' };
+        return { ok: false, error: friendlyMqOperateError(id, error) };
       }
     }
   );
@@ -432,7 +436,7 @@ export function registerMqHandlers(): void {
         );
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: safeString(error) ?? '创建交换机失败' };
+        return { ok: false, error: friendlyMqOperateError(id, error) };
       }
     }
   );
@@ -461,7 +465,7 @@ export function registerMqHandlers(): void {
         );
         return { ok: true };
       } catch (error) {
-        return { ok: false, error: safeString(error) ?? '删除交换机失败' };
+        return { ok: false, error: friendlyMqOperateError(id, error) };
       }
     }
   );

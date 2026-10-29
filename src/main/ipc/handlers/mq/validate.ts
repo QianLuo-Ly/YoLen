@@ -61,7 +61,8 @@ export function checkDestName(value: unknown): string | null {
 
 /**
  * MQ_CONNECT / MQ_TEST 连接配置校验（结构 + kind 白名单 + 字段类型/长度 + 端口范围）。
- * 字段按类型差异校验：RabbitMQ 额外 vhost / ssl；Kafka ssl；ActiveMQ adminPort/adminPath/adminSsl。
+ * 字段按类型差异校验：RabbitMQ 额外 vhost / ssl；Kafka ssl；ActiveMQ adminPort/adminPath/adminSsl；
+ * RocketMQ ssl / consumerGroup（不支持自定义 CA，显式拒绝）。
  */
 export function checkConnectConfig(config: unknown): string | null {
   if (!isPlainObject(config)) return '连接配置不合法';
@@ -89,7 +90,7 @@ export function checkConnectConfig(config: unknown): string | null {
     const vhostErr = checkOptionalString(c['vhost'], 'VHost', NAME_MAX);
     if (vhostErr) return vhostErr;
   }
-  if (kind === 'rabbitmq' || kind === 'kafka') {
+  if (kind === 'rabbitmq' || kind === 'kafka' || kind === 'rocketmq') {
     if (c['ssl'] !== undefined && typeof c['ssl'] !== 'boolean') return 'SSL 配置类型不合法';
   }
   if (kind === 'kafka') {
@@ -104,6 +105,22 @@ export function checkConnectConfig(config: unknown): string | null {
   if (kind === 'rabbitmq' || kind === 'kafka' || kind === 'activemq') {
     const tlsError = checkTlsFields(c);
     if (tlsError) return tlsError;
+  }
+  if (kind === 'rocketmq') {
+    // 官方客户端不支持自定义 CA / 客户端证书（createSsl() 无参调用）：显式拒绝，
+    // 把「收了参数但不用」的中间态变成明确错误，避免误以为已生效
+    const hasCustomTls = ['tlsCa', 'tlsClientCert', 'tlsClientKey'].some(
+      (k) => typeof c[k] === 'string' && (c[k] as string).length > 0
+    );
+    if (hasCustomTls) {
+      return 'RocketMQ 客户端暂不支持自定义 CA / 客户端证书；自签名 TLS 集群请在受信 CA 侧处理';
+    }
+    // 消费组（拉取消息用，默认 yolen-preview）：类型 / 长度 / 控制字符
+    const groupErr = checkOptionalString(c['consumerGroup'], '消费组', NAME_MAX);
+    if (groupErr) return groupErr;
+    if (typeof c['consumerGroup'] === 'string' && hasControlChars(c['consumerGroup'])) {
+      return '消费组含非法控制字符';
+    }
   }
   if (kind === 'activemq') {
     // STOMP 驱动（stompit）没有接入 TLS：`ssl` 此前既不校验也不消费 ——
@@ -158,6 +175,18 @@ export function checkKafkaTopicName(value: unknown): string | null {
 }
 
 /**
+ * 控制字符判定（防日志与展示注入）：逐码点判定，避免正则的 no-control-regex 告警。
+ * 消费组 id 与 RocketMQ 消费组共用同一份实现（原先两处手写循环，属重复实现）。
+ */
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
  * 消费组 id 校验：类型 / 非空 / 长度 / 不含控制字符。
  * 组名允许空格、中文等可打印字符（真实组名形态多样），仅拒绝控制字符（防日志与展示注入）。
  */
@@ -165,11 +194,7 @@ export function checkConsumerGroupId(value: unknown): string | null {
   if (typeof value !== 'string') return '消费组 id 类型不合法';
   if (!value.trim()) return '消费组 id 不能为空';
   if (value.length > GROUP_ID_MAX) return `消费组 id 超长（上限 ${GROUP_ID_MAX} 字符）`;
-  // 控制字符（含换行/制表/转义）会污染日志与展示：逐码点判定（避免正则的 no-control-regex 告警）
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return '消费组 id 含非法控制字符';
-  }
+  if (hasControlChars(value)) return '消费组 id 含非法控制字符';
   return null;
 }
 

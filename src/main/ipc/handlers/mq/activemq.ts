@@ -341,9 +341,6 @@ export async function connectActiveMq(
       } finally {
         // 断开临时连接：unacked 消息 requeue，消息保留在队列可反复预览
         await disconnectTemp(temp);
-        console.log(
-          `[mq:amq] tail 完成（${dest}）：收到 ${messages.length} 条，临时连接已断开（消息应已 requeue）`
-        );
       }
     },
     async publish(destination, body, headers, _key, destType?) {
@@ -394,7 +391,6 @@ export async function connectActiveMq(
       const destType = opts?.destType === 'topic' ? 'topic' : 'queue';
       try {
         await jolokiaCreateQueue(cfg, name, destType);
-        console.log(`[mq:amq] createQueue 成功（${name}，${destType}）`);
       } catch (error) {
         console.error(`[mq:amq] createQueue 失败（${name}）：${messageOf(error)}`);
         throw error;
@@ -404,7 +400,6 @@ export async function connectActiveMq(
     async deleteQueue(name) {
       try {
         await jolokiaDeleteQueue(cfg, name);
-        console.log(`[mq:amq] deleteQueue 成功（${name}）`);
       } catch (error) {
         console.error(`[mq:amq] deleteQueue 失败（${name}）：${messageOf(error)}`);
         throw error;
@@ -414,7 +409,6 @@ export async function connectActiveMq(
     async purge(name) {
       try {
         await jolokiaPurgeQueue(cfg, name);
-        console.log(`[mq:amq] purge 成功（${name}）`);
       } catch (error) {
         console.error(`[mq:amq] purge 失败（${name}）：${messageOf(error)}`);
         throw error;
@@ -427,11 +421,7 @@ export async function connectActiveMq(
         throw new Error('删除单条消息需要管理端口：可在连接配置中填写管理端口（默认 8161）');
       }
       try {
-        const deleted = await jolokiaDeleteMessage(cfg, destination, body);
-        console.log(
-          `[mq:amq] deleteMessage 结束（${destination}）：${deleted ? '已删除' : '未找到匹配消息'}`
-        );
-        return deleted;
+        return await jolokiaDeleteMessage(cfg, destination, body);
       } catch (error) {
         console.error(`[mq:amq] deleteMessage 失败（${destination}）：${messageOf(error)}`);
         throw error;

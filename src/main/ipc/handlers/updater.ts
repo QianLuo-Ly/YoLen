@@ -1,6 +1,7 @@
 import { app, shell, type BrowserWindow } from 'electron';
 import { createHash } from 'node:crypto';
-import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdir, open, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'path';
 import { lazyRequire } from '../../lazyRequire';
 import { proxyFetch } from '../../proxy';
@@ -50,6 +51,39 @@ const DEFAULT_RELEASE_PAGE = UPDATE_MANIFEST_URL.replace(
   /\/raw\/[^/]+\/version\.json$/,
   '/releases'
 );
+
+/**
+ * 更新包下载地址的受信主机白名单（匹配规则：完全相同，或为其子域）。
+ *
+ * 为什么需要它：`sha512` 与 `url` 来自**同一份** version.json。若清单被篡改（仓库权限失守 /
+ * 中间人拿到推送权限），攻击者可以同时替换「下载地址」和「哈希值」，sha512 校验就变成了
+ * 自我背书 —— 唯一还能起作用的是「这个包不该来自别处」这条约束。
+ *
+ * 发布渠道变更（换成 GitHub Releases / 自有 CDN）时，在这里追加主机名即可；
+ * 只写裸域名（`example.com`），子域自动覆盖（`dl.example.com` 通过）。
+ */
+const ALLOWED_UPDATE_HOSTS = ['gitee.com'];
+
+/**
+ * 校验更新包下载地址：HTTPS + 受信主机。
+ * 与 `assertSafeRequestUrl` 是纵深关系 —— 后者管协议族（防 file:/gopher:），这里管「谁」。
+ */
+export function assertTrustedUpdateUrl(rawUrl: string): string {
+  const safe = assertSafeRequestUrl(rawUrl, 'http');
+  const parsed = new URL(safe);
+  if (parsed.protocol !== 'https:') {
+    throw new Error('更新包下载地址必须使用 HTTPS（已拒绝明文 HTTP 地址）');
+  }
+  const trusted = ALLOWED_UPDATE_HOSTS.some(
+    (host) => parsed.hostname === host || parsed.hostname.endsWith(`.${host}`)
+  );
+  if (!trusted) {
+    throw new Error(
+      `更新包下载地址不在受信域名内（${parsed.hostname}）：版本清单可能已被篡改，请联系发布者确认`
+    );
+  }
+  return safe;
+}
 /** 检查超时：10 秒（启动静默检查不阻塞、失败自动降级） */
 const CHECK_TIMEOUT_MS = 10_000;
 /** 整包下载总超时：30 分钟（Gitee 附件直链，安装包 90MB 级，网络差时留足余量） */
@@ -147,6 +181,25 @@ function emitProgress(win: BrowserWindow | null, payload: UpdateDownloadProgress
 }
 
 /**
+ * 流式计算文件 sha512（base64）。
+ *
+ * 安装包 90MB 级：`readFile` 会把整包读进内存再交给 hash，峰值等于「文件大小 + 哈希器」，
+ * 在弱机上是一次无谓的内存尖峰（AGENTS.md §5.1「大文件流式处理」，与响应体流式读取同一条守则）。
+ * 分块喂 hash 后峰值只剩一个 64KB 级的读缓冲。
+ *
+ * 读流失败（文件被杀软隔离/删除）会在 'error' 上拒绝，由调用方清理半成品并按校验失败处理。
+ */
+function hashFileSha512(filePath: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const hash = createHash('sha512');
+    const stream = createReadStream(filePath);
+    stream.on('error', reject);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('base64')));
+  });
+}
+
+/**
  * 流式下载到文件 + sha512 校验。
  * - 双超时：总超时兜底 + 空闲超时（每收到数据重置，慢速下载不误杀）
  * - 完成后校验 sha512（必填）与实际字节数（期望 size 已知时）
@@ -220,10 +273,8 @@ async function streamDownloadToFile(
       await rm(targetPath, { force: true }).catch(() => {});
       throw new Error(`下载不完整（已接收 ${received} / ${expectedSize} 字节），已删除，请重试`);
     }
-    // 完整性校验：sha512 必须匹配（下载物唯一信任锚）
-    const digest = createHash('sha512')
-      .update(await readFile(targetPath))
-      .digest('base64');
+    // 完整性校验：sha512 必须匹配（下载物唯一信任锚）；流式哈希，不把整包读进内存
+    const digest = await hashFileSha512(targetPath);
     if (digest !== expectedSha512) {
       await rm(targetPath, { force: true }).catch(() => {});
       throw new Error('下载内容完整性校验失败（sha512 不匹配），已删除，请重试');
@@ -258,7 +309,8 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
     if (typeof sha512 !== 'string' || !sha512) {
       throw new Error('版本清单缺少 sha512 完整性信息，已拒绝下载（来源不可信）');
     }
-    const safeUrl = assertSafeRequestUrl(url, 'http');
+    // HTTPS + 受信主机：清单与哈希同源，地址来源是哈希之外仅剩的一道约束（见 assertTrustedUpdateUrl）
+    const safeUrl = assertTrustedUpdateUrl(url);
     // 下载到 userData/updates/（安装包统一管理，覆盖式下载先清残留）
     const targetPath = join(app.getPath('userData'), 'updates', `YoLen-${latestVersion}-setup.exe`);
     await streamDownloadToFile(safeUrl, targetPath, sha512, null, win, DOWNLOAD_TIMEOUT_MS);

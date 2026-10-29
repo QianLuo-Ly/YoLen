@@ -28,7 +28,7 @@ export interface MqKindMeta {
   unavailableReason?: string;
 }
 
-/** 全部支持类型（RabbitMQ → Kafka → ActiveMQ → RocketMQ → Pulsar；后两者无纯 JS 驱动，占位） */
+/** 全部支持类型（RabbitMQ → Kafka → ActiveMQ → RocketMQ → Pulsar；Pulsar 无纯 JS 驱动，占位） */
 export const MQ_KINDS: MqKindMeta[] = [
   {
     kind: 'rabbitmq',
@@ -70,16 +70,16 @@ export const MQ_KINDS: MqKindMeta[] = [
   {
     kind: 'rocketmq',
     label: 'RocketMQ',
-    defaultPort: 9876,
+    // gRPC Proxy 端点（官方 Node 客户端只支持 5.x proxy 的 gRPC 协议，非 4.x NameServer remoting）
+    defaultPort: 8081,
     needsDriver: true,
-    needsUser: false,
-    needsPassword: false,
-    userPlaceholder: '（可选）',
+    // 用户名/密码可选：留空为无认证，填写后启用 ACL（sessionCredentials accessKey/accessSecret）
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: '（可选）AccessKey',
     namePlaceholder: 'RocketMQ 连接',
-    description: '端口 9876（NameServer）',
-    available: false,
-    unavailableReason:
-      'RocketMQ 官方 Node 客户端为 C++ 原生绑定且长期未更新，暂无可用纯 JS 驱动，开发中。'
+    description: '端口 8081（gRPC Proxy，RocketMQ 5.x）',
+    available: true
   },
   {
     kind: 'pulsar',
@@ -155,7 +155,16 @@ export interface MqConnectionConfig extends TlsConfigFields {
   adminPath?: string;
   /** ActiveMQ 管理 API 使用 HTTPS（Jolokia 控制台启用 TLS 时勾选，默认 HTTP） */
   adminSsl?: boolean;
+  /**
+   * RocketMQ 消费组（仅 rocketmq 生效；拉取消息时以 SimpleConsumer 消费，
+   * 默认 yolen-preview —— 专用预览组，不与业务消费组混用位点）。
+   * ACL 受限集群需填入已授权的消费组名。
+   */
+  consumerGroup?: string;
 }
+
+/** RocketMQ 预览消费组默认名（拉取消息专用，与业务消费组隔离） */
+export const ROCKETMQ_DEFAULT_CONSUMER_GROUP = 'yolen-preview';
 
 /** 连接测试 / 建立连接的结果 */
 export interface MqConnectResult {

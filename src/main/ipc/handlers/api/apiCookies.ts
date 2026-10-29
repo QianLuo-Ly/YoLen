@@ -386,7 +386,9 @@ let plaintextWarned = false;
 function warnPlaintextOnce(): void {
   if (plaintextWarned) return;
   plaintextWarned = true;
-  console.error('[api-cookies] 系统安全存储不可用，cookie 值将以明文保存（重启后登录态仍可用，但磁盘可读）');
+  console.error(
+    '[api-cookies] 系统安全存储不可用，cookie 值将以明文保存（重启后登录态仍可用，但磁盘可读）'
+  );
 }
 
 /** 明文 → `enc:` 密文；安全存储不可用时告警后原样返回（不静默降级也不中断登录流程） */
@@ -453,7 +455,10 @@ export async function saveCookieStore(cookies: StoredCookie[]): Promise<void> {
   try {
     // version 2：值字段由明文改为 `enc:` 密文（version 1 文件读入时按「非 enc: 即明文」兼容）
     await handle.writeFile(
-      JSON.stringify({ version: 2, cookies: cookies.map((c) => ({ ...c, value: protectValue(c.value) })) }),
+      JSON.stringify({
+        version: 2,
+        cookies: cookies.map((c) => ({ ...c, value: protectValue(c.value) }))
+      }),
       'utf-8'
     );
     await handle.sync();

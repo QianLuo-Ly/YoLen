@@ -42,7 +42,12 @@ export interface MqDriver {
     /** 目标类型（RabbitMQ 区分交换机/队列；ActiveMQ 区分 topic（MULTICAST 队列）；Kafka topic） */
     destType?: 'queue' | 'topic' | 'exchange',
     /** 持久化消息（deliveryMode=2，broker 重启后保留；仅 RabbitMQ 生效，其余类型忽略） */
-    persist?: boolean
+    persist?: boolean,
+    /**
+     * 延迟/定时投递（毫秒，相对当前时间；仅 RocketMQ 生效 → deliveryTimestamp 定时消息）。
+     * handler 层已钳制 1~3 天（RocketMQ timerMaxDelaySec 默认上限）。
+     */
+    delayMs?: number
   ): Promise<void>;
   /** 清空队列消息（purge；RabbitMQ / ActiveMQ 实现，其余类型提示不支持） */
   purge?: (destination: string) => Promise<void>;
@@ -97,6 +102,30 @@ export interface MqDriver {
 export const connections = new Map<string, MqDriver>();
 
 /**
+ * 连接 id → 类型（friendlyMqError 按类型给差异化提示用）。
+ * 连接池只存驱动实例，handler 的操作期错误映射需要知道 kind——
+ * 在此并列登记（与 connections 同生命周期：建连成功记入，断开/失败移除）。
+ */
+const connectionKinds = new Map<string, MqKind>();
+
+/** 连接 id → 类型登记（操作期错误映射用；与连接池同生命周期） */
+export function registerConnectionKind(id: string, kind: MqKind): void {
+  connectionKinds.set(id, kind);
+}
+
+export function unregisterConnectionKind(id: string): void {
+  connectionKinds.delete(id);
+}
+
+/**
+ * 操作期错误人性化映射：handler catch 里替代裸 safeString（英文原始错误直出）。
+ * kind 取建连时登记的类型；phase 固定 operate（超时文案指向操作而非建连）。
+ */
+export function friendlyMqOperateError(id: string, error: unknown): string {
+  return friendlyMqError(error, connectionKinds.get(id), 'operate');
+}
+
+/**
  * 连接归属：连接 id → 发起该连接的渲染上下文。
  * MqDriver 是驱动层契约（rabbit/kafka/activemq 各自实现），不适合塞入 owner 字段，
  * 故用并列映射维护，与 connections 同生命周期。用途：渲染上下文失效时按归属回收。
@@ -144,6 +173,7 @@ export function withMqTimeout<T>(run: () => Promise<T>, fallbackError: string): 
 export function handleMqClosed(id: string, name?: string): void {
   connections.delete(id);
   connectionOwners.delete(id);
+  connectionKinds.delete(id);
   // 广播到所有窗口：此前只发聚焦窗口，第二个窗口的「已连接」状态会静默失效
   broadcastToAll(IpcChannels.MQ_EVENT, {
     connectionId: id,
@@ -159,13 +189,10 @@ export function handleMqClosed(id: string, name?: string): void {
  * 加载 → createRequire 直接加载官方包（依赖随包安装到 userData/drivers/node_modules）。
  */
 
-/** 用户点击下载驱动：从官方 npm 源安装驱动包（RocketMQ / Pulsar 官方无纯 JS 驱动，专门提示） */
+/** 用户点击下载驱动：从官方 npm 源安装驱动包（Pulsar 官方无纯 JS 驱动，专门提示） */
 export async function ensureMqDriver(kind: MqKind): Promise<{ ok: boolean; error?: string }> {
   // 白名单校验：未知 kind 直接拒绝（MQ_DRIVERS 无该 key 时 ensureDriver(undefined) 会抛 TypeError）
   if (!(kind in MQ_DRIVERS)) return { ok: false, error: `不支持的驱动类型: ${String(kind)}` };
-  if (kind === 'rocketmq') {
-    return { ok: false, error: 'RocketMQ 暂无可用纯 JS 驱动（官方为 C++ 原生绑定），开发中。' };
-  }
   if (kind === 'pulsar') {
     return {
       ok: false,
@@ -180,7 +207,7 @@ export function listMqDrivers(): Array<{ kind: MqKind; installed: boolean }> {
   // 类型清单单一来源：MQ_KINDS（此前手写五元素数组，新增 MQ 类型时容易漏改导致表单缺项）
   const specs = MQ_DRIVERS as Partial<Record<MqKind, DriverSpec>>;
   return MQ_KINDS.map(({ kind }) => {
-    // 无官方纯 JS 驱动的类型（RocketMQ / Pulsar）不在 MQ_DRIVERS 中登记 → 恒为未安装
+    // 无官方纯 JS 驱动的类型（Pulsar）不在 MQ_DRIVERS 中登记 → 恒为未安装
     const spec = specs[kind];
     return { kind, installed: spec ? isDriverInstalled(spec) : false };
   });
@@ -188,9 +215,6 @@ export function listMqDrivers(): Array<{ kind: MqKind; installed: boolean }> {
 
 /** 加载驱动模块（未安装时抛出提示）；缓存由 drivers/loader 统一管理 */
 export function loadMqDriver(kind: MqKind): unknown {
-  if (kind === 'rocketmq') {
-    throw new Error('RocketMQ 暂无可用纯 JS 驱动（官方为 C++ 原生绑定）');
-  }
   if (kind === 'pulsar') {
     throw new Error('Apache Pulsar 暂无可用纯 JS 驱动（官方为 C++ 原生绑定）');
   }
@@ -247,6 +271,49 @@ export function friendlyMqError(
         ? 'Kafka 留空为无认证（PLAINTEXT），填写后启用 SASL/PLAIN 认证'
         : 'RabbitMQ 默认账号 guest / 密码 guest；ActiveMQ 默认 artemis/artemis';
     return `认证失败：用户名或密码不正确（${hint}）`;
+  }
+  // ── gRPC 协议错误（仅 RocketMQ：状态码出现在消息文本中，通用匹配词如 permission denied /
+  // not exist 会误伤其他 MQ 类型的错误，必须按 kind 限定）──
+  if (kind === 'rocketmq') {
+    // DEADLINE_EXCEEDED：客户端 requestTimeout（3s）先于服务端应答到期（驱动消息文本不含
+    // "timeout" 字样，通用超时匹配接不住，须单独映射）
+    if (msg.includes('deadline exceeded') || msg.includes('deadline_exceeded')) {
+      return '请求超时（DEADLINE_EXCEEDED）：proxy 应答慢或网络不稳定，请稍后重试；反复出现请检查网络与集群负载';
+    }
+    // UNAUTHENTICATED(16) / PERMISSION_DENIED(7)：ACL 凭据缺失或错误
+    // （grpc-js 错误文本是「7 PERMISSION_DENIED: …」下划线形式，也可能带空格形式，两者都接）
+    if (
+      msg.includes('unauthenticated') ||
+      msg.includes('permission denied') ||
+      msg.includes('permission_denied')
+    ) {
+      return '认证失败或无权限：请核对 AccessKey / AccessSecret，并确认该账号对目标主题与消费组有授权';
+    }
+    // UNIMPLEMENTED(12)：连到了非 gRPC 端口（典型：4.x NameServer 9876 / broker 10911）
+    if (msg.includes('unimplemented')) {
+      return '服务端不支持该请求（UNIMPLEMENTED）：官方 Node 客户端仅支持 RocketMQ 5.x proxy 的 gRPC 端口（默认 8081），请确认端口不是 4.x 的 NameServer（9876）或 broker 监听端口';
+    }
+    // UNAVAILABLE(14)：proxy 不可达 / TLS 端口连了明文客户端（或反之）/ 连到了不支持 gRPC 的端口
+    // ——实测连 4.x NameServer（9876）这种纯 remoting 端口时 HTTP/2 握手即失败，报的也是 UNAVAILABLE
+    if (msg.includes('unavailable')) {
+      return '服务不可达（UNAVAILABLE）：请确认主机与 gRPC 端口正确（5.x proxy 默认 8081）、proxy 已启动；若 proxy 启用了 TLS 请勾选 SSL；填 4.x NameServer 端口（9876）也会报此错';
+    }
+    // 定时消息被主题类型拒绝（client 侧校验：主题 acceptMessageTypes 不含 DELAY）
+    if (msg.includes('accept message types') || msg.includes('messagetype')) {
+      return '主题不支持定时消息：发送延迟消息要求主题为 DELAY 类型（mqadmin updateTopic 加 -a +message.type=DELAY，或在控制台创建主题时选择定时/延时类型）；普通消息不受影响';
+    }
+    // 消费组不存在（实测 5.5.0：autoCreateSubscriptionGroup 对 gRPC 客户端无效）
+    if (msg.includes('group not found') || msg.includes('subscription group')) {
+      return '消费组不存在：RocketMQ gRPC 客户端无法自动创建消费组，请先用 mqadmin updateSubGroup 或控制台预建后再拉取';
+    }
+    // 主题不存在（proxy 返回 TOPIC_NOT_EXIST / no route）
+    if (
+      msg.includes('topic not exist') ||
+      msg.includes('no route') ||
+      msg.includes('not exist')
+    ) {
+      return '主题不存在或路由不可用：请确认主题名与所在集群正确（主题需已在 broker 侧创建）';
+    }
   }
   // 协议级错误（RabbitMQ）
   if (msg.includes('precondition-failed') || msg.includes('precondition failed')) {

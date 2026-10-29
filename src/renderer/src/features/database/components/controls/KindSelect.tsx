@@ -1,9 +1,6 @@
 import { DB_KINDS, type DbKind } from '@shared/types';
 import { DbBrandIcon } from '@/components/ui/brand/DbBrandIcon';
-import {
-  BrandKindSelect,
-  type BrandKindGroup
-} from '@/components/ui/brand/BrandKindSelect';
+import { BrandKindSelect, type BrandKindGroup } from '@/components/ui/brand/BrandKindSelect';
 
 interface Props {
   value: DbKind;

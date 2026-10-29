@@ -1,5 +1,36 @@
 # YoLen 更新日志
 
+## [未发布]
+
+### 🐛 修复
+
+- **驱动安装器漏装 optionalDependencies 导致 RocketMQ 驱动无法加载**：`@node-rs/crc32`
+  （rocketmq-client-nodejs 依赖）的平台绑定 `@node-rs/crc32-win32-x64-msvc` 是可选依赖，
+  旧安装器整棵跳过，运行时报 "Cannot find native binding"。现按 npm 语义安装可选依赖：
+  os/cpu 平台过滤（异平台包不下载）、单个可选依赖失败不拖垮主安装；已满足版本的包也继续
+  下钻依赖树（仅元数据请求），旧版留下的坏装重跑一次「下载驱动」即可自愈；依赖树遍历加
+  祖先集合防环（循环依赖不再死锁）
+
+### ✨ 新增
+
+- **RocketMQ 消息队列支持**：接入官方纯 JS 客户端 `rocketmq-client-nodejs`（gRPC 协议），
+  可向 RocketMQ 5.x proxy 收发与拉取消息：连接支持 ACL 认证（AccessKey/Secret，`enc:` 密文）、
+  gRPC SSL 与 SSH 隧道；拉取走独立的预览消费组（默认 `yolen-preview`，可在连接表单配置，
+  确认语义不推进业务消费组位点）；发送支持 keys / 消息 Tag（自定义头 `tag=xxx`）/ 消息属性。
+  仅支持 5.x proxy 的 gRPC 端口（默认 8081），4.x NameServer remoting 不适用；
+  gRPC 协议无列出主题的 RPC，目的地降级为手工输入主题名（与 ActiveMQ 未配管理端口同路径）
+- **RocketMQ 延迟/定时消息**：发送区可填延迟秒数（上限 3 天），经 `deliveryTimestamp`
+  定时投递，broker 到点才对消费者可见；要求主题为定时/延时（DELAY）类型
+- **MQ 操作期错误人性化**：拉取 / 发送 / 清空等操作失败不再直出英文原始错误，
+  按连接类型映射为可操作的中文提示（RocketMQ 场景覆盖：消费组不存在、主题不支持定时消息、
+  DEADLINE_EXCEEDED、PERMISSION_DENIED、UNAVAILABLE 连错端口等）
+
+### 🧪 测试
+
+- **RocketMQ 真驱动集成冒烟**（`rocketmq.smoke.test.ts`）：加载真实驱动对本地 5.x proxy
+  验证建连探测 / 发送拉取往返（Tag、keys、属性保真）/ 延迟消息到点前不可见 / 错误语义；
+  broker 不可达时自动跳过，不影响常规门禁；另有 `scripts/e2e-rocketmq.mjs` 手动四步回归脚本
+
 ## [1.9.0] - 2026-10-21（InfluxDB 时序数据库支持）🚀
 
 > 数据库模块新增第 12 种类型：InfluxDB（2.x 与 Cloud，Flux 查询语言），可浏览存储桶与

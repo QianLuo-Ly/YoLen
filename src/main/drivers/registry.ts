@@ -47,13 +47,16 @@ export const DB_DRIVERS: Record<DbKind, DriverSpec> = {
 
 /**
  * 消息队列驱动 → 官方 npm 包。
- * RocketMQ / Pulsar 官方无纯 JS 驱动（均为 C++ 原生绑定），不在此列，
+ * Pulsar 官方客户端为 C++ 原生绑定（非纯 JS），不在此列，
  * mq.ts / util.ts 中有专门提示（下拉占位，开发中）。
  */
-export const MQ_DRIVERS: Record<Exclude<MqKind, 'rocketmq' | 'pulsar'>, DriverSpec> = {
+export const MQ_DRIVERS: Record<Exclude<MqKind, 'pulsar'>, DriverSpec> = {
   rabbitmq: { package: 'amqplib', version: '^2.0.1' },
   kafka: { package: 'kafkajs', version: '^2.2.4' },
-  activemq: { package: 'stompit', version: '^1.0.0' }
+  activemq: { package: 'stompit', version: '^1.0.0' },
+  // 官方纯 JS 客户端（gRPC 协议，仅支持 RocketMQ 5.x proxy 的 gRPC 端点，默认 8081；
+  // 4.x NameServer remoting 协议不支持）。版本范围与 package.json devDependencies 同步维护
+  rocketmq: { package: 'rocketmq-client-nodejs', version: '^1.1.0' }
 };
 
 /** Kubernetes 驱动 → 官方 npm 包（ESM 包，加载走 dynamic import） */

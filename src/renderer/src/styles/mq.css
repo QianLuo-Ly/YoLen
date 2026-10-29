@@ -562,6 +562,13 @@
   min-width: 0;
 }
 
+/* 发送区延迟投递秒数（仅 RocketMQ 显示） */
+.mq-send-delay {
+  flex: 0 1 160px;
+  min-width: 0;
+  max-width: 200px;
+}
+
 .mq-send-headers {
   flex: 1;
   min-width: 0;

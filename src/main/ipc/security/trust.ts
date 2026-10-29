@@ -98,7 +98,11 @@ function toTransportError(error: unknown): Error {
 }
 
 /** 包一层 listener 结果：同步 throw 与 Promise reject 统一走编码。转换后必须 rethrow（catch 的返回值会被当成 resolve 值） */
-function runGuarded(listener: (...args: unknown[]) => unknown, event: IpcMainInvokeEvent, args: unknown[]): unknown {
+function runGuarded(
+  listener: (...args: unknown[]) => unknown,
+  event: IpcMainInvokeEvent,
+  args: unknown[]
+): unknown {
   try {
     const result = listener(event, ...args);
     if (result instanceof Promise) {

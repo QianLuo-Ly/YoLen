@@ -60,6 +60,12 @@ function assertPackageName(name: string): void {
 interface NpmVersionMeta {
   version: string;
   dependencies?: Record<string, string>;
+  /** 平台可选依赖（如 @node-rs/* 的各平台原生绑定）声明不兼容时按 npm 语义跳过 */
+  optionalDependencies?: Record<string, string>;
+  /** 支持的操作系统（npm 语义：支持 ! 前缀取反，如 ["!win32"]） */
+  os?: string[];
+  /** 支持的 CPU 架构（同 os 的取反语义） */
+  cpu?: string[];
   dist?: { tarball?: string; integrity?: string };
 }
 
@@ -213,22 +219,74 @@ async function installOne(packument: NpmPackument, meta: NpmVersionMeta): Promis
 }
 
 /**
- * 递归安装：主包 + dependencies。
- * optionalDependencies 不安装——其中的原生绑定（kerberos / snappy / msnodesqlv8 等）
- * 在目标平台上不可用时官方安装器会跳过，且驱动运行不使用它们。
+ * 平台兼容判定（对齐 npm os/cpu 语义）：空/缺省视为兼容；含正向条目时须命中其一；
+ * `!` 前缀条目命中当前平台即不兼容（取反优先于正向命中）。
+ * 导出仅为单测：安装器其余逻辑依赖 electron 不可直测。
+ */
+export function platformCompatible(
+  meta: Pick<NpmVersionMeta, 'os' | 'cpu'>,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch
+): boolean {
+  const check = (list: string[] | undefined, value: string): boolean => {
+    if (!list || list.length === 0) return true;
+    let matched = false;
+    let negated = false;
+    let hasPositive = false;
+    for (const entry of list) {
+      if (entry === `!${value}`) negated = true;
+      else if (entry === value) matched = true;
+      if (!entry.startsWith('!')) hasPositive = true;
+    }
+    if (negated) return false;
+    return hasPositive ? matched : true;
+  };
+  return check(meta.os, platform) && check(meta.cpu, arch);
+}
+
+/**
+ * 递归安装：主包 + dependencies + optionalDependencies。
+ *
+ * optionalDependencies 必须装：@node-rs/crc32（rocketmq-client-nodejs 依赖）的平台绑定
+ * @node-rs/crc32-win32-x64-msvc 就是 optionalDependency——跳过会在运行时报
+ * "Cannot find native binding"。防裸金属编译的风险靠两点：platformCompatible 按
+ * npm 语义过滤掉异平台包（不下载、不构建）；单个可选依赖安装失败不致命（对齐 npm：
+ * optional 失败仅警告，主流程继续）。
+ *
+ * 已满足版本的包也继续下钻依赖树（仅元数据请求，子包满足时不下载）：修复历史安装
+ * 缺平台绑定的缺口——v1 安装器跳过 optionalDeps 留下的坏装，靠重跑一次「下载驱动」即可自愈。
+ *
  * 并发去重按包名：同一包可能被多个依赖以不同 range 请求，同包只安装一次（复用任务），
  * 避免并发 rm/写同一目录冲突；重装语义：磁盘版本不在范围内即重装（pickVersion 取范围内最高，
  * 天然只升不降；registry 范围回退后磁盘版本高于范围也会重新对齐）。
+ * ancestors 防环：「已装包也递归」让循环依赖（A→B→A）可达，祖先集合命中即跳过该环边，
+ * 否则互相 await 对方的 inflight promise 死锁。
  */
 const installing = new Map<string, Promise<void>>();
 
-async function installTree(name: string, range: string): Promise<void> {
+async function installTree(
+  name: string,
+  range: string,
+  optional = false,
+  ancestors: ReadonlySet<string> = new Set()
+): Promise<void> {
+  // 环边直接剪断（祖先正在处理中），先于 inflight 检查：await 祖先任务会形成等待环
+  if (ancestors.has(name)) return;
   assertPackageName(name);
   const inflight = installing.get(name);
   if (inflight) return inflight;
+  const childAncestors = new Set(ancestors);
+  childAncestors.add(name);
   const task = (async () => {
     const packument = await getPackument(name);
     const meta = pickVersion(packument, range);
+    if (!platformCompatible(meta)) {
+      if (optional) return; // 异平台可选绑定：npm 同款跳过语义
+      throw new Error(
+        `官方包 ${name}@${meta.version} 不支持当前平台` +
+          `（os=${(meta.os ?? []).join(',') || '任意'}，cpu=${(meta.cpu ?? []).join(',') || '任意'}）`
+      );
+    }
     const current = installedVersionOf(name);
     // 磁盘版本不在范围内即重装：覆盖「磁盘版本高于范围内最高」（registry 范围回退后旧驱动
     // 判定为未安装但 ensureDriver 每次都 ok 不装、UI 显示「下载驱动」永远无效）的缺陷；
@@ -236,8 +294,15 @@ async function installTree(name: string, range: string): Promise<void> {
     if (current === null || !loadSemver().satisfies(current, range)) {
       await installOne(packument, meta);
     }
-    const deps = Object.entries(meta.dependencies ?? {});
-    await mapWithLimit(deps, MAX_CONCURRENCY, ([dep, depRange]) => installTree(dep, depRange));
+    const required = Object.entries(meta.dependencies ?? {}).map(
+      ([dep, depRange]) => () => installTree(dep, depRange, false, childAncestors)
+    );
+    const optionalDeps = Object.entries(meta.optionalDependencies ?? {}).map(
+      ([dep, depRange]) => () =>
+        // 可选依赖子树整体尽力而为：任何一层失败（含网络抖动）都不拖垮主安装
+        installTree(dep, depRange, true, childAncestors).catch(() => undefined)
+    );
+    await mapWithLimit([...required, ...optionalDeps], MAX_CONCURRENCY, (run) => run());
   })();
   installing.set(name, task);
   try {

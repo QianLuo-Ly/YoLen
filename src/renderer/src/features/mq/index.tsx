@@ -43,7 +43,7 @@ async function removeConn(id: string): Promise<void> {
 export const mqModule: ModuleMeta = {
   key: 'mq',
   label: '消息队列',
-  description: '多消息队列客户端（RabbitMQ / Kafka / ActiveMQ 消息收发）',
+  description: '多消息队列客户端（RabbitMQ / Kafka / ActiveMQ / RocketMQ 消息收发）',
   icon: <MqIcon />,
   items: [],
   getDynamicItems: () =>

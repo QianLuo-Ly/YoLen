@@ -1,6 +1,7 @@
 import { ipcRenderer, webUtils } from 'electron';
 import {
   IpcChannels,
+  type IpcChannelName,
   type ApiCookie,
   type ApiFileResult,
   type ApiImportResult,
@@ -103,7 +104,7 @@ function cleanIpcError(error: unknown): Error {
 }
 
 /** 统一 IPC 调用入口：所有通道经此调用，保证错误文案一致（新增方法请用 invoke 而非 ipcRenderer.invoke） */
-function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+function invoke<T>(channel: IpcChannelName, ...args: unknown[]): Promise<T> {
   return ipcRenderer.invoke(channel, ...args).catch((error: unknown): never => {
     throw cleanIpcError(error);
   });
@@ -423,9 +424,11 @@ export const api = {
     headers?: Record<string, string>,
     key?: string,
     destType?: 'queue' | 'topic' | 'exchange',
-    persist?: boolean
+    persist?: boolean,
+    /** 延迟/定时投递毫秒数（仅 RocketMQ 生效） */
+    delayMs?: number
   ): Promise<MqPublishResult> =>
-    invoke(IpcChannels.MQ_PUBLISH, id, destination, body, headers, key, destType, persist),
+    invoke(IpcChannels.MQ_PUBLISH, id, destination, body, headers, key, destType, persist, delayMs),
   /** 清空队列消息（purge；仅 RabbitMQ 支持） */
   purgeMq: (id: string, destination: string): Promise<MqPublishResult> =>
     invoke(IpcChannels.MQ_PURGE, id, destination),

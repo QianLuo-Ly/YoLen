@@ -111,7 +111,9 @@ export function createQueryCancel(opts: {
       throw new QueryCancelNotApplicable('该查询已结束，无需取消');
     }
     if (list[0] !== opts.entry) {
-      throw new QueryCancelNotApplicable('该查询尚未开始执行（排队中），无法中断；请等待其开始后再取消');
+      throw new QueryCancelNotApplicable(
+        '该查询尚未开始执行（排队中），无法中断；请等待其开始后再取消'
+      );
     }
     await opts.connectionCancel();
   };
