@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ApiRequestData } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
 import { FormField } from '@/components/ui/FormField';
@@ -49,6 +49,14 @@ export function LoadTestModal({ request, onClose }: Props) {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [statusCounts, setStatusCounts] = useState<Record<number, number>>({});
   const abortRef = useRef(false);
+
+  // 卸载即终止压测：Esc/遮罩点击会绕过「停止」按钮直接关弹窗（Modal 的 onClose 无条件），
+  // 不置位 abortRef 的话 while 循环继续在后台盲打请求，用户以为已停止
+  useEffect(() => {
+    return () => {
+      abortRef.current = true;
+    };
+  }, []);
 
   const handleRun = async () => {
     abortRef.current = false;

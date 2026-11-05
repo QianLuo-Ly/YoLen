@@ -1,6 +1,6 @@
 {
-  "version": "1.9.1",
+  "version": "1.9.2",
   "notes": "修复bug等，新增beta标记，新增RocketMQ支持",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.1/YoLen-1.9.1-setup.exe",
-  "sha512": "y44ueioJ5Z98vNjhyByQ4dXR1JDPNnzRQdB/FY9YidDN0SNhmGQzsVwAGZDjxbKRtFFm06EwFmOWG0brHHlbJQ=="
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.2/YoLen-1.9.2-setup.exe",
+  "sha512": "iqihB//LNxUR4T8Bqw+pMzRjXNZzetNQHKq+3xrocc925gVGcCfXvHchMeeftSR3fD4QzKeXXsxwp5mURwdy9Q=="
 }

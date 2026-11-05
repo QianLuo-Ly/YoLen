@@ -132,7 +132,10 @@ describe.skipIf(!brokerUp)('rocketmq 真驱动集成冒烟（本地 5.x proxy）
     await driver!.publish(DELAY_TOPIC, body, undefined, undefined, undefined, undefined, 10_000);
     // 立即拉一轮：距投递还有 ~9s，不应出现
     const early = await driver!.tail(DELAY_TOPIC, 50);
-    expect(early.find((m) => m.body === body), '延迟消息提前可见').toBeUndefined();
+    expect(
+      early.find((m) => m.body === body),
+      '延迟消息提前可见'
+    ).toBeUndefined();
     // 到点后轮询直至出现（上限 25s）
     let late: RocketMqMessage | undefined;
     for (let i = 0; i < 12 && !late; i++) {

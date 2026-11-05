@@ -161,6 +161,26 @@ export function registerWebSocketHandlers(): void {
       emit(target, connectionId, 'error', messageOfCause(error));
       return;
     }
+    // await 期间窗口已关闭/刷新：握手成功也无人认领（清理钩子遍历时条目尚未入表），
+    // 直接丢弃，否则 socket 常驻到应用退出（同 ssh/index.ts 建连后的 isDestroyed 复查）
+    if (target.isDestroyed()) {
+      try {
+        socket.close();
+      } catch {
+        // 忽略关闭异常
+      }
+      return;
+    }
+    // await 期间已有更新的同 id 连接入表（并发重连）：晚到者让位并自关，
+    // 否则后 set 覆盖前 set，先到的 socket 脱表成孤儿、永远无法关闭
+    if (sockets.has(connectionId)) {
+      try {
+        socket.close();
+      } catch {
+        // 忽略关闭异常
+      }
+      return;
+    }
     sockets.set(connectionId, { socket, target });
 
     socket.onopen = () => emit(target, connectionId, 'open');

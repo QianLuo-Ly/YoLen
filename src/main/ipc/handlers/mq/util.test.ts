@@ -86,7 +86,9 @@ describe('friendlyMqError（错误人性化映射）', () => {
       expect(friendlyMqOperateError('t1', new Error('7 PERMISSION_DENIED: ...'))).toContain(
         'AccessKey'
       );
-      expect(friendlyMqOperateError('t1', new Error('something blew up'))).toBe('something blew up');
+      expect(friendlyMqOperateError('t1', new Error('something blew up'))).toBe(
+        'something blew up'
+      );
     } finally {
       unregisterConnectionKind('t1');
     }

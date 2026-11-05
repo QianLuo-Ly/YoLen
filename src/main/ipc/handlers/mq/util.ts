@@ -307,11 +307,7 @@ export function friendlyMqError(
       return '消费组不存在：RocketMQ gRPC 客户端无法自动创建消费组，请先用 mqadmin updateSubGroup 或控制台预建后再拉取';
     }
     // 主题不存在（proxy 返回 TOPIC_NOT_EXIST / no route）
-    if (
-      msg.includes('topic not exist') ||
-      msg.includes('no route') ||
-      msg.includes('not exist')
-    ) {
+    if (msg.includes('topic not exist') || msg.includes('no route') || msg.includes('not exist')) {
       return '主题不存在或路由不可用：请确认主题名与所在集群正确（主题需已在 broker 侧创建）';
     }
   }

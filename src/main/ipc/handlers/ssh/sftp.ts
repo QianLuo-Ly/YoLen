@@ -32,6 +32,10 @@ export function getSftp(active: ActiveSsh): Promise<SFTPWrapper> {
             // 会让后续所有操作持续失败，必须失效缓存以便下次重建
             sftp.once('close', () => {
               if (active.sftp === sftp) active.sftp = undefined;
+              // 缓存的 promise resolve 的就是这条通道，必须一并失效：
+              // 只清 active.sftp 的话，getSftp 会继续返回已 resolve 的死通道 promise，
+              // 后续 readdir/fastPut 全部「channel closed」且永不重建（连接级销毁才会清 sftpPromise）
+              if (active.sftpPromise) active.sftpPromise = undefined;
             });
             active.sftp = sftp;
             resolve(sftp);

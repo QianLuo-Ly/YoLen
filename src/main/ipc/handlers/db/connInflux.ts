@@ -173,8 +173,15 @@ export async function createInfluxConnection(
   });
   const queryApi = client.getQueryApi(org);
 
-  // 建连即探活：HTTP 无独立握手，首查校验可达性 / org / Token，失败在连接阶段暴露
-  await runFluxQuery(queryApi, PROBE_FLUX, 1, { userCancelled: false, cancellable: null });
+  // 建连即探活：HTTP 无独立握手，首查校验可达性 / org / Token，失败在连接阶段暴露。
+  // 探活失败时本函数直接 throw、close() 无对象可调，keepAlive agent 必须就地销毁，
+  // 否则反复「测试连接」失败会累积 keepAlive 句柄
+  try {
+    await runFluxQuery(queryApi, PROBE_FLUX, 1, { userCancelled: false, cancellable: null });
+  } catch (error) {
+    tlsAgent?.destroy();
+    throw error;
+  }
 
   return {
     kind: 'influxdb',

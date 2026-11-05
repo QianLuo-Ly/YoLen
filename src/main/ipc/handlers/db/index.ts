@@ -193,7 +193,15 @@ export function registerDatabaseHandlers(): void {
           }
         })();
         connecting.set(config.id, inflight);
-        void inflight.finally(() => connecting.delete(config.id));
+        // 派生 promise 的 rejection 必须自接：`.finally()` 返回的是新 promise，
+        // 调用方的 `await inflight` 只覆盖原 promise —— 派生 promise 的 unhandledRejection
+        // 会被全局兜底（main/index.ts recordCrash）计为崩溃，60s 内 3 次建连失败 = app.exit(1)。
+        inflight
+          .then(
+            () => {},
+            () => {}
+          )
+          .finally(() => connecting.delete(config.id));
       }
       try {
         await inflight;

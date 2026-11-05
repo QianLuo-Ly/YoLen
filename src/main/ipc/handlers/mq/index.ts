@@ -152,7 +152,7 @@ export function registerMqHandlers(): void {
       body: string,
       headers?: Record<string, string>,
       key?: string,
-      destType?: 'queue' | 'exchange',
+      destType?: 'queue' | 'topic' | 'exchange',
       persist?: boolean,
       /** 延迟/定时投递毫秒数（仅 RocketMQ 生效；上限 3 天对齐 broker timerMaxDelaySec 默认值） */
       delayMs?: number
@@ -165,9 +165,7 @@ export function registerMqHandlers(): void {
         checkBody(body) ??
         checkHeaders(headers) ??
         checkOptionalString(key, '消息键') ??
-        (destType !== undefined && destType !== 'queue' && destType !== 'exchange'
-          ? '目的地类型不合法'
-          : null) ??
+        (destType !== undefined && !DEST_TYPE_SET.has(destType) ? '目的地类型不合法' : null) ??
         (persist !== undefined && typeof persist !== 'boolean' ? '持久化标记类型不合法' : null) ??
         checkOptionalNumber(delayMs, '延迟投递', 1, DELAY_MS_MAX);
       if (err) return { ok: false, error: err };

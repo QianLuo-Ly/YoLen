@@ -105,7 +105,14 @@ export async function connectMq(
       }
     })();
     connectingMq.set(cfg.id, inflight);
-    void inflight.finally(() => connectingMq.delete(cfg.id));
+    // 派生 promise 的 rejection 必须自接（同 db/index.ts）：`.finally()` 返回新 promise，
+    // 其 unhandledRejection 会被全局兜底计为崩溃，60s 内 3 次建连失败 = app.exit(1)
+    inflight
+      .then(
+        () => {},
+        () => {}
+      )
+      .finally(() => connectingMq.delete(cfg.id));
   }
   try {
     await inflight;

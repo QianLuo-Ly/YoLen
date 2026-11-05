@@ -295,12 +295,15 @@ async function installTree(
       await installOne(packument, meta);
     }
     const required = Object.entries(meta.dependencies ?? {}).map(
-      ([dep, depRange]) => () => installTree(dep, depRange, false, childAncestors)
+      ([dep, depRange]) =>
+        () =>
+          installTree(dep, depRange, false, childAncestors)
     );
     const optionalDeps = Object.entries(meta.optionalDependencies ?? {}).map(
-      ([dep, depRange]) => () =>
-        // 可选依赖子树整体尽力而为：任何一层失败（含网络抖动）都不拖垮主安装
-        installTree(dep, depRange, true, childAncestors).catch(() => undefined)
+      ([dep, depRange]) =>
+        () =>
+          // 可选依赖子树整体尽力而为：任何一层失败（含网络抖动）都不拖垮主安装
+          installTree(dep, depRange, true, childAncestors).catch(() => undefined)
     );
     await mapWithLimit([...required, ...optionalDeps], MAX_CONCURRENCY, (run) => run());
   })();

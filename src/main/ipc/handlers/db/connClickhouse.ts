@@ -113,8 +113,15 @@ export async function createClickhouseConnection(
     // 请求 User-Agent 标识，便于服务端 query_log 溯源
     application: 'yolen'
   });
-  // 建连即探活：HTTP 无独立握手，首次请求完成鉴权/可达性校验，失败在连接阶段暴露
-  await drainQuery(client, 'SELECT 1');
+  // 建连即探活：HTTP 无独立握手，首次请求完成鉴权/可达性校验，失败在连接阶段暴露。
+  // 探活失败时本函数直接 throw、close() 无对象可调：close() 负责 destroy 自定义 Agent
+  // （keepAlive 句柄累积），必须就地补一次，否则反复「测试连接」失败会泄漏
+  try {
+    await drainQuery(client, 'SELECT 1');
+  } catch (error) {
+    await client.close().catch(() => undefined);
+    throw error;
+  }
 
   return {
     kind: 'clickhouse',

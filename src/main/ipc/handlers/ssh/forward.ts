@@ -33,6 +33,13 @@ interface ForwardEntry {
 const forwards = new Map<string, Map<string, ForwardEntry>>();
 
 /**
+ * 连接回收代际：closeForwardsOf 每执行一次自增。
+ * startForward 在 `await createEntry` 期间条目尚未入表，此刻发生的连接销毁收不到本条目；
+ * 建完后按代际失配丢弃，避免孤儿监听（本地端口/SOCKS5/remote forwardIn）挂在死 client 上。
+ */
+const connRecycleEpochs = new Map<string, number>();
+
+/**
  * 校验端口转发规则（纯函数，供 IPC handler 与单测共用）。
  * 返回 null 表示合法，否则返回可读的错误信息。
  */
@@ -215,7 +222,25 @@ export async function startForward(
   }
   if (perConn.has(rule.id)) throw new Error('该转发规则已在运行中');
 
-  const entry = await createEntry(client, rule);
+  const epoch = connRecycleEpochs.get(connId) ?? 0;
+  let entry: ForwardEntry;
+  try {
+    entry = await createEntry(client, rule);
+  } catch (error) {
+    // 启动失败不留空 map（量级小，但保持表干净）
+    if (perConn.size === 0) forwards.delete(connId);
+    throw error;
+  }
+  // 建 entry 期间连接已被销毁回收：本次启动作废（见 connRecycleEpochs 注释）
+  if ((connRecycleEpochs.get(connId) ?? 0) !== epoch) {
+    await entry.close();
+    throw new Error('连接已断开，转发未启动');
+  }
+  // 建 entry 期间同 id 已被并发启动：晚到者让位并自关，不覆盖已有条目
+  if (perConn.has(rule.id)) {
+    await entry.close();
+    throw new Error('该转发规则已在运行中');
+  }
   perConn.set(rule.id, entry);
   return toStatus(entry, 'active');
 }
@@ -243,6 +268,8 @@ export function listForwards(connId?: string): SshForwardStatus[] {
 
 /** 回收某连接上的全部转发（连接断开/销毁时必须调用，否则会留下监听端口） */
 export async function closeForwardsOf(connId: string): Promise<void> {
+  // 代际自增：让建 entry 中的 startForward 感知「连接已被回收」（见 connRecycleEpochs 注释）
+  connRecycleEpochs.set(connId, (connRecycleEpochs.get(connId) ?? 0) + 1);
   const perConn = forwards.get(connId);
   if (!perConn) return;
   forwards.delete(connId);

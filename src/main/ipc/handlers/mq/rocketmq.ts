@@ -126,9 +126,16 @@ export async function connectRocketMq(cfg: MqConnectionConfig): Promise<MqDriver
     'rocketmq'
   ) as typeof RocketmqClient;
   const baseOptions = buildBaseOptions(cfg);
-  // Producer 常驻（收发共用）：startup 开启心跳与路由定时刷新，send 直接复用路由缓存
+  // Producer 常驻（收发共用）：startup 开启心跳与路由定时刷新，send 直接复用路由缓存。
+  // startup 失败必须就地 shutdown：构造函数已创建 logger（文件句柄由 shutdown 关闭）与
+  // gRPC 通道，不回收则反复「测试连接」失败会累积句柄（同下方探测失败的清理对称）
   const producer = new Producer(baseOptions);
-  await producer.startup();
+  try {
+    await producer.startup();
+  } catch (error) {
+    void producer.shutdown().catch(() => {});
+    throw error;
+  }
   const prober = producer as unknown as RouteProber;
   // 探测是否「成功拿到了路由」。只有失败（主题不存在）时集合里那条才是本次探测临时塞进去的幻影
   let routeResolved = false;
