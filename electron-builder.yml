@@ -46,7 +46,10 @@ extraResources:
 nsis:
   artifactName: ${productName}-${version}-setup.${ext}
   oneClick: false
-  perMachine: false
+  # 整机安装（UAC 提权）：快捷方式写入公共桌面/公共开始菜单（C:\Users\Public\Desktop），
+  # 所有用户可见。per-user 模式下普通权限写不进公共桌面（实测 Permission denied）。
+  # 注意：默认安装目录随之变为 Program Files（allowToChangeInstallationDirectory 仍可自选）
+  perMachine: true
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
