@@ -54,6 +54,10 @@ import {
   type K8sServiceSummary,
   type ConfigExportBundle,
   type ConfigExportResult,
+  type DriverModule,
+  type DriverActionResult,
+  type DriverRegistryPreset,
+  type DriverUpdateCheckResult,
   type SshConnectResult,
   type SshConnectionConfig,
   type SshEvent,
@@ -549,5 +553,15 @@ export const api = {
     invoke(IpcChannels.CONFIG_EXPORT_ALL, bundle),
   /** 选择配置文件并返回内容（导入；格式识别与写入在渲染层） */
   pickConfigFile: (): Promise<{ ok: boolean; name?: string; text?: string; error?: string }> =>
-    invoke(IpcChannels.CONFIG_IMPORT_FILE)
+    invoke(IpcChannels.CONFIG_IMPORT_FILE),
+  /** 检查 DB/MQ 驱动更新（设置页驱动管理；单驱动失败在其自身 error 字段） */
+  checkDriverUpdates: (registry?: DriverRegistryPreset): Promise<DriverUpdateCheckResult> =>
+    invoke(IpcChannels.DRIVER_CHECK_UPDATES, registry),
+  /** 更新单个驱动到范围内最高版本（force 重装，成功后主进程清驱动模块缓存） */
+  updateDriver: (
+    module: DriverModule,
+    kind: string,
+    registry?: DriverRegistryPreset
+  ): Promise<DriverActionResult> =>
+    invoke(IpcChannels.DRIVER_UPDATE, module, kind, registry)
 } as const satisfies YolenApi;

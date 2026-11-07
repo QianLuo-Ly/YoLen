@@ -1,6 +1,10 @@
 import type {
   AppChangelogResult,
   AppInfo,
+  DriverActionResult,
+  DriverModule,
+  DriverRegistryPreset,
+  DriverUpdateCheckResult,
   ProxyTestInput,
   ProxyTestResult,
   UpdateDownloadProgress,
@@ -345,4 +349,12 @@ export interface YolenApi {
   exportAllConfig: (bundle: ConfigExportBundle) => Promise<ConfigExportResult>;
   /** 选择配置文件并返回内容（导入用；格式识别与写入在渲染层完成） */
   pickConfigFile: () => Promise<{ ok: boolean; name?: string; text?: string; error?: string }>;
+  /** 检查 DB/MQ 驱动更新（npm 元数据 vs 磁盘版本；registry 为源选择，缺省按设置解析） */
+  checkDriverUpdates: (registry?: DriverRegistryPreset) => Promise<DriverUpdateCheckResult>;
+  /** 更新单个驱动到范围内最高版本（force 重装；module ∈ db/mq，kind 为对应 DbKind/MqKind） */
+  updateDriver: (
+    module: DriverModule,
+    kind: string,
+    registry?: DriverRegistryPreset
+  ) => Promise<DriverActionResult>;
 }

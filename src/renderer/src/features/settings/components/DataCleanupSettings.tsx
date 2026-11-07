@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Card } from '@/components/ui/Card';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
-import { SettingsHeader } from './SettingsHeader';
 import { removePersisted, removePersistedByPrefix } from '@/utils/persist';
 import { secureGet, secureRemove } from '@/utils/secureStore';
 import { loadDbConnections } from '@/features/database';
@@ -212,9 +211,7 @@ export function DataCleanupSettings() {
   };
 
   return (
-    <div className="settings-section">
-      <SettingsHeader title="数据清理" description="清除本地保存的连接、历史与缓存数据" />
-
+    <>
       {GROUPS.map((group) => {
         const items = CLEANUP_ITEMS.filter((i) => i.group === group.key);
         return (
@@ -277,6 +274,6 @@ export function DataCleanupSettings() {
           onClose={() => setConfirmOpen(false)}
         />
       )}
-    </div>
+    </>
   );
 }

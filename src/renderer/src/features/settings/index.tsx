@@ -4,11 +4,10 @@ import {
   SettingsIcon,
   PaletteIcon,
   GlobeIcon,
-  TextIcon,
   InfoIcon,
-  ClockIcon,
-  TrashIcon,
-  DownloadIcon
+  RefreshIcon,
+  DatabaseIcon,
+  ClockIcon
 } from '@/components/icons';
 import { ViewSuspense } from '@/components/ui/ViewSuspense';
 
@@ -19,25 +18,24 @@ const AppearanceSettings = lazy(() =>
 const ProxySettings = lazy(() =>
   import('./components/ProxySettings').then((m) => ({ default: m.ProxySettings }))
 );
-const FontSettings = lazy(() =>
-  import('./components/FontSettings').then((m) => ({ default: m.FontSettings }))
+const DataSettings = lazy(() =>
+  import('./components/DataSettings').then((m) => ({ default: m.DataSettings }))
 );
-const DataCleanupSettings = lazy(() =>
-  import('./components/DataCleanupSettings').then((m) => ({ default: m.DataCleanupSettings }))
-);
-const ConfigTransferSettings = lazy(() =>
-  import('./components/ConfigTransferSettings').then((m) => ({ default: m.ConfigTransferSettings }))
+const DriverSettings = lazy(() =>
+  import('./components/DriverSettings').then((m) => ({ default: m.DriverSettings }))
 );
 const AboutSettings = lazy(() =>
   import('./components/AboutSettings').then((m) => ({ default: m.AboutSettings }))
 );
-const ChangelogView = lazy(() =>
-  import('./components/ChangelogView').then((m) => ({ default: m.ChangelogView }))
+const ChangelogSettings = lazy(() =>
+  import('./components/ChangelogView').then((m) => ({ default: m.ChangelogSettings }))
 );
 
 /**
  * 设置模块注册。
  * 设置项为应用内置固定条目（非实例），后续设置面板在 ./components 扩展。
+ * 页面合并原则：内容量相近的偏好归到同一页（外观含字体、数据管理含迁移+清理、
+ * 关于含更新日志），避免每个子页内容过少、宽窗口下大量留白。
  */
 export const settingsModule: ModuleMeta = {
   key: 'settings',
@@ -51,12 +49,10 @@ export const settingsModule: ModuleMeta = {
         return <PaletteIcon size={22} />;
       case 's-proxy':
         return <GlobeIcon size={22} />;
-      case 's-font':
-        return <TextIcon size={22} />;
+      case 's-drivers':
+        return <RefreshIcon size={22} />;
       case 's-data':
-        return <TrashIcon size={22} />;
-      case 's-config-transfer':
-        return <DownloadIcon size={22} />;
+        return <DatabaseIcon size={22} />;
       case 's-about':
         return <InfoIcon size={22} />;
       case 's-changelog':
@@ -79,22 +75,16 @@ export const settingsModule: ModuleMeta = {
             <ProxySettings />
           </ViewSuspense>
         );
-      case 's-font':
+      case 's-drivers':
         return (
           <ViewSuspense>
-            <FontSettings />
+            <DriverSettings />
           </ViewSuspense>
         );
       case 's-data':
         return (
           <ViewSuspense>
-            <DataCleanupSettings />
-          </ViewSuspense>
-        );
-      case 's-config-transfer':
-        return (
-          <ViewSuspense>
-            <ConfigTransferSettings />
+            <DataSettings />
           </ViewSuspense>
         );
       case 's-about':
@@ -106,7 +96,7 @@ export const settingsModule: ModuleMeta = {
       case 's-changelog':
         return (
           <ViewSuspense>
-            <ChangelogView />
+            <ChangelogSettings />
           </ViewSuspense>
         );
       default:
@@ -117,8 +107,8 @@ export const settingsModule: ModuleMeta = {
     {
       id: 's-appearance',
       name: '外观',
-      subtitle: '主题 / 字体 / 布局',
-      description: '调整应用外观：主题模式、字体大小、界面密度。'
+      subtitle: '主题 / 强调色 / 字体',
+      description: '调整应用外观：主题模式、强调色、内容区背景与字体。'
     },
     {
       id: 's-proxy',
@@ -127,29 +117,24 @@ export const settingsModule: ModuleMeta = {
       description: '配置 HTTP / SOCKS 代理，用于终端与 API 请求的出网。'
     },
     {
-      id: 's-font',
-      name: '字体与显示',
-      subtitle: '字号 / 等宽字体',
-      description: '调整界面字号与代码字体。'
+      id: 's-drivers',
+      name: '驱动管理',
+      subtitle: '驱动下载与更新',
+      description:
+        '查看数据库 / 消息队列驱动的安装状态与版本，检查并更新到范围内最新版本（官方源 / 国内镜像可切换）。'
     },
     {
       id: 's-data',
-      name: '数据清理',
-      subtitle: '清除本地缓存与数据',
-      description: '清理本地保存的连接、历史与缓存数据（数据库 / API 等），清空后恢复初始状态。'
-    },
-    {
-      id: 's-config-transfer',
-      name: '配置迁移',
-      subtitle: '导出 / 导入配置',
+      name: '数据管理',
+      subtitle: '迁移 / 清理',
       description:
-        '把连接、API 请求与界面偏好导出为文件，或从 YoLen 配置 / ssh_config / Postman 集合导入。'
+        '把连接、API 请求与界面偏好导出为文件或从文件导入；清除本地保存的连接、历史与缓存数据。'
     },
     {
       id: 's-about',
       name: '关于',
-      subtitle: '版本与更新',
-      description: 'YoLen 版本信息、开源许可与更新检查。'
+      subtitle: '版本 / 更新检查',
+      description: 'YoLen 版本信息、更新检查与开源许可。'
     },
     {
       id: 's-changelog',

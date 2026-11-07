@@ -1,7 +1,51 @@
 /* ===== 设置页 ===== */
 
+/* 设置页内容区：单列分节卡片（对齐 VS Code / Azure / macOS 设置的信息架构）。
+   卡片上下堆叠、行内「标签左 / 控件右」——多栏拼贴会让卡片高度参差、列尾不齐，
+   单列堆叠无论在宽窄窗口下都稳定，且纵向自然填满视口。
+   宽度：全部子页统一铺满内容区，不做限宽居中（否则各页留白不一致） */
 .settings-section {
-  max-width: 640px;
+  max-width: none;
+}
+
+/* 字体与显示：一行两列设置并排（窄窗口自动退回上下排列） */
+.font-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 8px 48px;
+}
+
+/* 宽卡片里的说明性长段落限制行宽（约 76 字符），避免一行扫 1100px；
+   右侧的控件/开关仍按整行分布，不影响「标签左、控件右」的行式结构 */
+.settings-section .settings-desc,
+.settings-section .module-desc {
+  max-width: 76ch;
+}
+
+/* 更新日志页：单卡铺满内容区全宽，长日志在卡片内滚 */
+.settings-section.changelog-section {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-section.changelog-section .settings-header {
+  flex-shrink: 0;
+}
+
+.settings-section.changelog-section .module-card {
+  flex: 1;
+  min-height: 0;
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.settings-section.changelog-section .changelog-body {
+  flex: 1;
+  min-height: 0;
 }
 
 .settings-header {
@@ -38,18 +82,6 @@
   font-size: 12px;
   color: var(--fg-dim);
   margin-top: 3px;
-}
-
-.about-header {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.about-logo {
-  width: 56px;
-  height: 56px;
-  border-radius: 12px;
 }
 
 .settings-header p {
@@ -768,4 +800,329 @@
   background: var(--warning-dim, color-mix(in srgb, var(--warning) 12%, transparent));
   border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
   word-break: break-word;
+}
+
+/* ===== 驱动管理（驱动清单） ===== */
+
+/* 驱动页突破设置页 640px 版心：清单横向排版需要更多宽度。
+   同时接管高度：占满 module-page 可视高度（不含自身 padding），清单在卡片内部滚动，
+   页面本身不出滚动条——否则 100vh 估算高度必然偏差，清单溢出画面 */
+.settings-section.drvlist-section {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-section.drvlist-section .settings-header {
+  flex-shrink: 0;
+}
+
+/* 卡片吃掉标题以下的全部剩余高度，内部清单滚动 */
+.settings-section.drvlist-section .module-card {
+  flex: 1;
+  min-height: 0;
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.settings-section.drvlist-section .module-card h2,
+.drvlist-head,
+.drvlist-actions,
+.drvlist-banner,
+.drvlist-loading {
+  flex-shrink: 0;
+}
+
+/* 顶部操作区：检查更新 + 全部更新 */
+.drvlist-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+/* 顶部说明行：左文案 + 右「检查源（换源入口）」 */
+.drvlist-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.drvlist-head .settings-desc {
+  margin: 0;
+}
+
+/* 当前检查源：域名 + 中文短名 + 换源文字按钮 */
+.drvlist-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+.drvlist-source-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* 文字型小按钮（换源 / 去配代理） */
+.drvlist-link-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.drvlist-link-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.drvlist-link-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 聚合提示横幅：同一原因（连不上源）只解释一次，右侧直接给可执行操作 */
+.drvlist-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--warning);
+  background: var(--warning-dim, color-mix(in srgb, var(--warning) 12%, transparent));
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+}
+
+/* 整份检查失败（主进程返回 ok=false）：红色变体 */
+.drvlist-banner.is-error {
+  color: var(--danger);
+  background: var(--danger-dim);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+}
+
+.drvlist-banner-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding-top: 2px;
+}
+
+.drvlist-banner-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drvlist-banner-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.drvlist-banner-desc {
+  color: var(--fg);
+}
+
+/* 原始错误：单行截断，悬停看全文 */
+.drvlist-banner-detail {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drvlist-banner-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 46%;
+}
+
+/* 挂载检查中的占位行（spinner + 文案，避免误以为卡死） */
+.drvlist-loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 14px 4px;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+/* 按钮内旋转图标（检查中 / 更新中）：复用 sidebar-spin 关键帧 */
+.drvlist-spin {
+  animation: sidebar-spin 0.9s linear infinite;
+}
+
+/* 清单滚动容器：吃掉卡片剩余高度，条目多时在卡片内部滚动（页面不滚） */
+.drvlist {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+  padding-right: 6px;
+  /* 常驻滚动条占位：滚动态与静止态宽度一致，不跳动 */
+  scrollbar-gutter: stable;
+}
+
+/* 清单滚动条加粗到可拖拽（全局默认 6px 偏细，长清单拖动费劲） */
+.drvlist::-webkit-scrollbar {
+  width: 10px;
+}
+
+.drvlist::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg-dim) 45%, transparent);
+}
+
+.drvlist::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+/* 分组（数据库 / 消息队列）：两类驱动不混排，组内仍按「可更新 → 已安装 → 未安装」 */
+.drvlist-group + .drvlist-group {
+  margin-top: 4px;
+}
+
+/* 分组头：粘在滚动容器顶部，长清单滚到中段也知道当前是哪一类 */
+.drvlist-group-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 4px 6px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.drvlist-group-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-bright);
+  letter-spacing: 0.4px;
+}
+
+.drvlist-group-count {
+  font-size: 11px;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.drvlist-group-update {
+  font-size: 11px;
+  color: var(--accent);
+}
+
+/* 清单行：横向表格化排版 —— logo | 名称 | 包名 | 版本状态 | 操作 */
+.drvlist-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 4px;
+  border-radius: var(--radius-sm);
+}
+
+.drvlist-row + .drvlist-row {
+  border-top: 1px solid var(--border-soft);
+}
+
+.drvlist-row:hover {
+  background: var(--bg-hover);
+}
+
+.drvlist-row-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  width: 24px;
+  justify-content: center;
+}
+
+/* 驱动名（定宽对齐成列） */
+.drvlist-row-title {
+  flex-shrink: 0;
+  width: 120px;
+  font-size: 14px;
+  color: var(--fg-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 官方包名（定宽次级列，等宽字体；超长包名截断，title 悬停看全名） */
+.drvlist-row-pkg {
+  flex-shrink: 0;
+  width: 190px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 版本状态列（占满剩余宽度）：可更新高亮 / 最新中性 / 未安装与错误着色 */
+.drvlist-row-status {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--fg-dim);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.drvlist-row-status.is-update {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.drvlist-row-status.is-latest {
+  color: var(--success-strong, var(--success));
+}
+
+.drvlist-row-status.is-missing {
+  opacity: 0.75;
+}
+
+.drvlist-row-status.is-error {
+  color: var(--danger);
+  word-break: break-all;
+}
+
+/* 「官方已发布更高 major」与行内操作失败的附加说明（同行小字） */
+.drvlist-major-hint {
+  font-size: 11px;
+  color: var(--warning);
+}
+
+/* 行操作按钮不随状态列伸缩，靠右对齐 */
+.drvlist-row .update-check-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }

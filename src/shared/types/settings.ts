@@ -11,7 +11,12 @@ export const SettingKeys = {
   PROXY_PASSWORD: 'proxy.password',
   /** 字体与显示 */
   UI_FONT_SIZE: 'font.uiSize',
-  MONO_FONT: 'font.mono'
+  MONO_FONT: 'font.mono',
+  /**
+   * 驱动下载源：'official'（默认，registry.npmjs.org）| 'mirror'（registry.npmmirror.com）。
+   * 国内网络直连官方源普遍超时，改走镜像后检查/安装驱动即刻可用。
+   */
+  DRIVER_REGISTRY: 'drivers.registry'
 } as const;
 
 export type SettingKey = (typeof SettingKeys)[keyof typeof SettingKeys];

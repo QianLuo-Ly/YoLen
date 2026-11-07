@@ -225,6 +225,10 @@ export const IpcChannels = {
   K8S_POD_LOGS: 'k8s:pod-logs',
   /** 删除 Pod */
   K8S_DELETE_POD: 'k8s:delete-pod',
+  /** 检查 DB/MQ 驱动更新（官方 npm 元数据比对磁盘版本；设置页驱动管理用） */
+  DRIVER_CHECK_UPDATES: 'drivers:check-updates',
+  /** 更新单个驱动到范围内最高版本（force 重装；module ∈ db/mq，kind 为对应 DbKind/MqKind） */
+  DRIVER_UPDATE: 'drivers:update',
   /** 保存内容区背景图片（dataURL → userData/background.<ext>），返回可加载的协议 URL */
   BG_SAVE: 'bg:save',
   /** 移除内容区背景图片 */
@@ -326,5 +330,50 @@ export type UpdateDownloadProgress = {
 /** 内置下载启动结果 */
 export interface UpdateDownloadResult {
   ok: boolean;
+  error?: string;
+}
+
+/** 驱动归属模块（设置页驱动管理清单；K8s 模块已隐藏、无品牌图标，不在清单内） */
+export type DriverModule = 'db' | 'mq';
+
+/** 单个驱动在官方 npm 源上的版本状态（清单一条） */
+export interface DriverUpdateInfo {
+  module: DriverModule;
+  /** DbKind / MqKind（渲染层据此映射品牌图标与中文名） */
+  kind: string;
+  /** 官方 npm 包名 */
+  package: string;
+  /** 磁盘上已安装版本（未安装为 null） */
+  installed: string | null;
+  /** registry 版本范围内最高版本（元数据拉取失败为 null） */
+  latestInRange: string | null;
+  /** 已安装且 installed < latestInRange（未安装不算「可更新」） */
+  canUpdate: boolean;
+  /** dist-tags.latest（超出范围的新 major 须随应用升级，仅作提示） */
+  latestOverall?: string;
+  /** 该驱动检查失败原因（短文案，行内展示；单驱动容错，不影响其他条目） */
+  error?: string;
+  /** 失败归类：network=连不上源（可换镜像/代理解决），other=其它（包不存在、元数据异常等） */
+  errorKind?: 'network' | 'other';
+  /** 原始错误详情（悬浮提示 / 展开查看；不直接铺在列表里） */
+  errorDetail?: string;
+}
+
+/** 驱动下载源（设置项 drivers.registry 的取值；official=官方源，mirror=国内镜像） */
+export type DriverRegistryPreset = 'official' | 'mirror';
+
+/** 单个驱动的更新/下载结果（error 为短文案，errorDetail 保留原始错误供悬浮查看） */
+export interface DriverActionResult {
+  ok: boolean;
+  error?: string;
+  errorDetail?: string;
+}
+
+/** 驱动更新检查结果（整体失败时 ok=false + error；单驱动失败在其自身 error 字段） */
+export interface DriverUpdateCheckResult {
+  ok: boolean;
+  drivers: DriverUpdateInfo[];
+  /** 本次实际使用的源地址（渲染层展示「检查源」，换镜像后可见变化） */
+  registry: string;
   error?: string;
 }

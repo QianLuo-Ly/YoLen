@@ -22,6 +22,7 @@ import { registerSshHandlers } from './handlers/ssh';
 import { registerStoreHandlers } from './handlers/store';
 import { registerMqHandlers } from './handlers/mq';
 import { registerK8sHandlers } from './handlers/k8s';
+import { registerDriverHandlers } from './handlers/drivers';
 import { getBackground, removeBackground, saveBackground } from './handlers/bg';
 import { exportConfigBundle, pickConfigFileText } from './handlers/config';
 import { checkUpdate, downloadUpdate, installUpdate, openUpdatePage } from './handlers/updater';
@@ -108,6 +109,8 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IpcChannels.PROXY_TEST, (_event, input: unknown) => testProxyConnectivity(input));
   registerMqHandlers();
   registerK8sHandlers();
+  // 驱动管理（设置页）：检查更新 / 更新单个驱动到范围内最高版本
+  registerDriverHandlers();
   // 内容区背景图片（保存 dataURL / 移除 / 读取当前 URL）
   ipcMain.handle(IpcChannels.BG_SAVE, (_event, dataUrl: string) => saveBackground(dataUrl));
   ipcMain.handle(IpcChannels.BG_REMOVE, () => removeBackground());

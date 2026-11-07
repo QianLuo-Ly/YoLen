@@ -225,11 +225,14 @@ export function ProxySettings() {
           {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
           <EncryptionWarning />
         </div>
+      </Card>
 
-        {/* 连通性测试：放在配置字段容器之外，未启用代理时同样可点（测直连是否通） */}
+      <Card title="连通性测试">
+        {/* 连通性测试：独立卡片（宽窗口与「HTTP 代理」并排双栏）。
+            未启用代理时同样可点（测直连是否通），直接测表单当前值而非落盘值 */}
         <div className="setting-row">
           <div className="setting-row-text">
-            <span className="setting-row-title">连通性测试</span>
+            <span className="setting-row-title">测试连接</span>
             <span className="setting-row-desc">
               用当前填写的配置发起一次真实请求，确认代理确实可用
             </span>

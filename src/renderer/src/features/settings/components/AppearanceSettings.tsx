@@ -1,7 +1,11 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
 import type { ThemeMode } from '@shared/types';
+import { SettingKeys } from '@shared/types';
 import { useTheme } from '@/providers/ThemeProvider';
+import { useSettings } from '@/providers/SettingsProvider';
 import { Card } from '@/components/ui/Card';
+import { Select, type SelectOption } from '@/components/ui/Select';
+import { applyFontSettings, readMonoSetting, readUiSizeSetting } from '@/providers/font';
 import { SettingsHeader } from './SettingsHeader';
 import { BG_CHANGED_EVENT } from '@/features/types';
 import { showToast } from '@/utils/toast';
@@ -32,9 +36,37 @@ const ACCENT_PRESETS = [
   { color: '#818cf8', name: '靛蓝' }
 ] as const;
 
-/** 外观设置面板：主题模式 + 强调色 + 内容区背景图片 */
+const UI_SIZE_OPTIONS: SelectOption[] = ['12', '13', '14', '15', '16'].map((v) => ({
+  value: v,
+  label: `${v} px`
+}));
+
+const MONO_OPTIONS: SelectOption[] = [
+  { value: 'system', label: '系统默认' },
+  { value: 'Cascadia Code', label: 'Cascadia Code' },
+  { value: 'Consolas', label: 'Consolas' },
+  { value: 'Menlo', label: 'Menlo' },
+  { value: 'JetBrains Mono', label: 'JetBrains Mono' }
+];
+
+/** 外观设置面板：主题模式 + 强调色 + 背景图片 + 字体（原「字体与显示」页并入） */
 export function AppearanceSettings() {
   const { mode, setMode, accent, setAccent } = useTheme();
+  const { get, set } = useSettings();
+
+  const uiSize = get<number>(SettingKeys.UI_FONT_SIZE, readUiSizeSetting());
+  const mono = get<string>(SettingKeys.MONO_FONT, readMonoSetting());
+
+  const handleUiSize = (value: string) => {
+    const size = Number(value);
+    set(SettingKeys.UI_FONT_SIZE, size);
+    applyFontSettings(size, mono);
+  };
+
+  const handleMono = (value: string) => {
+    set(SettingKeys.MONO_FONT, value);
+    applyFontSettings(uiSize, value);
+  };
 
   // 内容区背景图片：启动读取当前背景，上传/移除后经 BG_CHANGED_EVENT 通知 App 刷新
   const [bgUrl, setBgUrl] = useState<string | null>(null);
@@ -173,8 +205,33 @@ export function AppearanceSettings() {
         </div>
       </Card>
 
+      <Card title="字体与显示">
+        <div className="font-rows">
+          <div className="setting-row">
+            <div className="setting-row-text">
+              <span className="setting-row-title">界面字号</span>
+              <span className="setting-row-desc">应用于侧栏、内容区与状态栏文字</span>
+            </div>
+            <Select
+              value={String(uiSize)}
+              onChange={handleUiSize}
+              options={UI_SIZE_OPTIONS}
+              ariaLabel="界面字号"
+            />
+          </div>
+
+          <div className="setting-row">
+            <div className="setting-row-text">
+              <span className="setting-row-title">等宽字体</span>
+              <span className="setting-row-desc">用于终端与代码/JSON 等内容的显示</span>
+            </div>
+            <Select value={mono} onChange={handleMono} options={MONO_OPTIONS} ariaLabel="等宽字体" />
+          </div>
+        </div>
+      </Card>
+
       <p className="settings-hint">
-        选择「跟随系统」时，切换操作系统外观将自动生效；强调色偏好会保存在本机。
+        选择「跟随系统」时，切换操作系统外观将自动生效；强调色与字体偏好均保存在本机，重启后保持。
       </p>
     </div>
   );

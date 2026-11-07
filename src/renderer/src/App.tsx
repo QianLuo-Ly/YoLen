@@ -14,6 +14,7 @@ import { persistLocal } from './utils/persist';
 import {
   BG_CHANGED_EVENT,
   OPEN_API_REQUEST_EVENT,
+  OPEN_SETTINGS_ITEM_EVENT,
   OPEN_SQL_CONSOLE_EVENT,
   type OpenSqlConsolePayload
 } from './features/types';
@@ -103,6 +104,21 @@ export default function App() {
     };
     window.addEventListener(OPEN_API_REQUEST_EVENT, onOpenApi);
     return () => window.removeEventListener(OPEN_API_REQUEST_EVENT, onOpenApi);
+  }, []);
+
+  // 跨模块联动：任意页面请求跳到指定设置项（驱动管理「无法连接 npm 源」→ 代理配置）
+  useEffect(() => {
+    const onOpenSettingsItem = (e: Event) => {
+      const itemId = (e as CustomEvent<string>).detail;
+      if (!itemId) return;
+      // 直接落 state 而不复用 handleCommandNavigate：后者不是稳定引用，
+      // 放进依赖会导致每次渲染重订阅（这里语义与「全局搜索跳转」一致）
+      setActiveModule('settings');
+      setNewDialogOpen(false);
+      setSelectedId(itemId);
+    };
+    window.addEventListener(OPEN_SETTINGS_ITEM_EVENT, onOpenSettingsItem);
+    return () => window.removeEventListener(OPEN_SETTINGS_ITEM_EVENT, onOpenSettingsItem);
   }, []);
 
   // 多表标签页：双击表 → 加入顶部标签栏并激活；连接删除/表注释等联动在 useTableTabs 内订阅

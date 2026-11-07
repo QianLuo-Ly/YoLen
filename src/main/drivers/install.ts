@@ -8,8 +8,11 @@ import { tmpdir } from 'os';
 import { pathToFileURL } from 'url';
 import { lazyRequire } from '../lazyRequire';
 import { proxyFetch } from '../proxy';
+import { readStoreValue } from '../ipc/handlers/store';
 import { messageOf, mapWithLimit } from '@shared/utils';
+import { SettingKeys } from '@shared/types/settings';
 import type { DriverSpec } from './registry';
+import { OFFICIAL_REGISTRY, registryUrlOf } from '@shared/driverRegistry';
 
 /** 延迟加载 semver（驱动版本比对首次用到时才 require，不随主进程启动加载） */
 function loadSemver(): typeof import('semver') {
@@ -19,17 +22,17 @@ function loadSemver(): typeof import('semver') {
 /**
  * 驱动官方下载/安装器。
  *
- * 原则：只从官方 npm registry 获取官方包，YoLen 不维护任何驱动文件下载源。
+ * 原则：只从官方 npm registry（或用户选择的可信镜像）获取官方包，YoLen 不维护任何驱动文件下载源。
  * 用户点击「下载驱动」→ 递归安装官方包及其 dependencies 到 userData/drivers/node_modules/，
  * 运行时通过 createRequire / dynamic import 直接加载官方包。
  *
- * 官方源可用环境变量 YOLEN_NPM_REGISTRY 覆盖（默认 https://registry.npmjs.org，
- * 仅建议内网/镜像场景使用，默认必须保持官方源）。
+ * 源优先级：环境变量 YOLEN_NPM_REGISTRY > 设置项 drivers.registry（官方源 / 国内镜像）> 官方源。
+ * 国内网络直连 registry.npmjs.org 普遍超时，设置页可一键切镜像（见 registrySource.ts）。
  *
  * 出网统一经 proxyFetch（main/proxy.ts）：设置页配置的 HTTP 代理对内网环境是下载驱动的
  * 唯一通道，直连会导致「下载驱动」永远超时。
  */
-const REGISTRY = process.env.YOLEN_NPM_REGISTRY ?? 'https://registry.npmjs.org';
+const ENV_REGISTRY = process.env.YOLEN_NPM_REGISTRY;
 
 /** 下载源协议白名单：仅允许 https（镜像/环境变量重定向时拒绝明文降级，防中间人劫持） */
 function assertHttpsUrl(url: string, label: string): void {
@@ -44,8 +47,43 @@ function assertHttpsUrl(url: string, label: string): void {
   }
 }
 
-// 启动即校验 registry 协议（环境变量注入的镜像源必须走 https）
-assertHttpsUrl(REGISTRY, 'npm 源');
+// 启动即校验环境变量注入源的协议（必须 https）
+if (ENV_REGISTRY) assertHttpsUrl(ENV_REGISTRY, 'npm 源');
+
+/** 设置读取结果缓存（毫秒）：一次检查会发起几十次元数据请求，不必每次都读一遍存储文件 */
+const REGISTRY_CACHE_TTL_MS = 1_000;
+let registryCache: { at: number; url: string } | null = null;
+
+/**
+ * 当前生效的源地址：环境变量 > 设置项 drivers.registry > 官方源。
+ * 设置值经 registryUrlOf 校验（只接受 https），非法值回落官方源而不报错。
+ */
+export async function activeRegistryUrl(): Promise<string> {
+  if (ENV_REGISTRY) return ENV_REGISTRY;
+  const now = Date.now();
+  if (registryCache && now - registryCache.at < REGISTRY_CACHE_TTL_MS) return registryCache.url;
+  let url = OFFICIAL_REGISTRY;
+  try {
+    const settings = await readStoreValue('settings');
+    if (settings && typeof settings === 'object' && !Array.isArray(settings)) {
+      url = registryUrlOf((settings as Record<string, unknown>)[SettingKeys.DRIVER_REGISTRY]);
+    }
+  } catch {
+    // 存储读失败按官方源处理：不阻断安装，真实错误会在实际请求时暴露
+  }
+  registryCache = { at: now, url };
+  return url;
+}
+
+/**
+ * 解析本次请求实际使用的源：环境变量（企业强制配置）优先级最高，
+ * 其次调用方显式传入（设置页刚切源），最后按设置项解析。
+ * 统一在 getPackument 与 updateCheck 使用，保证「界面显示源」与「实际请求源」永远一致。
+ */
+export async function resolveRegistry(override?: string): Promise<string> {
+  if (ENV_REGISTRY) return ENV_REGISTRY;
+  return override ?? (await activeRegistryUrl());
+}
 
 /** npm 官方包名合法性（防路径穿越：包名不可含 ../ 或绝对路径） */
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
@@ -72,6 +110,8 @@ interface NpmVersionMeta {
 interface NpmPackument {
   name: string;
   versions: Record<string, NpmVersionMeta>;
+  /** dist-tags（检查驱动更新时取 latest 展示「需升级 YoLen 才能跨大版本」的提示） */
+  'dist-tags'?: { latest?: string };
 }
 
 /** 并发上限：避免同时打爆官方源触发限流（限流表现为 tarball 下载超时） */
@@ -89,8 +129,8 @@ function nodeModulesDir(): string {
 /** 已安装的官方包名 → 版本（会话内缓存，避免重复读盘） */
 const installedVersions = new Map<string, string>();
 
-/** 官方包是否已安装，返回磁盘上的版本（未安装返回 null） */
-function installedVersionOf(name: string): string | null {
+/** 官方包是否已安装，返回磁盘上的版本（未安装返回 null）。导出供 updateCheck 读取展示 */
+export function installedVersionOf(name: string): string | null {
   const pkgJson = join(nodeModulesDir(), name, 'package.json');
   if (!existsSync(pkgJson)) return null;
   try {
@@ -121,31 +161,49 @@ function isSatisfied(name: string, range: string): boolean {
 /** 官方 registry 元数据（install-v1 缩略格式，包与依赖递归共用；会话内缓存） */
 const packumentCache = new Map<string, Promise<NpmPackument>>();
 
-function getPackument(name: string): Promise<NpmPackument> {
-  let pending = packumentCache.get(name);
+/**
+ * 清空 packument 会话缓存（检查驱动更新前必须调用）：
+ * 缓存是启动到当前的永久快照，不清空则第二次检查永远拿到旧元数据，「检查更新」变成摆设。
+ */
+export function bustPackumentCache(): void {
+  packumentCache.clear();
+}
+
+/**
+ * 拉取 registry 元数据（install-v1 缩略格式；导出供 updateCheck 复用同一出网路径与缓存）。
+ * `registryOverride` 由设置页检查/更新显式传入（用户刚点「换镜像」时不必等存储落盘）；
+ * 缺省时按 activeRegistryUrl 解析。缓存键含源地址：换源后不会命中旧源的快照。
+ */
+export async function getPackument(
+  name: string,
+  registryOverride?: string
+): Promise<NpmPackument> {
+  const registry = await resolveRegistry(registryOverride);
+  const cacheKey = `${registry}|${name}`;
+  let pending = packumentCache.get(cacheKey);
   if (!pending) {
     pending = (async () => {
-      assertHttpsUrl(`${REGISTRY}/${name}`, 'npm 源');
-      const url = `${REGISTRY}/${name}`;
+      const url = `${registry}/${name}`;
+      assertHttpsUrl(url, 'npm 源');
       // 统一出网入口：启用代理时经配置的 HTTP 代理拉取元数据（内网强制出网场景必需）
       const response = await proxyFetch(url, {
         headers: { Accept: 'application/vnd.npm.install-v1+json' },
         signal: AbortSignal.timeout(30_000)
       });
       if (!response.ok) {
-        throw new Error(`官方 npm 源请求失败：HTTP ${response.status}（${url}）`);
+        throw new Error(`npm 源请求失败：HTTP ${response.status}（${url}）`);
       }
       return (await response.json()) as NpmPackument;
     })();
     // 失败不缓存：一次网络抖动 / 限流不能让该包在会话内永远装不上
-    pending.catch(() => packumentCache.delete(name));
-    packumentCache.set(name, pending);
+    pending.catch(() => packumentCache.delete(cacheKey));
+    packumentCache.set(cacheKey, pending);
   }
   return pending;
 }
 
-/** 在官方元数据中挑选满足范围的最新版本 */
-function pickVersion(packument: NpmPackument, range: string): NpmVersionMeta {
+/** 在官方元数据中挑选满足范围的最新版本（导出供 updateCheck 计算可更新版本） */
+export function pickVersion(packument: NpmPackument, range: string): NpmVersionMeta {
   const versions = Object.keys(packument.versions).filter((v) => loadSemver().valid(v));
   const picked = loadSemver().maxSatisfying(versions, range);
   if (!picked) {
@@ -268,7 +326,11 @@ async function installTree(
   name: string,
   range: string,
   optional = false,
-  ancestors: ReadonlySet<string> = new Set()
+  ancestors: ReadonlySet<string> = new Set(),
+  /** 仅根调用生效：跳过「已满足即跳过」直接重装范围内最高版本（用户点「更新驱动」） */
+  force = false,
+  /** 本次安装使用的源（设置页显式传入；缺省按设置/环境变量解析）。子依赖沿用同一源 */
+  registry?: string
 ): Promise<void> {
   // 环边直接剪断（祖先正在处理中），先于 inflight 检查：await 祖先任务会形成等待环
   if (ancestors.has(name)) return;
@@ -278,7 +340,7 @@ async function installTree(
   const childAncestors = new Set(ancestors);
   childAncestors.add(name);
   const task = (async () => {
-    const packument = await getPackument(name);
+    const packument = await getPackument(name, registry);
     const meta = pickVersion(packument, range);
     if (!platformCompatible(meta)) {
       if (optional) return; // 异平台可选绑定：npm 同款跳过语义
@@ -290,20 +352,22 @@ async function installTree(
     const current = installedVersionOf(name);
     // 磁盘版本不在范围内即重装：覆盖「磁盘版本高于范围内最高」（registry 范围回退后旧驱动
     // 判定为未安装但 ensureDriver 每次都 ok 不装、UI 显示「下载驱动」永远无效）的缺陷；
-    // pickVersion 已保证取下范围内最高版本，满足范围内时不会降级
-    if (current === null || !loadSemver().satisfies(current, range)) {
+    // pickVersion 已保证取下范围内最高版本，满足范围内时不会降级。
+    // force（用户显式点更新）同样重装：磁盘版本满足范围但落后于范围内最高时完成「范围内升级」
+    if (force || current === null || !loadSemver().satisfies(current, range)) {
       await installOne(packument, meta);
     }
     const required = Object.entries(meta.dependencies ?? {}).map(
       ([dep, depRange]) =>
         () =>
-          installTree(dep, depRange, false, childAncestors)
+          // 子依赖不透传 force：只升级用户点的那棵树的根包，依赖仍按需补齐（不整树重下）
+          installTree(dep, depRange, false, childAncestors, false, registry)
     );
     const optionalDeps = Object.entries(meta.optionalDependencies ?? {}).map(
       ([dep, depRange]) =>
         () =>
           // 可选依赖子树整体尽力而为：任何一层失败（含网络抖动）都不拖垮主安装
-          installTree(dep, depRange, true, childAncestors).catch(() => undefined)
+          installTree(dep, depRange, true, childAncestors, false, registry).catch(() => undefined)
     );
     await mapWithLimit([...required, ...optionalDeps], MAX_CONCURRENCY, (run) => run());
   })();
@@ -342,14 +406,26 @@ export interface DriverState {
 }
 
 /**
- * 用户点击「下载驱动」：从官方 npm 源安装驱动包及依赖。
+ * 用户点击「下载驱动」：从 npm 源安装驱动包及依赖。
  * 幂等：已装且版本满足直接成功（不发起网络请求）；重装/升级后清理模块缓存使新驱动生效。
+ * options.force=true 跳过「已满足」短路，重装到范围内最高版本（设置页「更新驱动」用）。
+ * options.registry 由设置页显式传入（刚切换源时不等存储落盘）；缺省按设置解析。
  */
-export async function ensureDriver(spec: DriverSpec): Promise<DriverState> {
+export async function ensureDriver(
+  spec: DriverSpec,
+  options: { force?: boolean; registry?: string } = {}
+): Promise<DriverState> {
   try {
-    if (isDriverInstalled(spec)) return { ok: true };
+    if (!options.force && isDriverInstalled(spec)) return { ok: true };
     await cleanLegacyDrivers();
-    await installTree(spec.package, spec.version);
+    await installTree(
+      spec.package,
+      spec.version,
+      false,
+      new Set(),
+      options.force === true,
+      options.registry
+    );
     invalidateDriverModuleCache();
     return { ok: true };
   } catch (error) {

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { messageOf } from '@shared/utils';
+import { Card } from '@/components/ui/Card';
+import { SettingsHeader } from './SettingsHeader';
 
 /** 内联 markdown：**加粗** 解析（不解析 HTML，保证安全） */
 function inlineMd(text: string): ReactNode[] {
@@ -96,8 +98,11 @@ function renderMarkdown(md: string): ReactNode[] {
   return out;
 }
 
-/** 更新日志视图：读取并展示 CHANGELOG.md 内容 */
-export function ChangelogView() {
+/**
+ * 更新日志页：读取并展示 CHANGELOG.md。
+ * 独立菜单项；卡片占满可视高度、正文在卡片内滚动（长日志不撑长页面）。
+ */
+export function ChangelogSettings() {
   const [content, setContent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -122,17 +127,17 @@ export function ChangelogView() {
   }, []);
 
   return (
-    <div className="changelog-view">
-      <header className="changelog-header">
-        <span className="changelog-title">更新日志</span>
-        <span className="changelog-meta">CHANGELOG.md</span>
-      </header>
-      {content != null ? (
-        <div className="changelog-body">{renderMarkdown(content)}</div>
-      ) : (
-        !error && <div className="response-placeholder">加载中…</div>
-      )}
-      {error && <div className="modal-error">{error}</div>}
+    <div className="settings-section changelog-section">
+      <SettingsHeader title="更新日志" description="各版本的新增、修复与变更记录（CHANGELOG.md）" />
+
+      <Card>
+        {content != null ? (
+          <div className="changelog-body">{renderMarkdown(content)}</div>
+        ) : (
+          !error && <div className="response-placeholder">加载中…</div>
+        )}
+        {error && <div className="modal-error">{error}</div>}
+      </Card>
     </div>
   );
 }

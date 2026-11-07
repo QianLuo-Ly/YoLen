@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AppInfo, UpdateCheckResult, UpdateDownloadProgress } from '@shared/types';
 import { Card } from '@/components/ui/Card';
 import { DownloadIcon } from '@/components/icons';
-import appIcon from '@/assets/icon.png';
+import { SettingsHeader } from './SettingsHeader';
 
 const TECH_STACK = [
   { name: 'Electron', desc: '跨平台桌面框架' },
@@ -102,13 +102,7 @@ export function AboutSettings() {
 
   return (
     <div className="settings-section">
-      <header className="settings-header about-header">
-        <img src={appIcon} alt="YoLen 图标" className="about-logo" />
-        <div>
-          <h1>关于 YoLen</h1>
-          <p>一站式开发者工具箱</p>
-        </div>
-      </header>
+      <SettingsHeader title="关于 YoLen" description="一站式开发者工具箱" />
 
       <Card title="版本信息">
         <div className="about-grid">
@@ -233,7 +227,9 @@ export function AboutSettings() {
         </p>
       </Card>
 
-      <p className="settings-hint">产品定位与设计原则见项目文档 docs/PRODUCT.md。</p>
+      <p className="settings-hint">
+        产品定位与设计原则见项目文档 docs/PRODUCT.md；版本记录见「更新日志」。
+      </p>
     </div>
   );
 }

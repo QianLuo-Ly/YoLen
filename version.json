@@ -1,6 +1,6 @@
 {
-  "version": "1.9.2",
-  "notes": "修复bug等，新增beta标记，新增RocketMQ支持",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.2/YoLen-1.9.2-setup.exe",
-  "sha512": "iqihB//LNxUR4T8Bqw+pMzRjXNZzetNQHKq+3xrocc925gVGcCfXvHchMeeftSR3fD4QzKeXXsxwp5mURwdy9Q=="
+  "version": "1.9.3",
+  "notes": "新增设置页「驱动管理」：查看并更新数据库 / 消息队列驱动，支持切换国内镜像源；设置页布局精简，更新日志改为卡片内滚动；安装程序改为整机安装，需管理员授权",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.3/YoLen-1.9.3-setup.exe",
+  "sha512": "fJ4yjXU5YN/j51T8mOMdOEB8zYyXgIbE1+MW4W/oEDj8IMrQ8YkoAYfjqV1Uw1DhT7VFcx3DOg4iw/O0R2cG1Q=="
 }

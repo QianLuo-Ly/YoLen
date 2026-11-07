@@ -54,6 +54,12 @@ export const CONNECTION_DELETED_EVENT = 'yolen:connection-deleted';
 /** 内容区背景图变更事件：设置页上传/移除后通知 App 刷新背景层 */
 export const BG_CHANGED_EVENT = 'yolen:bg-changed';
 
+/**
+ * 跨模块联动：打开设置模块的指定条目（detail: 设置项 id，如 's-proxy'）。
+ * 用途：驱动管理里「无法连接 npm 源」时一键跳到代理配置，不用用户自己在侧栏找。
+ */
+export const OPEN_SETTINGS_ITEM_EVENT = 'yolen:open-settings-item';
+
 /** 已打开的表标签（双击表后保留在顶部标签栏，可切换回看） */
 export interface TableTab {
   id: string;

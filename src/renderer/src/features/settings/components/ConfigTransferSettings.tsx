@@ -8,7 +8,6 @@ import type {
 import { Card } from '@/components/ui/Card';
 import { showToast } from '@/utils/toast';
 import { applyInitialTheme } from '@/providers/theme';
-import { SettingsHeader } from './SettingsHeader';
 import {
   CONFIG_IMPORT_PROVIDERS,
   applyImport,
@@ -160,12 +159,7 @@ export function ConfigTransferSettings() {
   };
 
   return (
-    <div className="settings-section">
-      <SettingsHeader
-        title="配置迁移"
-        description="把本机的连接、API 请求与偏好导出为文件，或从文件导入"
-      />
-
+    <>
       {/* ===== 导出 ===== */}
       <Card title="导出配置">
         <p className="settings-desc">
@@ -354,7 +348,7 @@ export function ConfigTransferSettings() {
           </div>
         )}
       </Card>
-    </div>
+    </>
   );
 }
 
