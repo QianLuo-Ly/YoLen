@@ -10,10 +10,7 @@ import { DataCleanupSettings } from './DataCleanupSettings';
 export function DataSettings() {
   return (
     <div className="settings-section">
-      <SettingsHeader
-        title="数据管理"
-        description="配置的导出 / 导入与本地数据的清除"
-      />
+      <SettingsHeader title="数据管理" description="配置的导出 / 导入与本地数据的清除" />
 
       <ConfigTransferSettings />
       <DataCleanupSettings />

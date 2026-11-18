@@ -1,24 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DriverRegistryPreset, DriverUpdateInfo } from '@shared/types';
 import { dbKindMeta, mqKindMeta, SettingKeys, type DbKind, type MqKind } from '@shared/types';
-import {
-  OFFICIAL_REGISTRY,
-  registryHostOf,
-  registryLabelOf,
-  registryUrlOf
-} from '@shared/driverRegistry';
+import { registryHostOf, registryLabelOf, registryUrlOf } from '@shared/driverRegistry';
 import { Card } from '@/components/ui/Card';
 import { SettingsHeader } from './SettingsHeader';
 import { DbBrandIcon } from '@/components/ui/brand/DbBrandIcon';
 import { MqBrandIcon } from '@/components/ui/brand/MqBrandIcon';
 import { InfoIcon, RefreshIcon } from '@/components/icons';
-import { notifyDriverDownloading, notifyDriverDownloadDone } from '@/components/ui/driver/driverDownloadEvents';
+import {
+  notifyDriverDownloading,
+  notifyDriverDownloadDone
+} from '@/components/ui/driver/driverDownloadEvents';
 import { OPEN_SETTINGS_ITEM_EVENT } from '@/features/types';
 import { useSettings } from '@/providers/SettingsProvider';
 import { showToast } from '@/utils/toast';
 
 /** 清单行 key（module + kind 唯一定位一个驱动） */
-const rowKey = (info: Pick<DriverUpdateInfo, 'module' | 'kind'>): string => `${info.module}:${info.kind}`;
+const rowKey = (info: Pick<DriverUpdateInfo, 'module' | 'kind'>): string =>
+  `${info.module}:${info.kind}`;
 
 /** 行内展示名（渲染层唯一事实源：@shared/types 的 kind meta） */
 function driverLabel(info: Pick<DriverUpdateInfo, 'module' | 'kind'>): string {
@@ -75,8 +74,9 @@ export function DriverSettings() {
   // 挂载即检查（元数据请求很轻），初值直接为 true；按钮重查时再置位
   const [checking, setChecking] = useState(true);
   const [checkError, setCheckError] = useState<string | null>(null);
-  /** 本次实际使用的源地址（主进程回传，环境变量覆盖时与设置值不同） */
-  const [activeRegistry, setActiveRegistry] = useState<string>(OFFICIAL_REGISTRY);
+  /** 本次实际使用的源地址（主进程回传，环境变量覆盖时与设置值不同）；
+   *  初值按设置项估算（成功返回前 loading 文案与 tooltip 不至于错标成官方源） */
+  const [activeRegistry, setActiveRegistry] = useState<string>(() => registryUrlOf(registry));
   /** 更新/下载进行中的行（key = module:kind） */
   const [busy, setBusy] = useState<Set<string>>(new Set());
   /** 单行更新/下载失败原因（成功后清除） */
@@ -157,13 +157,15 @@ export function DriverSettings() {
     });
   }, []);
 
-  /** 行操作成功后的本地状态收敛：视为已装到 latestInRange（与主进程实际安装语义一致） */
+  /** 行操作成功后的本地状态收敛：视为已装到 latestInRange（与主进程实际安装语义一致）。
+   *  按 package 匹配而非 kind：mysql / mariadb / doris 三个 kind 共用同一个 mysql2 包，
+   *  装完只收敛被点的行会让同行包的其它驱动显示过期状态（再次「更新」会重复整包下载） */
   const markInstalled = useCallback((info: DriverUpdateInfo) => {
     setDrivers((prev) => {
       if (!prev) return prev;
       return sortDrivers(
         prev.map((d) =>
-          rowKey(d) === rowKey(info) && d.latestInRange
+          d.package === info.package && d.latestInRange
             ? { ...d, installed: d.latestInRange, canUpdate: false }
             : d
         )
@@ -215,14 +217,23 @@ export function DriverSettings() {
     [markInstalled, registry, setRowBusy]
   );
 
-  /** 全部更新：逐个执行（每个驱动各自清缓存与提示；任一失败不影响其余，结果按行展示） */
+  /** 全部更新：逐个执行（每个驱动各自清缓存与提示；任一失败不影响其余，结果按行展示）。
+   *  同包去重（mysql/mariadb/doris → mysql2）：首个 kind 装完后 markInstalled 会把同包
+   *  其余行就地收敛，不去重的话 force 更新会对同一包完整下载 3 次 */
   const updateAll = useCallback(async () => {
     if (!drivers) return;
-    const targets = drivers.filter((d) => d.canUpdate);
+    const seen = new Set<string>();
+    const targets = drivers.filter((d) => {
+      if (!d.canUpdate || seen.has(d.package)) return false;
+      seen.add(d.package);
+      return true;
+    });
     for (const target of targets) {
+      // 卸载后不再发起新的更新（已启动的按「下载在后台继续」语义在主进程完成）
+      if (!aliveRef.current) return;
       await runRow(target, true);
     }
-    showToast('全部驱动更新流程已执行完毕');
+    if (aliveRef.current) showToast('全部驱动更新流程已执行完毕');
   }, [drivers, runRow]);
 
   /** 切换下载源并立即重查（不等设置落盘：源作为参数直接随请求下发） */
@@ -253,10 +264,7 @@ export function DriverSettings() {
       })
       .filter((group) => group.items.length > 0);
   }, [drivers]);
-  const updatableCount = useMemo(
-    () => drivers?.filter((d) => d.canUpdate).length ?? 0,
-    [drivers]
-  );
+  const updatableCount = useMemo(() => drivers?.filter((d) => d.canUpdate).length ?? 0, [drivers]);
   const networkFailures = useMemo(
     () => drivers?.filter((d) => d.errorKind === 'network').length ?? 0,
     [drivers]
@@ -326,7 +334,11 @@ export function DriverSettings() {
           )}
         </span>
         {info.canUpdate ? (
-          <button className="update-check-btn" disabled={isBusy} onClick={() => void runRow(info, true)}>
+          <button
+            className="update-check-btn"
+            disabled={isBusy}
+            onClick={() => void runRow(info, true)}
+          >
             <RefreshIcon size={12} className={isBusy ? 'drvlist-spin' : undefined} />
             {isBusy ? '更新中…' : '更新'}
           </button>

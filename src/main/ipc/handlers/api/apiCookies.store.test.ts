@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -10,14 +10,17 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
  */
 
 // 路径在 beforeAll 才确定（mkdtemp 需要 node:fs，mock 工厂提升阶段拿不到），用可变引用桥接
-const ref = vi.hoisted(() => ({ dir: '', available: true }));
+const ref = vi.hoisted(() => ({ dir: '', available: true, encryptThrows: false }));
 
 vi.mock('electron', () => ({
   app: { getPath: () => ref.dir },
   ipcMain: { handle: () => undefined },
   safeStorage: {
     isEncryptionAvailable: () => ref.available,
-    encryptString: (plain: string) => Buffer.from(Buffer.from(plain, 'utf8').toString('base64')),
+    encryptString: (plain: string) => {
+      if (ref.encryptThrows) throw new Error('encrypt failed');
+      return Buffer.from(Buffer.from(plain, 'utf8').toString('base64'));
+    },
     decryptString: (cipher: Buffer) => {
       // 真 safeStorage 对非法密文抛错；桩按同语义：非 base64 文本直接抛
       const text = cipher.toString('utf8');
@@ -80,6 +83,19 @@ describe('cookie store 持久化加密', () => {
     const loaded = await loadCookieStore();
     expect(loaded).toHaveLength(1);
     expect(loaded[0].value).toBe(secret);
+  });
+
+  it('写入中途失败时不残留 .tmp 文件（与 store.ts writeKey 同一约定）', async () => {
+    ref.available = true;
+    ref.encryptThrows = true;
+    try {
+      await expect(saveCookieStore([cookie('token')])).rejects.toThrow('encrypt failed');
+    } finally {
+      ref.encryptThrows = false;
+    }
+    // 失败发生在 writeFile 实参求值（protectValue 抛错），tmp 已 open；必须被 catch 清掉
+    const leftovers = readdirSync(dir).filter((f) => f.endsWith('.tmp'));
+    expect(leftovers).toEqual([]);
   });
 
   it('密文解不开（系统密钥变更）：丢弃该条而不是把密文当值用', async () => {

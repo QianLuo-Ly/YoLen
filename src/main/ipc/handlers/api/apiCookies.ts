@@ -462,12 +462,12 @@ export async function saveCookieStore(cookies: StoredCookie[]): Promise<void> {
       'utf-8'
     );
     await handle.sync();
-  } finally {
     await handle.close();
-  }
-  try {
     await rename(tmp, file);
   } catch (error) {
+    // writeFile / sync / rename 任一步失败都清掉 tmp（与 store.ts writeKey 同一约定）：
+    // 否则磁盘满时每次写入残留一个 .tmp 会越积越多。close 本身失败时 tmp 也需清理。
+    await handle.close().catch(() => undefined);
     await unlink(tmp).catch(() => undefined);
     throw error;
   }

@@ -42,7 +42,7 @@ export function DriverDownloadModal() {
     >
       <div className="driver-downloading">
         <span className="driver-spinner" aria-hidden="true" />
-        <p>正在从官方 npm 源下载 {driverName} 驱动，请稍候…</p>
+        <p>正在从 npm 源下载 {driverName} 驱动，请稍候…</p>
       </div>
       <p className="settings-hint">可以关闭本提示，下载会在后台继续，进度见左侧驱动区。</p>
     </Modal>

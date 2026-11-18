@@ -29,9 +29,7 @@ describe('classifyDriverError', () => {
   });
 
   it('范围里没有可用版本：短句「源中无匹配版本」', () => {
-    const info = classifyDriverError(
-      new Error('官方 npm 源中未找到满足版本范围 ^9.9.9 的 mysql2')
-    );
+    const info = classifyDriverError(new Error('官方 npm 源中未找到满足版本范围 ^9.9.9 的 mysql2'));
     expect(info.kind).toBe('other');
     expect(info.message).toBe('源中无匹配版本');
   });

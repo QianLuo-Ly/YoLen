@@ -107,16 +107,22 @@ export async function loadTablesOf(
     }
     entries = parseTableEntries(kind, result.items);
     if (result.truncated) {
-      // 截断提示按类型族给对应术语：Redis 是 key（SCAN 浏览），InfluxDB 是 Measurement（Flux 浏览）
+      // 截断提示按类型族给对应术语与后续浏览方式：
+      // - redis：Key，用 SCAN 精确浏览
+      // - influxdb(ts)：Measurement，用 Flux 的 schema.measurements 查看全部
+      // - 关系型/mongo(doc)： caps.tableNodeName（表/集合），用 SQL/查询控制台自行过滤
       const caps = dbKindCapabilities(kind);
-      const isTs = caps.family === 'ts';
+      const browseTip =
+        caps.family === 'ts'
+          ? `可在 Flux 控制台用 schema.measurements 查看全部`
+          : caps.family === 'redis'
+            ? '可在控制台用 SCAN 精确浏览'
+            : '可在 SQL 控制台用查询条件缩小范围';
       truncatedHint = [
         {
           id: `hint|${connId}|${database}|list-truncated`,
-          name: `仅显示前 ${result.items.length} 个${isTs ? caps.tableNodeName : ' key'}`,
-          subtitle: isTs
-            ? `${caps.tableNodeName} 过多已截断，可在 Flux 控制台用 schema.measurements 查看全部`
-            : '键较多已截断，可在控制台用 SCAN 精确浏览',
+          name: `仅显示前 ${result.items.length} 个${caps.tableNodeName}`,
+          subtitle: `${caps.tableNodeName}较多已截断，${browseTip}`,
           description: ''
         }
       ];

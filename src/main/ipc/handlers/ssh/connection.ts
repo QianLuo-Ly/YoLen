@@ -30,8 +30,8 @@ import type { SshEndpoint } from './validate';
 interface HostKeyCheck {
   /** 已记录指纹（首次信任时就地填入，避免同一次连接的多次校验重复落盘） */
   known: SshKnownHosts;
-  /** 首次连接待落盘的指纹（连接成功后才写入） */
-  pending: { host: string; port: number; fingerprint: string } | null;
+  /** 首次连接待落盘的指纹（连接成功后才写入）；经跳板机时跳板机与目标各一条，故用数组 */
+  pending: { host: string; port: number; fingerprint: string }[];
   /** 指纹不一致详情（hostVerifier 拒绝后由调用方转成可操作错误） */
   mismatch: SshHostKeyMismatch | null;
 }
@@ -85,7 +85,7 @@ function hostVerifierFor(
     if (!knownFp) {
       // 首次连接：TOFU 信任（连接成功后落盘）
       check.known[id] = actual;
-      check.pending = { host: endpoint.host, port: endpoint.port, fingerprint: actual };
+      check.pending.push({ host: endpoint.host, port: endpoint.port, fingerprint: actual });
       return true;
     }
     if (knownFp === actual) return true;
@@ -150,7 +150,7 @@ export function openJumpTunnel(jump: Client, host: string, port: number): Promis
  */
 export async function connectClient(config: SshConnectionConfig): Promise<SshDialResult> {
   const policy = config.hostKeyPolicy ?? 'accept-new';
-  const check: HostKeyCheck = { known: await loadKnownHosts(), pending: null, mismatch: null };
+  const check: HostKeyCheck = { known: await loadKnownHosts(), pending: [], mismatch: null };
   let jumpClient: Client | undefined;
   try {
     let sock: unknown;
@@ -159,9 +159,10 @@ export async function connectClient(config: SshConnectionConfig): Promise<SshDia
       sock = await openJumpTunnel(jumpClient, config.host, config.port);
     }
     const client = await connectEndpoint(config, policy, check, sock);
-    // TOFU：连接成功后才落盘首次记录（连接失败不写，避免把错误/不可达主机的指纹固化）
-    if (check.pending) {
-      const { host, port, fingerprint } = check.pending;
+    // TOFU：连接成功后才落盘首次记录（连接失败不写，避免把错误/不可达主机的指纹固化）。
+    // 跳板机与目标各自首次信任时都会入 pending，必须全部落盘——单槽位覆盖会让跳板机
+    // 指纹永不记录，下次连接仍按首次信任，中间人攻击无法被指纹变化检出。
+    for (const { host, port, fingerprint } of check.pending) {
       await rememberHostKey(host, port, fingerprint).catch((error: unknown) => {
         // 记录失败不影响本次连接（下次仍按首次处理），但必须留痕便于排查
         console.error('[ssh] 主机指纹记录失败:', messageOf(error));

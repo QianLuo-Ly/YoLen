@@ -54,7 +54,9 @@ export const postgresAdapter: DbMetaAdapter = {
        SELECT schemaname, viewname AS tablename FROM pg_views WHERE schemaname NOT IN (${sysSchemas})
        ORDER BY 1, 2`
     );
-    return res.rows.map((r) => `${String(r['schemaname'])}|${String(r['tablename'])}`);
+    const items = res.rows.map((r) => `${String(r['schemaname'])}|${String(r['tablename'])}`);
+    // 与 mysqlFamily 同理：超 QUERY_ROW_LIMIT(1000) 行时透传 truncated，避免侧栏静默截断
+    return res.hasMore ? { items, truncated: true } : items;
   },
 
   async listSchemas(conn, database) {

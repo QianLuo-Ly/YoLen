@@ -101,7 +101,7 @@ export async function createOracleConnection(
       // schema 列表（ALL_USERS 对所有用户可见）；系统用户过滤，与 mysql/pg 系统对象一致
       const res = await conn.execute(
         "SELECT username FROM all_users WHERE username NOT IN ('SYS','SYSTEM','OUTLN','DBSNMP') ORDER BY username",
-        undefined,
+        [], // oracledb 6 binds 必须显式传数组：传 undefined 会 NJS-005 (invalid value for parameter 2)
         { outFormat: driver.OUT_FORMAT_OBJECT }
       );
       const rows = sanitize(res.rows ?? []) as Array<Record<string, unknown>>;
@@ -113,9 +113,10 @@ export async function createOracleConnection(
       const res = await conn.execute(
         `SELECT table_name AS name FROM all_tables WHERE owner = :1
          UNION ALL
-         SELECT view_name AS name FROM all_views WHERE owner = :1
+         SELECT view_name AS name FROM all_views WHERE owner = :2
          ORDER BY name`,
-        [ownerUp],
+        // oracledb 位置绑定按出现次数计数（非按编号去重）：两处占位符必须给两个值
+        [ownerUp, ownerUp],
         { outFormat: driver.OUT_FORMAT_OBJECT }
       );
       const rows = sanitize(res.rows ?? []) as Array<Record<string, unknown>>;

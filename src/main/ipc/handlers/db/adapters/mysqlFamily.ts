@@ -29,7 +29,10 @@ export const mysqlFamilyAdapter: DbMetaAdapter = {
 
   async listTables(conn, database) {
     const res = await conn.query(`SHOW TABLES FROM ${quoteIdent(conn.kind, database)}`);
-    return res.rows.map((r) => String(Object.values(r)[0]));
+    const items = res.rows.map((r) => String(Object.values(r)[0]));
+    // SHOW TABLES 经 conn.query 归一化，超过 QUERY_ROW_LIMIT(1000) 行会置 hasMore；
+    // 必须透传 truncated，否则单库超 1000 表时侧栏静默少显示、用户误以为是全集（与 Redis 键列表同一约定）
+    return res.hasMore ? { items, truncated: true } : items;
   },
 
   async listSchemas() {

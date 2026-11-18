@@ -174,12 +174,40 @@ export async function uploadLocalPaths(
           }),
         `上传 ${name}`
       );
-      // SFTP rename 目标已存在时报错：覆盖语义（已过用户确认）先删后改
-      await new Promise<void>((resolve) => sftp.unlink(remotePath, () => resolve()));
-      await new Promise<void>((resolve, reject) =>
-        sftp.rename(partPath, remotePath, (err) => (err ? reject(err) : resolve()))
-      );
-      result.uploaded += 1;
+      // 覆盖语义（已过用户确认）：先把旧目标 rename 成备份名（而非直接 unlink），
+      // 再 rename part 到目标位。这样任何时刻「目标或备份」至少有一个持有旧数据——
+      // 若 rename part 中途失败，可从备份回滚，避免「先删后改」窗口里旧文件彻底丢失。
+      const bakPath = `${remotePath}.yolen-bak`;
+      const existed = await new Promise<boolean>((resolve) => {
+        sftp.stat(remotePath, (err) => resolve(!err));
+      });
+      if (existed) {
+        // 清理上次崩溃可能残留的旧备份，再备份当前目标
+        await new Promise<void>((resolve) => sftp.unlink(bakPath, () => resolve()));
+        await new Promise<void>((resolve, reject) =>
+          sftp.rename(remotePath, bakPath, (err) => (err ? reject(err) : resolve()))
+        );
+      }
+      try {
+        await new Promise<void>((resolve, reject) =>
+          sftp.rename(partPath, remotePath, (err) => (err ? reject(err) : resolve()))
+        );
+        // 新文件已就位，删除备份（失败不影响本次上传成功，仅残留备份）
+        if (existed) await new Promise<void>((resolve) => sftp.unlink(bakPath, () => resolve()));
+        result.uploaded += 1;
+      } catch (renameError) {
+        // part→目标失败：若有备份则回滚，恢复覆盖前的原文件
+        if (existed) {
+          const rolledBack = await new Promise<boolean>((resolve) =>
+            sftp.rename(bakPath, remotePath, (err) => resolve(!err))
+          );
+          if (!rolledBack) {
+            // 回滚也失败：保留备份供用户手动恢复，绝不删除
+            console.error(`[sftp] 覆盖 ${name} 失败且回滚失败，旧文件备份于 ${bakPath}`);
+          }
+        }
+        throw renameError;
+      }
     } catch (error) {
       await new Promise<void>((resolve) => sftp.unlink(partPath, () => resolve()));
       result.failed.push({ name, error: error instanceof Error ? error.message : String(error) });

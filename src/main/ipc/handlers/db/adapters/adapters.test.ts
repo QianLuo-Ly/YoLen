@@ -9,7 +9,12 @@ import { adapterFor } from './index';
  * 适配器层不依赖 electron（mysqlFamily 已改用 shared 单一事实源），vitest node 环境可直接加载。
  */
 
-type QueryResult = { fields: string[]; rows: Record<string, unknown>[]; rowCount: number };
+type QueryResult = {
+  fields: string[];
+  rows: Record<string, unknown>[];
+  rowCount: number;
+  hasMore?: boolean;
+};
 
 /** 假连接：query 按调用顺序返回预设结果（超出后复用最后一个） */
 function fakeConn(kind: DbKind, results: QueryResult[]): ActiveConnection {
@@ -65,6 +70,21 @@ describe('mysqlFamilyAdapter（mysql / mariadb / doris）', () => {
       }
     ]);
     await expect(adapterFor('mysql').listTables(conn, 'app')).resolves.toEqual(['users', 'orders']);
+  });
+
+  it('listTables：超过上限时透传 truncated 标记（与 Redis 键列表同一契约）', async () => {
+    const conn = fakeConn('mysql', [
+      {
+        fields: ['Tables_in_app'],
+        rows: [{ Tables_in_app: 't1' }, { Tables_in_app: 't2' }],
+        rowCount: 1001,
+        hasMore: true
+      }
+    ]);
+    await expect(adapterFor('mysql').listTables(conn, 'app')).resolves.toEqual({
+      items: ['t1', 't2'],
+      truncated: true
+    });
   });
 
   it('listFields：SHOW FULL COLUMNS + SHOW INDEX 联合主键序号 + 自增标记', async () => {
@@ -125,6 +145,22 @@ describe('postgresAdapter', () => {
   it('listTables：请求库与连接绑定库不一致时抛出可操作错误', async () => {
     const conn = fakeConn('postgres', [{ fields: ['db'], rows: [{ db: 'other' }], rowCount: 1 }]);
     await expect(adapterFor('postgres').listTables(conn, 'app')).rejects.toThrow('无法浏览');
+  });
+
+  it('listTables：超过上限时透传 truncated 标记', async () => {
+    const conn = fakeConn('postgres', [
+      { fields: ['db'], rows: [{ db: 'app' }], rowCount: 1 },
+      {
+        fields: ['schemaname', 'tablename'],
+        rows: [{ schemaname: 'public', tablename: 'users' }],
+        rowCount: 1001,
+        hasMore: true
+      }
+    ]);
+    await expect(adapterFor('postgres').listTables(conn, 'app')).resolves.toEqual({
+      items: ['public|users'],
+      truncated: true
+    });
   });
 
   it('listSchemas：绑定库校验通过后返回 schema 名', async () => {

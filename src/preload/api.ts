@@ -562,6 +562,5 @@ export const api = {
     module: DriverModule,
     kind: string,
     registry?: DriverRegistryPreset
-  ): Promise<DriverActionResult> =>
-    invoke(IpcChannels.DRIVER_UPDATE, module, kind, registry)
+  ): Promise<DriverActionResult> => invoke(IpcChannels.DRIVER_UPDATE, module, kind, registry)
 } as const satisfies YolenApi;

@@ -42,7 +42,12 @@ export function registerDriverHandlers(): void {
   );
   ipcMain.handle(
     IpcChannels.DRIVER_UPDATE,
-    async (_event, module: unknown, kind: unknown, registry?: unknown): Promise<DriverActionResult> => {
+    async (
+      _event,
+      module: unknown,
+      kind: unknown,
+      registry?: unknown
+    ): Promise<DriverActionResult> => {
       if (module !== 'db' && module !== 'mq') {
         return { ok: false, error: `不支持的驱动模块: ${String(module)}` };
       }

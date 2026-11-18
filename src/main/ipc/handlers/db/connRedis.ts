@@ -110,8 +110,11 @@ export async function createRedisConnection(config: DbConnectionConfig): Promise
         // 大 key 保护：结果超 QUERY_ROW_LIMIT 截断并标记 hasMore（与关系型一致），防打爆内存与 IPC 大包
         if (normalized.rows.length > QUERY_ROW_LIMIT) {
           return {
-            ...normalized,
+            fields: normalized.fields,
             rows: normalized.rows.slice(0, QUERY_ROW_LIMIT),
+            // 与 normalizeRows 基准一致：rowCount 必须等于实际返回的 rows.length，
+            // 否则展开 normalized 会把截断前的行数（如 1500）带给 UI，与 1000 行数据不符。
+            rowCount: QUERY_ROW_LIMIT,
             hasMore: true
           };
         }

@@ -153,7 +153,10 @@ export async function createSqliteConnection(
           const keys = new Set<string>();
           // 行数上限：与关系型驱动（QUERY_ROW_LIMIT = 1000）一致，
           // 防大表全量拉取冻结内存/UI（sql.js 全内存运行，大结果集代价更高）
-          while (stmt.step() && rows.length < QUERY_ROW_LIMIT) {
+          // 长度判断必须在左：&& 短路求值，若把 step() 放左侧，每轮会先消耗一行再判断上限，
+          // 恰好 QUERY_ROW_LIMIT+1 行时第 LIMIT+1 行被 step 掉却不入 rows，
+          // 随后的 hasMore 探测取到的是第 LIMIT+2 行（不存在）→ 误报 hasMore=false 且静默丢行。
+          while (rows.length < QUERY_ROW_LIMIT && stmt.step()) {
             const row = stmt.getAsObject();
             rows.push(row);
             Object.keys(row).forEach((k) => keys.add(k));

@@ -9,14 +9,16 @@ export async function createEsConnection(config: DbConnectionConfig): Promise<Ac
     Client: new (opts: Record<string, unknown>) => {
       close: () => Promise<void>;
       ping: () => Promise<unknown>;
-      search: (opts: {
-        index?: string;
-        body?: Record<string, unknown>;
-        size?: number;
-        from?: number;
-        /** 中断信号（@elastic/elasticsearch 支持，取消长查询用） */
-        signal?: AbortSignal;
-      }) => Promise<{
+      search: (
+        opts: {
+          index?: string;
+          body?: Record<string, unknown>;
+          size?: number;
+          from?: number;
+        },
+        /** 传输层选项：signal 属于这里，放第一个参数会被序列化进 body 导致 ES 400 */
+        options?: { signal?: AbortSignal }
+      ) => Promise<{
         hits: { hits: Array<{ _index: string; _id: string; _source: Record<string, unknown> }> };
         /** 聚合（aggs）桶结果：DSL 含 aggs 时透传 */
         aggregations?: Record<string, unknown>;
@@ -90,13 +92,12 @@ export async function createEsConnection(config: DbConnectionConfig): Promise<Ac
       // 注册到本次查询专属的取消通道（ops.ts 按 registry 条目定位），不用连接级单槽位
       const abort = new AbortController();
       cancelHooks?.registerCancel(() => abort.abort());
-      const res = await client.search({
-        index,
-        body,
-        from: offset,
-        size: size + 1,
-        signal: abort.signal
-      });
+      // signal 必须放第二个参数（TransportRequestOptions）：放第一个参数会被序列化进
+      // 请求 body → ES 返回 400 parsing_exception「Unknown key for a START_OBJECT in [signal]」。
+      const res = await client.search(
+        { index, body, from: offset, size: size + 1 },
+        { signal: abort.signal }
+      );
       const hasMore = res.hits.hits.length > size;
       const hits = res.hits.hits.slice(0, size);
       const keys = new Set<string>(['_id']);

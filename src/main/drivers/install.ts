@@ -174,10 +174,7 @@ export function bustPackumentCache(): void {
  * `registryOverride` 由设置页检查/更新显式传入（用户刚点「换镜像」时不必等存储落盘）；
  * 缺省时按 activeRegistryUrl 解析。缓存键含源地址：换源后不会命中旧源的快照。
  */
-export async function getPackument(
-  name: string,
-  registryOverride?: string
-): Promise<NpmPackument> {
+export async function getPackument(name: string, registryOverride?: string): Promise<NpmPackument> {
   const registry = await resolveRegistry(registryOverride);
   const cacheKey = `${registry}|${name}`;
   let pending = packumentCache.get(cacheKey);

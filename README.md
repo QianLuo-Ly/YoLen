@@ -2,13 +2,13 @@
 
 把终端、数据库客户端、API 调试工具整合进一个桌面应用，**少装软件**、减少开发过程中频繁切换软件。
 
-> **当前状态（v1.8.3）** —— 终端 / 数据库 / API 客户端 / 消息队列 / 设置五个模块可用，
+> **当前状态（v1.9.3）** —— 终端 / 数据库 / API 客户端 / 消息队列 / 设置五个模块可用，
 > 驱动运行时按需下载；跨模块联动已打通两条闭环：**终端日志 → 复现 API 请求**、
 > **日志行定位值 → SQL 控制台预填**。K8s 模块代码完整保留，但已从界面隐藏（使用率低）。
 
 ## 界面预览
 
-| 终端（SSH + SFTP） | 数据库（11 类型） |
+| 终端（SSH + SFTP） | 数据库（12 类型） |
 |---|---|
 | ![终端](docs/screenshots/SSH.png) | ![数据库](docs/screenshots/DataSources.png) |
 
@@ -57,10 +57,10 @@ npm run dev        # 启动开发模式（热更新）
 | 模块 | 能力 |
 |---|---|
 | **终端** | SSH 交互终端（xterm.js + ssh2）、多会话标签页、SFTP 文件管理（上传/下载/编辑/拖拽）、服务器监控、TOFU 主机指纹校验、跳板机、`-L`/`-R`/`-D` 端口转发、断线指数退避自动重连、日志解析 → 复现 API 请求 |
-| **数据库** | **11 类型**：MySQL / MariaDB / Doris / PostgreSQL / Oracle / SQL Server / ClickHouse / SQLite / Redis / MongoDB / Elasticsearch；树形浏览、SQL 控制台（可中断长查询）、表数据编辑、Redis / Mongo / ES 视图、DDL、建库、导出 CSV/SQL/JSON、CSV·Excel 导入、表数据转 API、**经 SSH 隧道连内网库** |
+| **数据库** | **12 类型**：MySQL / MariaDB / Doris / PostgreSQL / Oracle / SQL Server / ClickHouse / SQLite / Redis / MongoDB / Elasticsearch / InfluxDB（Flux）；树形浏览、SQL / Flux 控制台（可中断长查询）、表数据编辑、Redis / Mongo / ES / 时序测量视图、DDL、建库、导出 CSV/SQL/JSON、CSV·Excel 导入、表数据转 API、**经 SSH 隧道连内网库** |
 | **API 客户端** | HTTP / WebSocket / SSE / Socket.IO / GraphQL、Cookie 自动管理、前置后置脚本（沙箱执行）、变量提取、OpenAPI 导入、断言、压测、代码生成、历史与集合、curl 导入导出 |
-| **消息队列** | RabbitMQ / Kafka / ActiveMQ 连接与收发、交换机/队列/绑定管理（RabbitMQ）、消费预览、Kafka 消费组与位点管理 |
-| **设置** | 外观（浅/深/跟随系统）、字体、HTTP 代理（主进程统一出网）、配置导出导入（含 Postman、ssh_config 导入）、关于、更新日志 |
+| **消息队列** | RabbitMQ / Kafka / ActiveMQ / RocketMQ（5.x gRPC Proxy）连接与收发、交换机/队列/绑定管理（RabbitMQ）、消费预览、Kafka 消费组与位点管理、RocketMQ ACL · gRPC SSL · SSH 隧道 · 延迟消息与 Tag |
+| **设置** | 外观（浅/深/跟随系统）、字体、HTTP 代理（主进程统一出网）、**驱动管理**（安装状态与范围内新版本、单个/批量更新、官方源与国内镜像切换）、配置导出导入（含 Postman、ssh_config 导入）、关于、更新日志 |
 
 **跨模块联动**（核心差异点，插件组合做不到）：
 
@@ -81,7 +81,8 @@ npm run dev        # 启动开发模式（热更新）
 ## 驱动按需下载
 
 DB / MQ / K8s 使用的 npm 驱动**不随安装包分发**，首次使用时从官方 npm registry 下载到
-`userData/drivers/`（含 sha512 完整性校验），可用环境变量 `YOLEN_NPM_REGISTRY` 指向内网镜像。
+`userData/drivers/`（含 sha512 完整性校验）；设置页「驱动管理」可查看安装状态、更新到范围内
+最新版本，官方源连不上时可一键切到国内镜像，也可用环境变量 `YOLEN_NPM_REGISTRY` 指向内网镜像。
 驱动版本范围锁定在 `src/main/drivers/registry.ts`，只升不降、只用官方包。
 
 ## 目录结构
@@ -121,7 +122,7 @@ npm run release -- --notes "本次更新说明"   # 打包 Windows 安装包 + �
 
 ## 环境要求
 
-- **Node.js ≥ 20.19**（开发机当前 node 26）
+- **Node.js ≥ 22.19**（`package.json` 的 `engines`，开发机当前 node 22.22）
 - **npm ≥ 10**；若 npm 拦下构建脚本，按 `package.json` 的 `allowScripts` 放行
   （`esbuild` / `electron` / `electron-winstaller` / `ssh2` 等）
 - Windows 打包需 Windows 10+；macOS 打包需 macOS（不支持交叉打包）

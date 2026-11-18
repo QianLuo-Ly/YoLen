@@ -225,7 +225,12 @@ export function AppearanceSettings() {
               <span className="setting-row-title">等宽字体</span>
               <span className="setting-row-desc">用于终端与代码/JSON 等内容的显示</span>
             </div>
-            <Select value={mono} onChange={handleMono} options={MONO_OPTIONS} ariaLabel="等宽字体" />
+            <Select
+              value={mono}
+              onChange={handleMono}
+              options={MONO_OPTIONS}
+              ariaLabel="等宽字体"
+            />
           </div>
         </div>
       </Card>

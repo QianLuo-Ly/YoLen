@@ -37,8 +37,8 @@ src/
     │   ├── terminal/    #   SSH 终端 + SFTP + 端口转发 + parseLog 日志联动
     │   ├── database/    #   12 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES/时序测量 视图
     │   ├── api-client/  #   HTTP/WS/SSE/Socket.IO/GraphQL + 压测 + 代码生成
-    │   ├── mq/          #   RabbitMQ / Kafka / ActiveMQ
-    │   ├── k8s/         #   ⚠️ 仅 K8sPanel.tsx 占位壳（429 行），未在 MODULES 登记、界面隐藏
+    │   ├── mq/          #   RabbitMQ / Kafka / ActiveMQ / RocketMQ（Pulsar 占位未实现）
+    │   ├── k8s/         #   ⚠️ 功能完整（Pod/Deployment/Service/日志），未在 MODULES 登记、界面隐藏
     │   ├── settings/    #   外观 / 代理 / 字体 / 关于 / 更新日志
     │   └── types.ts     #   ModuleMeta
     └── styles/global.css  # 18 个分片 @import 汇总，勿调 import 顺序

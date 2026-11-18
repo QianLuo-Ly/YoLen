@@ -1,6 +1,6 @@
 {
-  "version": "1.9.3",
-  "notes": "新增设置页「驱动管理」：查看并更新数据库 / 消息队列驱动，支持切换国内镜像源；设置页布局精简，更新日志改为卡片内滚动；安装程序改为整机安装，需管理员授权",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.3/YoLen-1.9.3-setup.exe",
-  "sha512": "fJ4yjXU5YN/j51T8mOMdOEB8zYyXgIbE1+MW4W/oEDj8IMrQ8YkoAYfjqV1Uw1DhT7VFcx3DOg4iw/O0R2cG1Q=="
+  "version": "1.9.4",
+  "notes": "修复驱动管理页状态联动与重复下载；修复 Oracle / Elasticsearch 查询失败、表清单静默截断与结果行数不符；SFTP 覆盖上传失败不再丢失原文件；跳板机主机指纹完整记录",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.4/YoLen-1.9.4-setup.exe",
+  "sha512": "XzoLEnZHVhH0NgpDnaJVHk63Gl0w+f7UNZD5m7McLljB3Dm7T8OIsIHWnmKcIDj/PHaVACOSNDgTU8N9+iDo4g=="
 }
