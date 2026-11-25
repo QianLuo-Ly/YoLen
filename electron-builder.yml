@@ -50,7 +50,12 @@ nsis:
   # 所有用户可见。per-user 模式下普通权限写不进公共桌面（实测 Permission denied）。
   # 注意：默认安装目录随之变为 Program Files（allowToChangeInstallationDirectory 仍可自选）
   perMachine: true
+  # 首次全新安装仍允许自选目录；自动更新走 `/S /D=<当前目录>` 静默覆盖安装，
+  # 不弹任何向导页（含目录选择），安装目录固定为当前 exe 所在目录。
   allowToChangeInstallationDirectory: true
+  # 必须为 true：NSIS 静默安装默认「装完不启动应用」，`--force-run` 依赖此开关
+  # 才能在安装结束时拉起新版，实现自动更新的「安装并重启」（见 updaterInstallArgs.ts）。
+  runAfterFinish: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: YoLen

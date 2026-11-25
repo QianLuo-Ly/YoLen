@@ -14,10 +14,10 @@ const TECH_STACK = [
 
 /** 检查更新状态机：空闲 / 检查中 / 已是最新 / 有新版 / 失败 */
 type UpdateState = 'idle' | 'checking' | 'latest' | 'update' | 'error';
-/** 内置下载状态机：空闲 / 下载中 / 下载完成 / 安装中 / 失败 */
-type DownloadState = 'idle' | 'downloading' | 'downloaded' | 'installing' | 'error';
+/** 更新状态机：空闲 / 下载中 / 自动安装中 / 失败（下载完成后由主进程自动安装，无需手动点击） */
+type DownloadState = 'idle' | 'downloading' | 'installing' | 'error';
 
-/** 关于页：版本信息 / 更新检查（内置下载 + 自动重启）/ 技术栈 / 许可 */
+/** 关于页：版本信息 / 更新检查（自动下载 + 静默安装重启 + 失败重试）/ 技术栈 / 许可 */
 export function AboutSettings() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState>('idle');
@@ -26,6 +26,8 @@ export function AboutSettings() {
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
   /** 下载/安装失败原因（invoke 返回值优先，进度事件兜底） */
   const [errorText, setErrorText] = useState('');
+  /** 失败发生在安装阶段：true=重试安装（包已在本地），false=重试下载 */
+  const [installFailed, setInstallFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -42,12 +44,19 @@ export function AboutSettings() {
     };
   }, []);
 
-  // 订阅安装包下载进度：主进程流式推送，实时更新进度条
+  // 订阅更新进度：主进程流式推送下载进度，下载完成后自动进入静默安装并重启
   useEffect(() => {
     return window.yolen.onUpdateDownloadProgress((p) => {
       setProgress(p);
-      if (p.status === 'done') setDownloadState('downloaded');
-      else if (p.status === 'error') setDownloadState('error');
+      // done 到 installing 之间主进程要做签名校验（最多 15s），提前切到「安装中」
+      // 避免进度条停在 100% 却仍显示「正在下载」。
+      if (p.status === 'done' || p.status === 'installing') {
+        setDownloadState('installing');
+      } else if (p.status === 'error' || p.status === 'install-error') {
+        setErrorText(p.error ?? '');
+        setInstallFailed(p.status === 'install-error');
+        setDownloadState('error');
+      }
     });
   }, []);
 
@@ -59,10 +68,11 @@ export function AboutSettings() {
     setUpdateState(result.ok ? (result.hasUpdate ? 'update' : 'latest') : 'error');
   };
 
-  /** 内置下载新版本安装包（进度事件实时更新） */
+  /** 手动触发一次自动更新（下载完成后主进程自动静默安装并重启） */
   const handleDownload = async () => {
     setDownloadState('downloading');
     setErrorText('');
+    setInstallFailed(false);
     setProgress({ status: 'downloading', received: 0, total: 0, percent: 0 });
     const result = await window.yolen.downloadUpdate();
     // 主进程失败时会推送 error 事件，这里兜底（防止事件与 invoke 竞态遗漏）
@@ -72,11 +82,16 @@ export function AboutSettings() {
     }
   };
 
-  /** 安装更新：运行下载好的完整安装包（安装完成自动重启 YoLen） */
-  const handleInstall = async () => {
-    setDownloadState('installing');
+  /** 失败重试：安装阶段失败直接重试安装（包已在本地，不必重下 90MB），否则重下 */
+  const handleRetry = async () => {
+    setDownloadState(installFailed ? 'installing' : 'downloading');
     setErrorText('');
-    const result = await window.yolen.installUpdate();
+    if (!installFailed) {
+      setProgress({ status: 'downloading', received: 0, total: 0, percent: 0 });
+    }
+    const result = installFailed
+      ? await window.yolen.installUpdate()
+      : await window.yolen.downloadUpdate();
     if (!result.ok) {
       setErrorText(result.error ?? '');
       setDownloadState('error');
@@ -90,7 +105,7 @@ export function AboutSettings() {
       case 'latest':
         return `已是最新版本 v${update?.latestVersion ?? ''}`;
       case 'update':
-        return `发现新版本 v${update?.latestVersion ?? ''}（当前 v${info?.version ?? '—'}），需要下载完整安装包（约 90 MB）`;
+        return `发现新版本 v${update?.latestVersion ?? ''}（当前 v${info?.version ?? '—'}），将自动下载、安装并重启（约 90 MB）`;
       case 'error':
         return `检查失败：${update?.error ?? '网络异常'}`;
       default:
@@ -164,19 +179,10 @@ export function AboutSettings() {
             </span>
           </div>
         )}
-        {downloadState === 'downloaded' && (
-          <div className="update-actions">
-            <button className="update-download-btn" onClick={handleInstall}>
-              <DownloadIcon size={14} strokeWidth={2} />
-              {`安装并重启（v${update?.latestVersion}）`}
-            </button>
-            <span className="update-hint">下载完成，点击安装后将自动重启 YoLen</span>
-          </div>
-        )}
         {downloadState === 'installing' && (
           <div className="update-actions">
             <span className="update-hint">
-              正在启动安装程序，请按向导完成安装（完成后自动运行 YoLen）
+              下载完成，正在自动安装并重启 YoLen（安装目录保持不变，无需任何操作）
             </span>
           </div>
         )}
@@ -185,18 +191,18 @@ export function AboutSettings() {
             <span className="update-hint">
               更新失败：{errorText || progress?.error || '网络异常'}
             </span>
-            <button className="update-check-btn" onClick={handleDownload}>
-              重试下载
+            <button className="update-check-btn" onClick={handleRetry}>
+              {installFailed ? '重试安装' : '重试下载'}
             </button>
           </div>
         )}
 
-        {/* 发现新版本：内置下载完整安装包（替代跳转浏览器） */}
+        {/* 发现新版本：手动触发一次自动更新（正常由启动检查自动完成，无需点击） */}
         {updateState === 'update' && downloadState === 'idle' && (
           <div className="update-actions">
             <button className="update-download-btn" onClick={handleDownload}>
               <DownloadIcon size={14} strokeWidth={2} />
-              {`下载更新 v${update?.latestVersion}`}
+              {`立即更新 v${update?.latestVersion}`}
             </button>
           </div>
         )}

@@ -48,28 +48,47 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // 启动静默检查更新：24h 内不重复请求；有新版本仅 toast 轻提示（不弹窗打扰）。
-  // 网络失败静默（不记录时间，下次启动重试）；完整状态展示在「设置 → 关于」页
+  // 启动自动更新：每次打开软件都查一次；有新版则提示并自动「下载 → 静默安装 → 重启」，
+  // 全程无需用户点击。无更新 / 检查失败完全静默，完整状态与失败重试在「设置 → 关于」页。
   useEffect(() => {
-    const LAST_CHECK_KEY = 'yolen.lastUpdateCheckAt';
-    const last = Number(localStorage.getItem(LAST_CHECK_KEY));
-    if (Number.isFinite(last) && Date.now() - last < 24 * 60 * 60 * 1000) return;
+    // 开发模式（vite dev server）不跑自动更新：否则每次启 dev 都会拉 90MB 安装包，
+    // 且未打包时 app.getPath('exe') 指向 electron.exe，静默安装会把目录写错
+    // （主进程另有 app.isPackaged 兜底）。仅生产构建环境执行。
+    if (!import.meta.env.PROD) return;
     let cancelled = false;
-    window.yolen
+    // 不做 24h 节流（需求：每次打开软件自动查一次）。React StrictMode 开发模式下
+    // effect 双挂载时，首次 promise 会被 cancelled 丢弃、只有第二次生效，不会重复下载；
+    // 主进程另有 downloading 标记兜底。
+    void window.yolen
       .checkUpdate()
       .then((result) => {
-        if (cancelled) return;
-        persistLocal(LAST_CHECK_KEY, String(Date.now()));
-        if (result.ok && result.hasUpdate) {
-          showToast(`发现新版本 v${result.latestVersion}，可在「设置 → 关于」中下载`);
-        }
+        if (cancelled || !result.ok || !result.hasUpdate) return;
+        showToast(`发现新版本 v${result.latestVersion}，正在自动下载并安装…`);
+        // 失败提示统一由 onUpdateDownloadProgress 的 error/install-error 事件负责：
+        // 主进程失败时既推事件又返回 ok:false，这里再弹一次会造成重复 toast。
+        void window.yolen.downloadUpdate().catch(() => {
+          // 仅兜底 IPC 本身 reject（此时主进程不会推事件）
+          if (!cancelled) showToast('自动更新失败：无法启动下载', 'error');
+        });
       })
       .catch(() => {
-        // 检查失败静默降级：不提示、不记录时间，下次启动再试
+        // 检查失败静默降级：不提示，下次启动再试
       });
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // 自动更新进度提示：进入安装阶段给一条轻提示，失败给可操作提示。
+  // 安装成功时应用会退出并由安装器拉起新版，无需（也来不及）提示。
+  useEffect(() => {
+    return window.yolen.onUpdateDownloadProgress((p) => {
+      if (p.status === 'installing') {
+        showToast('下载完成，正在自动安装并重启 YoLen…');
+      } else if (p.status === 'error' || p.status === 'install-error') {
+        showToast(`自动更新失败：${p.error ?? '网络异常'}，可在「设置 → 关于」中重试`, 'error');
+      }
+    });
   }, []);
 
   // 内容区背景图片：启动时读取，设置页上传/移除后（BG_CHANGED_EVENT）刷新

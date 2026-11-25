@@ -136,6 +136,16 @@
   font-size: 13px;
 }
 
+/* 版本摘要（源文件用 > 引用块）：左侧竖线 + 底色，与正文列表区分开 */
+.changelog-body blockquote {
+  margin: 8px 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 4px 4px 0;
+  background: var(--bg-active);
+  font-size: 13px;
+}
+
 .changelog-body ul {
   margin: 6px 0;
   padding-left: 20px;

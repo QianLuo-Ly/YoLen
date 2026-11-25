@@ -129,11 +129,11 @@ export const api = {
   checkUpdate: (): Promise<UpdateCheckResult> => invoke(IpcChannels.APP_CHECK_UPDATE),
   /** 打开更新下载页（系统默认浏览器，主进程校验 http/https） */
   openUpdatePage: (url: string): Promise<void> => invoke(IpcChannels.APP_OPEN_UPDATE_PAGE, url),
-  /** 内置下载新版本完整安装包（进度经 onUpdateDownloadProgress 推送） */
+  /** 内置下载新版本完整安装包（下载完成后主进程自动静默安装并重启） */
   downloadUpdate: (): Promise<UpdateDownloadResult> => invoke(IpcChannels.APP_DOWNLOAD_UPDATE),
-  /** 安装更新：运行已下载的完整安装包并退出应用（安装器装完自动运行新版） */
+  /** 手动重试安装（自动安装失败后的兜底入口） */
   installUpdate: (): Promise<UpdateDownloadResult> => invoke(IpcChannels.APP_INSTALL_UPDATE),
-  /** 订阅更新下载/应用进度，返回取消订阅函数 */
+  /** 订阅更新下载/安装进度，返回取消订阅函数 */
   onUpdateDownloadProgress: (
     listener: (progress: UpdateDownloadProgress) => void
   ): (() => void) => {

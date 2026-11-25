@@ -2,100 +2,56 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { messageOf } from '@shared/utils';
 import { Card } from '@/components/ui/Card';
+import { parseChangelog, parseInline } from '@/utils/changelogMd';
+import type { ChangelogBlock } from '@/utils/changelogMd';
 import { SettingsHeader } from './SettingsHeader';
 
-/** 内联 markdown：**加粗** 解析（不解析 HTML，保证安全） */
-function inlineMd(text: string): ReactNode[] {
-  const parts = text.split(/\*\*(.+?)\*\*/g);
-  return parts.map((p, i) => (i % 2 === 1 ? <strong key={i}>{p}</strong> : p));
+/** 渲染行内片段（加粗 / 行内代码），不做 HTML 注入 */
+function renderInline(text: string): ReactNode[] {
+  return parseInline(text).map((t, i) => {
+    if (t.code) return <code key={i}>{t.text}</code>;
+    if (t.bold) return <strong key={i}>{t.text}</strong>;
+    return t.text;
+  });
+}
+
+/** 把块模型转成元素：标题 / 引用（版本摘要）/ 列表 / 代码块 / 段落 */
+function renderBlocks(blocks: ChangelogBlock[]): ReactNode[] {
+  return blocks.map((block, i) => {
+    switch (block.type) {
+      case 'heading': {
+        const Tag = `h${block.level}` as 'h1' | 'h2' | 'h3' | 'h4';
+        return <Tag key={i}>{renderInline(block.text)}</Tag>;
+      }
+      case 'quote':
+        return <blockquote key={i}>{renderInline(block.text)}</blockquote>;
+      case 'list':
+        return (
+          <ul key={i} className="changelog-ul">
+            {block.items.map((li, j) => (
+              <li key={j}>{renderInline(li)}</li>
+            ))}
+          </ul>
+        );
+      case 'code':
+        return (
+          <pre key={i} className="changelog-code">
+            {block.lines.join('\n')}
+          </pre>
+        );
+      default:
+        return <p key={i}>{renderInline(block.text)}</p>;
+    }
+  });
 }
 
 /**
- * 迷你 markdown → 元素渲染（无依赖、无 dangerouslySetInnerHTML）。
- * 支持：#/##/### 标题、- 列表、``` 代码块、**加粗**、段落。
+ * 去掉文档首行的 H1（`# YoLen 更新日志`）。
+ * 页面头部已经有「更新日志」标题，再渲染一行同名大标题是重复信息。
  */
-function renderMarkdown(md: string): ReactNode[] {
-  const lines = md.split('\n');
-  const out: ReactNode[] = [];
-  let key = 0;
-  let inCode = false;
-  let codeLines: string[] = [];
-  let list: string[] = [];
-
-  const flushList = () => {
-    if (list.length > 0) {
-      out.push(
-        <ul key={key++} className="changelog-ul">
-          {list.map((li, i) => (
-            <li key={i}>{inlineMd(li)}</li>
-          ))}
-        </ul>
-      );
-      list = [];
-    }
-  };
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('```')) {
-      flushList();
-      if (inCode) {
-        out.push(
-          <pre key={key++} className="changelog-code">
-            {codeLines.join('\n')}
-          </pre>
-        );
-        codeLines = [];
-        inCode = false;
-      } else {
-        inCode = true;
-      }
-      continue;
-    }
-    if (inCode) {
-      codeLines.push(line);
-      continue;
-    }
-    if (trimmed.startsWith('#### ')) {
-      flushList();
-      out.push(<h4 key={key++}>{inlineMd(trimmed.slice(5))}</h4>);
-      continue;
-    }
-    if (trimmed.startsWith('### ')) {
-      flushList();
-      out.push(<h3 key={key++}>{inlineMd(trimmed.slice(4))}</h3>);
-      continue;
-    }
-    if (trimmed.startsWith('## ')) {
-      flushList();
-      out.push(<h2 key={key++}>{inlineMd(trimmed.slice(3))}</h2>);
-      continue;
-    }
-    if (trimmed.startsWith('# ')) {
-      flushList();
-      out.push(<h1 key={key++}>{inlineMd(trimmed.slice(2))}</h1>);
-      continue;
-    }
-    if (/^[-*] /.test(trimmed)) {
-      list.push(trimmed.replace(/^[-*] /, ''));
-      continue;
-    }
-    if (trimmed === '') {
-      flushList();
-      continue;
-    }
-    flushList();
-    out.push(<p key={key++}>{inlineMd(trimmed)}</p>);
-  }
-  flushList();
-  if (inCode) {
-    out.push(
-      <pre key={key++} className="changelog-code">
-        {codeLines.join('\n')}
-      </pre>
-    );
-  }
-  return out;
+function dropDocTitle(blocks: ChangelogBlock[]): ChangelogBlock[] {
+  const first = blocks[0];
+  return first?.type === 'heading' && first.level === 1 ? blocks.slice(1) : blocks;
 }
 
 /**
@@ -132,7 +88,9 @@ export function ChangelogSettings() {
 
       <Card>
         {content != null ? (
-          <div className="changelog-body">{renderMarkdown(content)}</div>
+          <div className="changelog-body">
+            {renderBlocks(dropDocTitle(parseChangelog(content)))}
+          </div>
         ) : (
           !error && <div className="response-placeholder">加载中…</div>
         )}

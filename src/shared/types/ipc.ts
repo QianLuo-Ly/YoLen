@@ -312,10 +312,13 @@ export interface ProxyTestResult {
   error?: string;
 }
 
-/** 更新下载进度（主进程 → 渲染进程事件负载） */
+/** 更新下载/安装进度（主进程 → 渲染进程事件负载） */
 export type UpdateDownloadProgress = {
-  /** downloading=下载中；done=完成；error=失败 */
-  status: 'downloading' | 'done' | 'error';
+  /**
+   * downloading=下载中；done=下载完成（随后自动进入 installing）；
+   * installing=正在静默安装并重启；error=下载失败；install-error=自动安装失败
+   */
+  status: 'downloading' | 'done' | 'installing' | 'error' | 'install-error';
   /** 已下载字节数 */
   received: number;
   /** 总字节数（服务器未给 Content-Length 时为 0） */

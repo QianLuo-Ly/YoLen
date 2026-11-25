@@ -103,9 +103,9 @@ export interface YolenApi {
   getChangelog: () => Promise<AppChangelogResult>;
   checkUpdate: () => Promise<UpdateCheckResult>;
   openUpdatePage: (url: string) => Promise<void>;
-  /** 内置下载新版本完整安装包（进度经 onUpdateDownloadProgress 推送） */
+  /** 内置下载新版本完整安装包（进度经 onUpdateDownloadProgress 推送；下完自动静默安装并重启） */
   downloadUpdate: () => Promise<UpdateDownloadResult>;
-  /** 安装更新：运行已下载的完整安装包并退出应用（安装器装完自动运行新版） */
+  /** 手动重试安装（自动安装失败后的兜底入口；正常流程由下载完成自动触发） */
   installUpdate: () => Promise<UpdateDownloadResult>;
   onUpdateDownloadProgress: (listener: (progress: UpdateDownloadProgress) => void) => () => void;
   saveBackground: (dataUrl: string) => Promise<string>;

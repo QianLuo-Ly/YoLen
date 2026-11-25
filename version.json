@@ -1,6 +1,6 @@
 {
-  "version": "1.9.4",
-  "notes": "修复驱动管理页状态联动与重复下载；修复 Oracle / Elasticsearch 查询失败、表清单静默截断与结果行数不符；SFTP 覆盖上传失败不再丢失原文件；跳板机主机指纹完整记录",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.4/YoLen-1.9.4-setup.exe",
-  "sha512": "XzoLEnZHVhH0NgpDnaJVHk63Gl0w+f7UNZD5m7McLljB3Dm7T8OIsIHWnmKcIDj/PHaVACOSNDgTU8N9+iDo4g=="
+  "version": "1.9.5",
+  "notes": "新增自动更新：启动自动检查新版本并后台下载、静默安装，升级无需点击且保留原安装目录；修复「更新日志」页摘要块与换行渲染异常；修复静默安装时含空格的安装目录被写错",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.5/YoLen-1.9.5-setup.exe",
+  "sha512": "3aQwyIBCf6hQyLXgZl33/wEEDmmLydYD64ezByvaN54CIMdZtzbBsLb3QoTSGkz2HIE7D3gALTFmZ0tZ+cOIow=="
 }

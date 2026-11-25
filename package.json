@@ -1,6 +1,6 @@
 {
   "name": "yolen",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "description": "YoLen - 一站式开发者工具箱（终端 / 数据库 / API 客户端 / 消息队列面板）",
   "main": "./out/main/index.js",
   "author": "YoLen",

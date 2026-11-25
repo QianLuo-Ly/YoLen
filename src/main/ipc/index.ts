@@ -131,8 +131,10 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IpcChannels.APP_DOWNLOAD_UPDATE, (event) =>
     downloadUpdate(BrowserWindow.fromWebContents(event.sender)!)
   );
-  // 安装更新：运行完整安装包并退出应用（安装器装完自动运行新版）
-  ipcMain.handle(IpcChannels.APP_INSTALL_UPDATE, () => installUpdate());
+  // 安装更新：手动重试入口（正常由 downloadUpdate 下载完成后自动触发静默安装并重启）
+  ipcMain.handle(IpcChannels.APP_INSTALL_UPDATE, (event) =>
+    installUpdate(BrowserWindow.fromWebContents(event.sender))
+  );
   // 退出清理拦截（必须在各模块注册完清理任务之后）：before-quit 里等待连接真正关闭
   installQuitCleanup();
 }

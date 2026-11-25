@@ -1,4 +1,5 @@
 import { app, shell, type BrowserWindow } from 'electron';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, rm, stat } from 'node:fs/promises';
@@ -8,6 +9,7 @@ import { proxyFetch } from '../../proxy';
 import { messageOf } from '@shared/utils';
 import { assertSafeRequestUrl } from '../security/trust';
 import { buildSignatureCheckScript } from './updaterSignature';
+import { buildSilentInstallArgs, SILENT_INSTALL_SPAWN_OPTIONS } from './updaterInstallArgs';
 import {
   IpcChannels,
   type UpdateCheckResult,
@@ -27,17 +29,22 @@ import {
  *     "sha512": "安装包 base64 校验值"
  *   }
  *
- * 更新策略（完整安装包）：
+ * 更新策略（完整安装包，全程自动、无需用户点击）：
  * - 检查：拉取 version.json 比对 semver（仓库文件，改版本号 + push 即生效）
  * - 下载：流式下载完整安装包到 userData/updates/（sha512 完整性校验）
- * - 安装：Authenticode 校验 → 运行 NSIS 安装器 → 退出本进程（安装器装完自动运行新版）
+ * - 安装：下载完成后主进程自动触发 —— Authenticode 校验 → 静默运行 NSIS 安装器
+ *   （/S --force-run --updated /D=<当前目录>）→ 退出本进程 → 安装器装完自动运行新版。
+ *   `/S` 跳过全部向导页（含目录选择）；`/D` 把目录固定为当前安装目录；
+ *   `--force-run` 让静默安装结束仍拉起新版（否则装完不启动应用）。
+ *   spawn 必须带 `windowsVerbatimArguments: true`，否则 Node 会给含空格的 `/D=` 自动加引号，
+ *   NSIS 会装到带尾部引号的错误目录（详见 updaterInstallArgs.ts）。
  *
  * 发版流程（已装旧版软件即可检查到新版本）：
  *   1. 改 package.json 版本号 + 更新 CHANGELOG.md
  *   2. npm run build:win（生成 dist/YoLen-{version}-setup.exe）
  *   3. node scripts/release.mjs --notes "..."（更新 version.json）
  *   4. 上传安装包到 Gitee Release（tag=v{version}）
- *   5. git push 仓库（version.json 生效 → 已装软件点击检查更新即可发现新版本）
+ *   5. git push 仓库（version.json 生效 → 已装软件下次启动自动检查到新版本并更新）
  */
 
 /** 延迟加载 semver（版本比对首次用到时才 require，不随主进程启动加载） */
@@ -168,10 +175,12 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
   };
 }
 
-/** 本次会话已下载的完整安装包路径（installUpdate 白名单：只认主进程自己下载的产物） */
+/** 本次会话已下载的完整安装包路径（安装白名单：只认主进程自己下载的产物） */
 let downloadedInstaller: string | null = null;
 /** 正在下载标记：防重复点击并发下载 */
 let downloading = false;
+/** 正在安装标记：自动链路与「关于」页手动重试共用，防同时启动两个安装器 */
+let installing = false;
 
 /** 向发起下载的窗口推送进度事件 */
 function emitProgress(win: BrowserWindow | null, payload: UpdateDownloadProgress): void {
@@ -294,6 +303,10 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
   if (downloading) {
     return { ok: false, error: '已有下载任务进行中，请稍候' };
   }
+  // 安装器已启动时禁止再下载：目标路径是同一个 exe，覆盖会破坏安装器正在读取的文件
+  if (installing) {
+    return { ok: false, error: '正在安装更新，请稍候' };
+  }
   downloading = true;
   try {
     const fetched = await fetchVersionManifest();
@@ -324,6 +337,10 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
       percent: 100,
       path: targetPath
     });
+    // 下载完成即自动静默安装并重启，无需用户点击（需求：下完直接装、直接重启）。
+    // 不 await：让本 IPC 立即返回，进度事件 done → installing 的顺序不被打断；
+    // 安装失败由其内部推送 install-error，应用不退出，用户可在「关于」页重试。
+    void launchSilentInstall(win);
     return { ok: true };
   } catch (error) {
     const message = messageOf(error);
@@ -392,25 +409,80 @@ async function verifyInstallerSignature(exePath: string): Promise<void> {
 }
 
 /**
- * 安装更新（完整安装包，B 档无证书）：
- * 打开本次会话下载的安装包，并稍后退出应用。
- * 先启动安装器，再退出本进程：避免 YoLen.exe 被占用导致 NSIS 覆盖文件失败；
- * NSIS 安装器默认 runAfterFinish=true，安装完成会自动运行新版。
+ * 启动静默安装并退出本进程（自动更新链路最后一环）。
+ *
+ * 正常流程由 downloadUpdate 在下载完成后自动调用，用户无需点击任何按钮；
+ * installUpdate IPC 复用此处，作为「关于」页自动安装失败后的手动重试入口。
+ * installing 标记保证两条路径不会同时启动两个安装器。
+ *
  * 仅接受主进程 downloadUpdate 记录的路径，渲染层无法指定任意路径（防滥用）。
+ * 先启动安装器、稍后退出本进程：避免 YoLen.exe 被占用导致 NSIS 覆盖文件失败。
  */
-export async function installUpdate(): Promise<UpdateDownloadResult> {
-  if (!downloadedInstaller) {
-    return { ok: false, error: '尚未下载更新' };
+async function launchSilentInstall(win: BrowserWindow | null): Promise<UpdateDownloadResult> {
+  // 开发环境（未打包，直接跑 electron.exe）禁止静默安装：
+  // app.getPath('exe') 指向 node_modules/electron/dist/electron.exe，
+  // /D= 会把安装目录写错，且静默覆盖会破坏开发机文件。
+  if (!app.isPackaged) {
+    const error = '开发环境不执行自动安装（仅打包后生效）';
+    // 手动触发「立即更新」时也要给出失败反馈，否则界面会卡在假的「安装中」
+    emitProgress(win, { status: 'install-error', received: 0, total: 0, percent: 0, error });
+    return { ok: false, error };
   }
+  if (installing) return { ok: true }; // 已有安装器在跑：幂等返回，不重复 spawn
+  if (!downloadedInstaller) return { ok: false, error: '尚未下载更新' };
+  installing = true;
+  const installer = downloadedInstaller;
   try {
     // 独立信任锚：安装前 Authenticode 签名校验（无效签名拒绝，未签名 B 档放行）
-    await verifyInstallerSignature(downloadedInstaller);
-    const error = await shell.openPath(downloadedInstaller);
-    if (error) return { ok: false, error };
-    // 安装器进程已启动：短暂缓冲后退出应用（覆盖安装需要旧进程先退出）
+    await verifyInstallerSignature(installer);
+    emitProgress(win, {
+      status: 'installing',
+      received: 0,
+      total: 0,
+      percent: 100,
+      path: installer
+    });
+
+    if (process.platform === 'win32') {
+      // 安装目录 = 当前 exe 所在目录；/D 固定它，覆盖注册表记录也保证「目录不变」
+      const args = buildSilentInstallArgs(dirname(app.getPath('exe')));
+      // spawn 选项与参数数组是同一份 NSIS 契约（windowsVerbatimArguments 防止
+      // Node 自动给含空格的 /D= 加引号，见 updaterInstallArgs.ts）
+      const child = spawn(installer, args, SILENT_INSTALL_SPAWN_OPTIONS);
+      // 等待进程真正启动：spawn 对「文件不存在 / 被杀软清理」不会同步抛错，
+      // 只发 error 事件；不确认就退出应用会导致「装也没装、应用却没了」。
+      await new Promise<void>((resolve, reject) => {
+        child.once('spawn', () => resolve());
+        child.once('error', reject);
+      });
+      child.unref(); // 脱离父进程：应用退出后安装器继续运行
+    } else {
+      // 非 Windows 分发为 dmg/AppImage，无 NSIS 静默参数，沿用系统打开方式
+      const error = await shell.openPath(installer);
+      if (error) throw new Error(error);
+    }
+    // 安装器已启动：短暂缓冲后退出应用（覆盖安装需要旧进程先退出）；
+    // --force-run 保证安装器装完自动拉起新版，即用户要的「安装并重启」。
     setTimeout(() => app.quit(), 800);
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: messageOf(e) };
+    installing = false;
+    const message = messageOf(e);
+    emitProgress(win, {
+      status: 'install-error',
+      received: 0,
+      total: 0,
+      percent: 0,
+      error: message
+    });
+    return { ok: false, error: message };
   }
+}
+
+/**
+ * 手动重试安装（IPC 入口）。正常自动链路不经过这里——下载完成后由主进程直接
+ * 调用 launchSilentInstall；此处仅用于自动安装失败后「设置 → 关于」页的重试。
+ */
+export function installUpdate(win: BrowserWindow | null = null): Promise<UpdateDownloadResult> {
+  return launchSilentInstall(win);
 }
