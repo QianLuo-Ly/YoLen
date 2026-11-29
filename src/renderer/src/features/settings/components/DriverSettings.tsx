@@ -285,6 +285,8 @@ export function DriverSettings() {
     const key = rowKey(info);
     const isBusy = busy.has(key);
     const rowError = rowErrors[key];
+    /** 已装且已是最新（与 is-latest 着色同条件）：行尾「最新」标记共用这个判断 */
+    const isLatest = !info.error && !info.canUpdate && Boolean(info.installed);
     const newerMajor =
       info.latestOverall &&
       info.latestInRange &&
@@ -292,7 +294,9 @@ export function DriverSettings() {
         ? info.latestOverall
         : null;
     // 行内状态短句：网络类失败已由横幅统一解释，行里只标「连接失败」，
-    // 其它失败给 classify 出的短文案；原始错误统一进 title
+    // 其它失败给 classify 出的短文案；原始错误统一进 title。
+    // 「已安装 x（最新）」压成纯版本号 + 行尾「最新」标记：双列网格下状态列只有 ~110px，
+    // 原文案（9 个汉字）会换行把行高撑变，颜色与标记已经表达了「已装且最新」
     const statusText = info.error
       ? info.errorKind === 'network' && networkFailures > 0
         ? '连接失败'
@@ -300,7 +304,7 @@ export function DriverSettings() {
       : info.canUpdate
         ? `${info.installed} → ${info.latestInRange}`
         : info.installed
-          ? `已安装 ${info.installed}（最新）`
+          ? info.installed
           : '未安装';
     return (
       <div className="drvlist-row" key={key}>
@@ -322,9 +326,14 @@ export function DriverSettings() {
           title={info.errorDetail ?? info.package}
         >
           {statusText}
+          {isLatest && <span className="drvlist-latest-tag">最新</span>}
           {newerMajor && (
-            <span className="drvlist-major-hint">
-              官方已发布 {newerMajor}（需升级 YoLen 后更新）
+            // 完整解释进 title：双列下状态列放不下整句，只留「官方 x.y」提示
+            <span
+              className="drvlist-major-hint"
+              title={`官方已发布 ${newerMajor}，需升级 YoLen 后更新`}
+            >
+              官方 {newerMajor}
             </span>
           )}
           {rowError && (

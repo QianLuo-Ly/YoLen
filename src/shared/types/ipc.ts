@@ -153,6 +153,8 @@ export const IpcChannels = {
   SFTP_READ_TEXT: 'sftp:read-text',
   /** SFTP：保存文本文件内容 */
   SFTP_WRITE_TEXT: 'sftp:write-text',
+  /** 取消进行中的 SFTP 传输（上传/下载；返回是否有可取消的传输） */
+  SFTP_CANCEL: 'sftp:cancel',
   /** 启动端口转发（本地 -L / 远程 -R / 动态 -D）；返回实际绑定端口（0 端口时由系统分配） */
   SSH_FORWARD_START: 'ssh:forward-start',
   /** 停止端口转发（按规则 id） */
@@ -167,8 +169,8 @@ export const IpcChannels = {
   MQ_LIST_DRIVERS: 'mq:list-drivers',
   /** 建立消息队列连接（连接常驻主进程，按 id 管理） */
   MQ_CONNECT: 'mq:connect',
-  /** 查询消息队列连接是否已建立 */
-  MQ_IS_CONNECTED: 'mq:is-connected',
+  /** 列出当前已建立的消息队列连接 id（多连接可同时在线；渲染层镜像连接池用） */
+  MQ_LIST_CONNECTED: 'mq:list-connected',
   /** 断开消息队列连接 */
   MQ_DISCONNECT: 'mq:disconnect',
   /** 列出连接下的队列/主题/交换机 */
@@ -203,6 +205,10 @@ export const IpcChannels = {
   MQ_RESET_OFFSETS: 'mq:reset-offsets',
   /** MQ 事件推送（连接被服务端断开等，主进程 → 渲染层） */
   MQ_EVENT: 'mq:event',
+  /** 采集 MQ 监控指标（按类型能力降级，取不到的指标附说明） */
+  MQ_METRICS: 'mq:metrics',
+  /** MQ 连接池变化广播（负载为当前在线连接 id 列表，主进程 → 渲染层） */
+  MQ_CONNECTED_CHANGED: 'mq:connected-changed',
   /** 下载 Kubernetes 驱动（用户点击触发；从官方 npm registry 下载） */
   K8S_ENSURE_DRIVER: 'k8s:ensure-driver',
   /** 检查 Kubernetes 驱动是否已安装 */

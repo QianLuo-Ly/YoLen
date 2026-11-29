@@ -10,6 +10,7 @@ import {
   type MqConsumerGroupDetail,
   type MqDeleteResult,
   type MqKind,
+  type MqMetricsSnapshot,
   type MqOffsetResetMode,
   type MqPublishResult,
   type MqResetOffsetsResult,
@@ -17,12 +18,14 @@ import {
 } from '@shared/types';
 import {
   connectionIdsOwnedBy,
+  connectionKindOf,
   connections,
   ensureMqDriver,
   friendlyMqOperateError,
   listMqDrivers,
   withMqTimeout
 } from './util';
+import { compactGroups } from './metrics';
 import { connectMq, disconnectMq, testMqConnection } from './service';
 import { validateBindingParams, validateDestName, validateExchangeType } from './rabbitAdmin';
 import { friendlyConsumerGroupError, MAX_CONSUMER_GROUPS } from './consumerGroup';
@@ -59,6 +62,19 @@ function checkHeaders(value: unknown): string | null {
 /** destType 白名单（队列/主题/交换机；未指定合法） */
 const DEST_TYPE_SET = new Set(['queue', 'topic', 'exchange']);
 
+/**
+ * 各类型的指标能力说明（面板底部展示）。
+ * 能力差异是协议事实，不是实现偷懒：RocketMQ 的 gRPC 客户端没有管理面，
+ * Kafka 的 broker 资源指标只存在于 JMX/Prometheus —— 不说明白，用户会以为工具坏了。
+ */
+const METRICS_NOTES: Partial<Record<MqKind, string>> = {
+  kafka:
+    'Kafka 协议不暴露 broker 资源与吞吐指标（需 JMX 或 Prometheus 导出器）；分区位点与堆积请到「消费组」视图查看',
+  rocketmq:
+    'RocketMQ 的 gRPC 客户端没有 broker 管理面，无法读取指标；请通过控制台或 Prometheus 导出器查看',
+  activemq: '指标来自 Jolokia 管理 API；连接配置未填写管理端口时无法读取'
+};
+
 export function registerMqHandlers(): void {
   ipcMain.handle(IpcChannels.MQ_ENSURE_DRIVER, async (event, kind: MqKind) => {
     requireTrusted(event);
@@ -85,11 +101,10 @@ export function registerMqHandlers(): void {
     // 传入发起方渲染上下文：上下文失效（关窗/刷新/崩溃）时按归属回收该连接
     return connectMq(cfg, event.sender);
   });
-  ipcMain.handle(IpcChannels.MQ_IS_CONNECTED, (event, id: string) => {
+  // 在线连接 id 列表：渲染层挂载 / HMR 重载后镜像连接池（正常路径由 MQ_CONNECTED_CHANGED 推送维持）
+  ipcMain.handle(IpcChannels.MQ_LIST_CONNECTED, (event) => {
     requireTrusted(event);
-    const err = checkId(id);
-    if (err) return false;
-    return connections.has(id);
+    return [...connections.keys()];
   });
   ipcMain.handle(IpcChannels.MQ_DISCONNECT, async (event, id: string) => {
     requireTrusted(event);
@@ -561,6 +576,41 @@ export function registerMqHandlers(): void {
       }
     }
   );
+
+  ipcMain.handle(IpcChannels.MQ_METRICS, async (event, id: string): Promise<MqMetricsSnapshot> => {
+    requireTrusted(event);
+    const err = checkId(id);
+    if (err) return { ok: false, error: err };
+    const driver = connections.get(id);
+    if (!driver) return { ok: false, error: '连接未建立' };
+    const kind = connectionKindOf(id);
+    const note = kind ? METRICS_NOTES[kind] : undefined;
+    if (!driver.metrics) {
+      // 能力缺口必须显式说明：空白面板会被误读成「broker 一切正常，只是没数据」
+      return {
+        ok: true,
+        time: Date.now(),
+        groups: [],
+        note: note ?? '当前消息队列类型不支持读取监控指标'
+      };
+    }
+    try {
+      const groups = await withMqTimeout(
+        () => driver.metrics!(),
+        '读取监控指标超时：连接可能已断开，请重新连接'
+      );
+      const compacted = compactGroups(groups);
+      // note 只用于解释「为什么没有数据」：已经拿到指标时再补一句能力说明是噪音
+      return {
+        ok: true,
+        time: Date.now(),
+        groups: compacted,
+        note: compacted.length > 0 ? undefined : note
+      };
+    } catch (error) {
+      return { ok: false, time: Date.now(), error: friendlyMqOperateError(id, error) };
+    }
+  });
 
   // 渲染上下文失效（关窗 / 整页刷新 / 渲染进程崩溃）时按归属回收该上下文发起的连接
   onRendererContextLost((contents) => {

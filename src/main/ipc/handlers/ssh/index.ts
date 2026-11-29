@@ -50,6 +50,8 @@ import {
   emit,
   getActive,
   hasConnection,
+  isTransferCancelled,
+  requestTransferCancel,
   withTimeout
 } from './runtime';
 
@@ -389,6 +391,10 @@ export function registerSshHandlers(): void {
         }
         return { ok: true, data: await uploadLocalPaths(active, connId, remoteDir, filePaths) };
       } catch (error) {
+        // 取消不是错误：返回「已取消」语义，让渲染层给中性提示而不是红色报错
+        if (isTransferCancelled(error)) {
+          return { ok: true, data: { uploaded: 0, failed: [], cancelled: true } };
+        }
         return { ok: false, error: friendlySftpError(error) };
       }
     }
@@ -427,6 +433,10 @@ export function registerSshHandlers(): void {
         }
         return { ok: true, data: await uploadLocalPaths(active, connId, remoteDir, localPaths) };
       } catch (error) {
+        // 取消不是错误：返回「已取消」语义，让渲染层给中性提示而不是红色报错
+        if (isTransferCancelled(error)) {
+          return { ok: true, data: { uploaded: 0, failed: [], cancelled: true } };
+        }
         return { ok: false, error: friendlySftpError(error) };
       }
     }
@@ -454,10 +464,19 @@ export function registerSshHandlers(): void {
         await downloadToLocal(active, connId, remotePath, filePath);
         return { ok: true, data: { savedTo: filePath } };
       } catch (error) {
+        // 用户取消：与「保存对话框取消」同语义（data=null），渲染层不提示成功；
+        // 本地半截文件已由 downloadToLocal 清理
+        if (isTransferCancelled(error)) return { ok: true, data: null };
         return { ok: false, error: friendlySftpError(error) };
       }
     }
   );
+
+  // 取消进行中的上传/下载：ssh2 无中止接口，实现方式见 sftp.ts 的 withTransferCancel
+  ipcMain.handle(IpcChannels.SFTP_CANCEL, (event, connId: unknown): boolean => {
+    if (!isTrustedSender(event) || !isValidConnId(connId)) return false;
+    return requestTransferCancel(connId);
+  });
 
   ipcMain.handle(
     IpcChannels.SFTP_DELETE,

@@ -121,6 +121,10 @@ export async function connectRabbit(
     async listDestinations() {
       return mgmt.listDestinations();
     },
+    // 监控指标走 Management API（overview + nodes），与列表/生命周期同一条链路
+    metrics() {
+      return mgmt.metrics();
+    },
     async tail(destination, count) {
       // RabbitMQ 内置交换机（amq.* 保留前缀）不是队列：声明会触发 403（ACCESS-REFUSED）
       // 并关闭 channel/连接，直接友好拒绝，避免“拉取即断连”

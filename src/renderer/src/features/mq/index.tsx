@@ -6,11 +6,14 @@ import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { formatConnAddress } from '@/utils/connectionString';
 import { MqBrandIcon } from '@/components/ui/brand/MqBrandIcon';
 import {
+  beginMqDisconnect,
   deleteConnection,
-  getCurrentConnectionId,
+  isMqConnectedLocal,
   loadConnection,
   loadConnections,
-  setCurrentConnectionId,
+  markMqDisconnected,
+  refreshMqConnectedIds,
+  replaceMqConnectedIds,
   subscribeConnections,
   subscribeMqState
 } from './store';
@@ -21,12 +24,18 @@ const NewConnectionModal = lazy(() =>
   import('./components/NewConnectionModal').then((m) => ({ default: m.NewConnectionModal }))
 );
 
-/** 断开连接并清除当前连接标记（断开失败也照常清理本地标记，避免残留「在线」假象） */
+// 从主进程拉取已建立连接（渲染层 HMR 重载后补齐状态点；正常路径由 MQ_CONNECTED_CHANGED 推送维持）
+void refreshMqConnectedIds();
+
+/** 断开连接并清除本地在线登记（断开失败也照常清理，避免残留「在线」假象） */
 async function disconnectConn(id: string): Promise<void> {
+  // 先登记主动断开意图：主进程的池变化广播可能早于 disconnectMq 的 reply，
+  // 没这条标记时用户自己点的断开会被面板当成掉线弹错误条
+  beginMqDisconnect(id);
   try {
     await window.yolen.disconnectMq(id);
   } finally {
-    if (getCurrentConnectionId() === id) setCurrentConnectionId(null);
+    markMqDisconnected(id);
   }
 }
 
@@ -50,15 +59,24 @@ export const mqModule: ModuleMeta = {
     loadConnections().map((c) => ({
       id: c.id,
       name: c.name,
-      status: c.id === getCurrentConnectionId() ? ('online' as const) : ('offline' as const),
+      // 状态点反映「实际已建立」的连接池（多连接可同时在线），不再受「当前连接」单点语义限制
+      status: isMqConnectedLocal(c.id) ? ('online' as const) : ('offline' as const),
       description: formatConnAddress(c.host, c.port)
     })),
   subscribeItems: (listener) => {
     const unsubConfig = subscribeConnections(listener);
     const unsubState = subscribeMqState(listener);
+    // 主进程连接池推送（建立 / 断开 / 服务端掉线）→ 同步本地镜像 → subscribeMqState 触发刷新
+    const unsubPush = window.yolen.onMqConnectedChanged((ids) => {
+      replaceMqConnectedIds(ids);
+    });
+    // 订阅即重拉一次：推送只在「本模块激活时」才收得到，停在别的模块期间发生的掉线
+    // 不会进镜像，切回来时状态点会是旧的（与 db / ssh 同一处理方式）
+    void refreshMqConnectedIds();
     return () => {
       unsubConfig();
       unsubState();
+      unsubPush();
     };
   },
   NewDialog: NewConnectionModal,

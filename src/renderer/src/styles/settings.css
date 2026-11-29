@@ -818,9 +818,12 @@
   flex-shrink: 0;
 }
 
-/* 卡片吃掉标题以下的全部剩余高度，内部清单滚动 */
+/* 卡片吃掉标题以下的剩余高度，内部清单滚动。
+   双列后行数减半：flex-grow 归 0，卡片高度改为跟随内容（否则清单一短，
+   底部就空出一大片，等于把右侧的空白搬到下方）。内容超出时 flex-shrink
+   仍会把卡片压回可用高度，滚动交给 .drvlist。 */
 .settings-section.drvlist-section .module-card {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
   margin-bottom: 0;
   display: flex;
@@ -999,13 +1002,27 @@
   background: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
-/* 分组（数据库 / 消息队列）：两类驱动不混排，组内仍按「可更新 → 已安装 → 未安装」 */
+/* 分组（数据库 / 消息队列）：两类驱动不混排，组内仍按「可更新 → 已安装 → 未安装」。
+   组内双列网格：清单每行只有 4 列信息，单列排下来卡片右侧会空掉近一半宽度。
+   auto-fill + minmax(460px)：窗口不够两列时自动塌回单列，不需要媒体查询。
+   460 是「保住两列」的下限，不是「一行舒服排开」的宽度（后者约 520 = 24 图标 +
+   118 名称 + 180 包名 + 110 状态 + 56 按钮 + 4×8 间距）。窄于 520 时包名列先收缩
+   （min-width 90px）补位，再不够由状态列换行兜住。下限不能抬高：滚动条常驻占位
+   吃掉约 16px，抬到 500 会让常见的 ~1040px 内容区直接掉回单列。 */
+.drvlist-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+  column-gap: 16px;
+  align-content: start;
+}
+
 .drvlist-group + .drvlist-group {
   margin-top: 4px;
 }
 
-/* 分组头：粘在滚动容器顶部，长清单滚到中段也知道当前是哪一类 */
+/* 分组头：粘在滚动容器顶部，长清单滚到中段也知道当前是哪一类；横跨整个网格行 */
 .drvlist-group-head {
+  grid-column: 1 / -1;
   position: sticky;
   top: 0;
   z-index: 1;
@@ -1035,17 +1052,16 @@
   color: var(--accent);
 }
 
-/* 清单行：横向表格化排版 —— logo | 名称 | 包名 | 版本状态 | 操作 */
+/* 清单行：横向表格化排版 —— logo | 名称 | 包名 | 版本状态 | 操作。
+   双列网格下每格自带下边线（同行两格等高，线自然对齐），不再用相邻兄弟选择器切线 */
 .drvlist-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 9px 4px;
+  gap: 8px;
+  padding: 8px 6px;
   border-radius: var(--radius-sm);
-}
-
-.drvlist-row + .drvlist-row {
-  border-top: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
+  min-width: 0;
 }
 
 .drvlist-row:hover {
@@ -1060,10 +1076,10 @@
   justify-content: center;
 }
 
-/* 驱动名（定宽对齐成列） */
+/* 驱动名（定宽对齐成列）：132px 给「ActiveMQ Artemis」留余量——该串在 Segoe UI 14px 下
+   约 117.4px，卡 118 会因字体微差溢出成省略号。名称必须完整，认不出是哪个驱动这行就白搭 */
 .drvlist-row-title {
-  flex-shrink: 0;
-  width: 120px;
+  flex: 0 0 132px;
   font-size: 14px;
   color: var(--fg-bright);
   overflow: hidden;
@@ -1071,10 +1087,11 @@
   white-space: nowrap;
 }
 
-/* 官方包名（定宽次级列，等宽字体；超长包名截断，title 悬停看全名） */
+/* 官方包名（次级列，等宽字体）：180px 装得下最长的 @influxdata/influxdb-client（27 字符）。
+   窄格时这一列先缩（min-width 90px 保底），实在放不下才走 ellipsis + title 悬停 */
 .drvlist-row-pkg {
-  flex-shrink: 0;
-  width: 190px;
+  flex: 0 1 180px;
+  min-width: 90px;
   font-size: 11px;
   font-family: var(--font-mono);
   color: var(--fg-dim);
@@ -1083,10 +1100,12 @@
   white-space: nowrap;
 }
 
-/* 版本状态列（占满剩余宽度）：可更新高亮 / 最新中性 / 未安装与错误着色 */
+/* 版本状态列（占满剩余宽度）：可更新高亮 / 最新中性 / 未安装与错误着色。
+   min-width 90 是有意设的：带「更新」按钮的行空间不够时，先逼包名列收缩（它可缩到 90），
+   而不是把状态列压成窄条——否则「6.10.0 / 最新 / 官方 26.0.0」会被压成三行 */
 .drvlist-row-status {
   flex: 1;
-  min-width: 0;
+  min-width: 90px;
   font-size: 12px;
   color: var(--fg-dim);
   display: flex;
@@ -1111,6 +1130,16 @@
 .drvlist-row-status.is-error {
   color: var(--danger);
   word-break: break-all;
+}
+
+/* 「最新」短标记：版本文案压成纯数字后用它补回语义（与 .drvlist-source-tag 同一 pill 风格） */
+.drvlist-latest-tag {
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--success-strong, var(--success));
+  background: color-mix(in srgb, var(--success) 14%, transparent);
 }
 
 /* 「官方已发布更高 major」与行内操作失败的附加说明（同行小字） */

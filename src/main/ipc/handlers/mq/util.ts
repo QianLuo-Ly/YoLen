@@ -15,6 +15,7 @@ import {
   type MqExchangeType,
   type MqKind,
   type MqMessage,
+  type MqMetricsGroup,
   type MqOffsetResetMode
 } from '@shared/types';
 
@@ -96,10 +97,24 @@ export interface MqDriver {
     mode: MqOffsetResetMode,
     offset?: number
   ) => Promise<number>;
+  /**
+   * 采集监控指标（按类型能力差异极大，未实现 = 该类型取不到指标）。
+   * 实现方应尽量多给，取不到的字段省略而不是伪造 0——「没有数据」和「数量为零」必须能区分。
+   */
+  metrics?: () => Promise<MqMetricsGroup[]>;
 }
 
 /** 活跃连接池：id → 连接（主进程常驻，按配置 id 管理） */
 export const connections = new Map<string, MqDriver>();
+
+/**
+ * 广播 MQ 连接池变化（建立 / 断开 / 掉线后调用；负载为当前在线连接 id 列表）。
+ * 多连接可同时在线：渲染层侧栏状态点与面板「已连接」状态据此镜像连接池
+ * （对齐 db / ssh 模块的 CONNECTED_CHANGED 模式，取代「单当前连接」语义）。
+ */
+export function broadcastMqConnectedIds(): void {
+  broadcastToAll(IpcChannels.MQ_CONNECTED_CHANGED, [...connections.keys()]);
+}
 
 /**
  * 连接 id → 类型（friendlyMqError 按类型给差异化提示用）。
@@ -115,6 +130,11 @@ export function registerConnectionKind(id: string, kind: MqKind): void {
 
 export function unregisterConnectionKind(id: string): void {
   connectionKinds.delete(id);
+}
+
+/** 取连接类型（指标面板按类型给能力说明用；未登记返回 undefined） */
+export function connectionKindOf(id: string): MqKind | undefined {
+  return connectionKinds.get(id);
 }
 
 /**
@@ -180,6 +200,8 @@ export function handleMqClosed(id: string, name?: string): void {
     type: 'closed',
     time: Date.now()
   } satisfies MqEvent);
+  // 连接池变化另发一条（渲染层据此镜像在线集合，不必自行推断 closed 事件的归属）
+  broadcastMqConnectedIds();
   console.error(`[mq] 连接已断开（${name ?? id}），已从连接池移除`);
 }
 

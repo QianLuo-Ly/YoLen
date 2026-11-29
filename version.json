@@ -1,6 +1,6 @@
 {
-  "version": "1.9.5",
-  "notes": "新增自动更新：启动自动检查新版本并后台下载、静默安装，升级无需点击且保留原安装目录；修复「更新日志」页摘要块与换行渲染异常；修复静默安装时含空格的安装目录被写错",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.5/YoLen-1.9.5-setup.exe",
-  "sha512": "3aQwyIBCf6hQyLXgZl33/wEEDmmLydYD64ezByvaN54CIMdZtzbBsLb3QoTSGkz2HIE7D3gALTFmZ0tZ+cOIow=="
+  "version": "1.9.6",
+  "notes": "新增消息队列监控指标面板（按各 broker 能力展示对象数量、消息吞吐与资源水位），MQ 多连接可同时在线并在侧栏实时显示状态，SFTP 上传/下载支持随时取消并清理残留；同时完善监控能力说明与面板连接状态同步",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.6/YoLen-1.9.6-setup.exe",
+  "sha512": "z48O1/wTp47/lPZIXJt/3QBfeg5jNZ5TongtIB53a31kXE0auTqd23X6AwaAIn/zfbGET5oCL8Yaxpnxb4ijEg=="
 }

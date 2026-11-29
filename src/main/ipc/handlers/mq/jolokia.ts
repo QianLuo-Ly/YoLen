@@ -1,8 +1,20 @@
-import type { MqDestination } from '@shared/types';
+import type { MqDestination, MqMetricsGroup } from '@shared/types';
 import { IpcError } from '@shared/ipcError';
 import { mapWithLimit, messageOf } from '@shared/utils';
 import { proxyFetch } from '../../../proxy';
 import { tlsDispatcher, type ResolvedTlsOptions } from '../../security/tls';
+import {
+  compactGroups,
+  formatBytes,
+  formatCount,
+  formatPercent,
+  formatUptime,
+  metric,
+  numOf,
+  strOf,
+  uptimeSeconds,
+  usageTone
+} from './metrics';
 
 /** Artemis 临时 topic 订阅队列名（UUID）：订阅断开即删，列表无意义，须过滤 */
 const AMQ_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -520,4 +532,294 @@ export async function jolokiaExecOnce(
     `${label}:${opLabel}=Jolokia status=${status}${cleaned ? `：${cleaned}` : ''}（${raw}）`
   );
   return false;
+}
+
+// ── broker 级监控指标（Jolokia read） ────────────────────────────────
+// Artemis 与 Classic 的 broker mbean 属性名不同，这里按端点顺序分别尝试：
+// Artemis 的 /console/jolokia、/jolokia 在前，Classic 的 /api/jolokia、/hawtio/jolokia 在后。
+// 读属性时显式给 attribute 列表——不带列表会返回 broker 的全部属性（含大量无关项）。
+
+/** Artemis broker mbean 关注属性（缺失的字段自动跳过，不同版本有增删） */
+const ARTEMIS_BROKER_ATTRS = [
+  'Version',
+  'NodeID',
+  'Uptime',
+  'JournalType',
+  'ConnectionCount',
+  'TotalConnectionCount',
+  'TotalConsumerCount',
+  'TotalProducerCount',
+  'TotalMessageCount',
+  'TotalMessagesAdded',
+  'TotalMessagesAcknowledged',
+  'TotalMessagesExpired',
+  'AddressMemoryUsage',
+  'AddressMemoryUsagePercentage'
+];
+
+/** ActiveMQ Classic broker mbean 关注属性 */
+const CLASSIC_BROKER_ATTRS = [
+  'BrokerVersion',
+  'BrokerId',
+  'Uptime',
+  'ConnectionCount',
+  'ConsumerCount',
+  'ProducerCount',
+  'TotalEnqueueCount',
+  'TotalDequeueCount',
+  'MemoryPercentUsage',
+  'StorePercentUsage',
+  'TempPercentUsage'
+];
+
+/**
+ * Artemis 与 Classic 的 broker mbean `Uptime` 都是毫秒（实现均为
+ * System.currentTimeMillis() - startTime），换算逻辑统一在 metrics.uptimeSeconds
+ * （RabbitMQ 的 /api/nodes 同口径，别再各处重写）。
+ */
+/** Artemis broker 属性 → 指标分组 */
+function artemisGroups(value: Record<string, unknown> | undefined): MqMetricsGroup[] {
+  if (!value) return [];
+  const memPct = numOf(value, 'AddressMemoryUsagePercentage');
+  return [
+    {
+      title: '概览',
+      metrics: [
+        metric('版本', strOf(value, 'Version') ?? '—'),
+        metric('节点 ID', strOf(value, 'NodeID') ?? '—'),
+        metric('日志类型', strOf(value, 'JournalType') ?? '—'),
+        metric('运行时长', formatUptime(uptimeSeconds(numOf(value, 'Uptime'))))
+      ]
+    },
+    {
+      title: '连接与端点',
+      metrics: [
+        metric('当前连接', formatCount(numOf(value, 'ConnectionCount'))),
+        metric('累计连接', formatCount(numOf(value, 'TotalConnectionCount'))),
+        metric('消费者', formatCount(numOf(value, 'TotalConsumerCount'))),
+        metric('生产者', formatCount(numOf(value, 'TotalProducerCount')))
+      ]
+    },
+    {
+      title: '消息',
+      metrics: [
+        metric('当前消息', formatCount(numOf(value, 'TotalMessageCount')), {
+          hint: 'broker 内全部地址的消息总数'
+        }),
+        metric('累计入队', formatCount(numOf(value, 'TotalMessagesAdded'))),
+        metric('累计出队', formatCount(numOf(value, 'TotalMessagesAcknowledged'))),
+        metric('累计过期', formatCount(numOf(value, 'TotalMessagesExpired')), {
+          hint: '因过期被丢弃的消息（持续增长请检查消息 TTL）'
+        })
+      ]
+    },
+    {
+      title: '资源',
+      metrics: [
+        metric('地址内存', formatBytes(numOf(value, 'AddressMemoryUsage'))),
+        metric('内存占用', formatPercent(memPct), { tone: usageTone(memPct) })
+      ]
+    }
+  ];
+}
+
+/** Classic broker 属性 → 指标分组 */
+function classicGroups(value: Record<string, unknown> | undefined): MqMetricsGroup[] {
+  if (!value) return [];
+  const memPct = numOf(value, 'MemoryPercentUsage');
+  const storePct = numOf(value, 'StorePercentUsage');
+  const tempPct = numOf(value, 'TempPercentUsage');
+  return [
+    {
+      title: '概览',
+      metrics: [
+        metric('版本', strOf(value, 'BrokerVersion') ?? '—'),
+        metric('Broker ID', strOf(value, 'BrokerId') ?? '—'),
+        metric('运行时长', formatUptime(uptimeSeconds(numOf(value, 'Uptime'))))
+      ]
+    },
+    {
+      title: '连接与端点',
+      metrics: [
+        metric('当前连接', formatCount(numOf(value, 'ConnectionCount'))),
+        metric('消费者', formatCount(numOf(value, 'ConsumerCount'))),
+        metric('生产者', formatCount(numOf(value, 'ProducerCount')))
+      ]
+    },
+    {
+      title: '消息',
+      metrics: [
+        metric('累计入队', formatCount(numOf(value, 'TotalEnqueueCount'))),
+        metric('累计出队', formatCount(numOf(value, 'TotalDequeueCount')))
+      ]
+    },
+    {
+      title: '资源',
+      metrics: [
+        metric('内存占用', formatPercent(memPct), { tone: usageTone(memPct) }),
+        metric('存储占用', formatPercent(storePct), { tone: usageTone(storePct) }),
+        metric('临时存储', formatPercent(tempPct), { tone: usageTone(tempPct) })
+      ]
+    }
+  ];
+}
+
+/**
+ * read 结果形态归一。
+ *
+ * Jolokia 对**通配** mbean（`broker="*"`）返回 `{ "<对象名>": { 属性… } }` 的映射，
+ * 而非直接返回属性对象；单 broker 命中时两种形态都可能出现（doProbe 的
+ * collectJolokiaValue 同样是双形态兼容）。这里取「属性最齐全的第一条」：
+ * 多 broker 集群取首个节点展示，比整块显示「—」有用。
+ */
+export function unwrapMbeanValue(
+  value: unknown,
+  attrs: string[]
+): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const flat = value as Record<string, unknown>;
+  // 形态一：直接是属性对象（至少命中一个关注属性）
+  if (attrs.some((a) => a in flat)) return flat;
+  // 形态二：{ mbean 名: 属性对象 } 映射
+  let best: Record<string, unknown> | undefined;
+  let bestHit = 0;
+  for (const v of Object.values(flat)) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    const hit = attrs.filter((a) => a in (v as Record<string, unknown>)).length;
+    if (hit > bestHit) {
+      best = v as Record<string, unknown>;
+      bestHit = hit;
+    }
+  }
+  return best;
+}
+
+/** 指标采集候选端点（Artemis / Classic 的 mbean 与属性表不同，靠端点 + mbean 区分） */
+interface BrokerMetricCandidate {
+  endpoint: string;
+  mbean: string;
+  attrs: string[];
+  groups: (v: Record<string, unknown> | undefined) => MqMetricsGroup[];
+}
+
+/**
+ * 按管理端点缓存「上次命中的候选」（key = scheme://host:port + 自定义路径）。
+ *
+ * 没有缓存时每次刷新都要从 /console/jolokia 起串行试，每个候选 1.2s 超时——
+ * 探测失败的类型（如 Classic 部署在 /api/jolokia）每次刷新固定等 2.4s 才出结果。
+ * 命中过的端点一定是这个 broker 的答案，优先试它；一旦失败立即回落到全量探测，
+ * 因此 broker 换成另一种实现（或改了路径）不会把缓存变成永久性错误。
+ */
+const metricCandidateCache = new Map<string, BrokerMetricCandidate>();
+/** 缓存条目上限：按 host:port 唯一，几十条足够覆盖真实使用，超出按插入序淘汰 */
+const METRIC_CACHE_MAX = 32;
+
+/** 把命中候选记入缓存（LRU：重插到末尾，超上限删最旧） */
+function rememberMetricCandidate(key: string, candidate: BrokerMetricCandidate): void {
+  metricCandidateCache.delete(key);
+  metricCandidateCache.set(key, candidate);
+  while (metricCandidateCache.size > METRIC_CACHE_MAX) {
+    const oldest = metricCandidateCache.keys().next();
+    if (oldest.done) break;
+    metricCandidateCache.delete(oldest.value);
+  }
+}
+
+/** 构造候选端点表（自定义路径只有一条端点，两种 broker 实现共用该路径） */
+function brokerMetricCandidates(base: string, customPath?: string): BrokerMetricCandidate[] {
+  if (customPath) {
+    return [
+      {
+        endpoint: `${base}${customPath}`,
+        mbean: 'org.apache.activemq.artemis:broker="*"',
+        attrs: ARTEMIS_BROKER_ATTRS,
+        groups: artemisGroups
+      },
+      {
+        endpoint: `${base}${customPath}`,
+        mbean: 'org.apache.activemq:type=Broker,brokerName=*',
+        attrs: CLASSIC_BROKER_ATTRS,
+        groups: classicGroups
+      }
+    ];
+  }
+  return [
+    {
+      endpoint: `${base}/console/jolokia`,
+      mbean: 'org.apache.activemq.artemis:broker="*"',
+      attrs: ARTEMIS_BROKER_ATTRS,
+      groups: artemisGroups
+    },
+    {
+      endpoint: `${base}/jolokia`,
+      mbean: 'org.apache.activemq.artemis:broker="*"',
+      attrs: ARTEMIS_BROKER_ATTRS,
+      groups: artemisGroups
+    },
+    {
+      endpoint: `${base}/api/jolokia`,
+      mbean: 'org.apache.activemq:type=Broker,brokerName=*',
+      attrs: CLASSIC_BROKER_ATTRS,
+      groups: classicGroups
+    },
+    {
+      endpoint: `${base}/hawtio/jolokia`,
+      mbean: 'org.apache.activemq:type=Broker,brokerName=*',
+      attrs: CLASSIC_BROKER_ATTRS,
+      groups: classicGroups
+    }
+  ];
+}
+
+/**
+ * 采集 ActiveMQ broker 指标（Artemis 优先，未命中回落 Classic）。
+ * 与管理 API 探测共用同一套端点约定与认证；探测全部失败时抛出最后一次错误原因。
+ */
+export async function jolokiaBrokerMetrics(
+  host: string,
+  port: number,
+  auth: JolokiaAuth,
+  customPath?: string,
+  adminSsl?: boolean
+): Promise<MqMetricsGroup[]> {
+  const base = `${adminSsl ? 'https' : 'http'}://${host}:${port}`;
+  const cacheKey = `${base}${customPath ?? ''}`;
+  const all = brokerMetricCandidates(base, customPath);
+  const cached = metricCandidateCache.get(cacheKey);
+  // 已确认端点优先；其余候选按原顺序兜底（缓存失效时行为与未缓存时完全一致）
+  const candidates = cached
+    ? [cached, ...all.filter((c) => c.endpoint !== cached.endpoint || c.mbean !== cached.mbean)]
+    : all;
+
+  const failures: string[] = [];
+  for (const candidate of candidates) {
+    try {
+      const payload = await jolokiaRequest(
+        candidate.endpoint,
+        { type: 'read', mbean: candidate.mbean, attribute: candidate.attrs },
+        auth,
+        1_200
+      );
+      const status = Number(payload?.status);
+      if (status >= 400 || typeof payload?.error === 'string') {
+        const jError = typeof payload?.error === 'string' ? payload.error : '';
+        failures.push(`${candidate.endpoint}: ${cleanJolokiaError(jError) || `status=${status}`}`);
+        continue;
+      }
+      const value = unwrapMbeanValue(payload?.value, candidate.attrs);
+      // 用 compactGroups 判定命中：属性全为空（端点对但不是这个 broker 实现）时
+      // 必须继续尝试下一候选，而不是返回一屏「—」把 Classic 的兜底机会吞掉
+      const groups = compactGroups(candidate.groups(value));
+      if (groups.length > 0) {
+        rememberMetricCandidate(cacheKey, candidate);
+        return groups;
+      }
+      failures.push(`${candidate.endpoint}: 返回属性不匹配`);
+    } catch (error) {
+      failures.push(`${candidate.endpoint}: ${messageOf(error)}`);
+    }
+  }
+  throw new Error(
+    `无法读取 broker 指标：${failures[failures.length - 1] ?? '未探测到可用的管理 API（请检查管理端口与 Jolokia 路径）'}`
+  );
 }

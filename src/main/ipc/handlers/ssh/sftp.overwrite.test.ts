@@ -11,7 +11,17 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('./runtime', () => ({
   reportProgress: () => {},
   withTimeout: (fn: (notify: () => void) => unknown) => fn(() => {}),
-  notifyActivity: () => {}
+  notifyActivity: () => {},
+  // 取消通道：本文件只验证覆盖回滚，取消登记用空实现；取消语义由 runtime 的单测覆盖
+  registerTransferCancel: () => () => {},
+  isTransferCancelled: (error: unknown) =>
+    error instanceof Error && error.name === 'TransferCancelledError',
+  TransferCancelledError: class TransferCancelledError extends Error {
+    constructor(what: string) {
+      super(`${what} 已取消`);
+      this.name = 'TransferCancelledError';
+    }
+  }
 }));
 vi.mock('electron', () => ({ dialog: {} }));
 

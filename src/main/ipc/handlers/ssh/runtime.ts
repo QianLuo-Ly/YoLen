@@ -168,3 +168,67 @@ export function reportProgress(
   progressLastEmitAt.set(connId, now);
   emit(target, connId, 'sftp-progress', JSON.stringify(progress));
 }
+
+// ── SFTP 传输取消 ────────────────────────────────────────────────────
+
+/**
+ * 传输取消错误：与真实 IO 失败区分开。
+ * 取消不是失败——调用方据此返回「已取消」而不是红色错误提示（也不该计入 failed 清单）。
+ */
+export class TransferCancelledError extends Error {
+  constructor(what: string) {
+    super(`${what} 已取消`);
+    this.name = 'TransferCancelledError';
+  }
+}
+
+/** 判定是否为用户主动取消（跨模块共用，避免各处字符串比较） */
+export function isTransferCancelled(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TransferCancelledError';
+}
+
+/**
+ * 进行中的 SFTP 传输取消器（connId → 取消器集合）。
+ *
+ * 一个连接可能同时存在**多个**取消器：批次级（上传多文件时，文件之间的收尾间隙也要能取消）
+ * 与单次传输级（正在跑的 fastPut/fastGet，取消要立刻中断等待）。此前是单槽，后登记的覆盖
+ * 先登记的，导致「点取消恰好落在两个文件之间」时没有任何取消器可命中，取消静默失效。
+ * 集合语义让两者共存：请求取消时全部触发，任一环节都不会漏。
+ */
+const transferCancels = new Map<string, Set<() => void>>();
+
+/** 登记传输取消器，返回注销函数（传输结束必须调用，否则残留的旧回调会取消后续传输） */
+export function registerTransferCancel(connId: string, cancel: () => void): () => void {
+  let set = transferCancels.get(connId);
+  if (!set) {
+    set = new Set();
+    transferCancels.set(connId, set);
+  }
+  set.add(cancel);
+  return () => {
+    const current = transferCancels.get(connId);
+    if (!current) return;
+    current.delete(cancel);
+    if (current.size === 0) transferCancels.delete(connId);
+  };
+}
+
+/** 请求取消该连接上的全部进行中传输；返回 false 表示没有可取消的传输（幂等） */
+export function requestTransferCancel(connId: string): boolean {
+  const set = transferCancels.get(connId);
+  if (!set || set.size === 0) return false;
+  // 取副本迭代：取消器自身可能在收尾里注销自己
+  for (const cancel of [...set]) {
+    try {
+      cancel();
+    } catch {
+      // 单个取消器抛错不能阻断其余取消器（否则一处异常就让「取消」整体失效）
+    }
+  }
+  return true;
+}
+
+/** 清空某连接的取消登记（连接销毁时兜底，防旧回调在重建连接后误取消） */
+export function forgetTransferCancel(connId: string): void {
+  transferCancels.delete(connId);
+}

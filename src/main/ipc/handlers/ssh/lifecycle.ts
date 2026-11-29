@@ -10,6 +10,7 @@ import {
   broadcastConnectedIds,
   emit,
   forgetProgressStamp,
+  forgetTransferCancel,
   getActive,
   hasConnection,
   registerActive,
@@ -68,6 +69,8 @@ export function destroyConnection(connId: string): void {
   }
   unregisterActive(connId);
   forgetProgressStamp(connId);
+  // 传输取消器同属连接级状态：连接的通道已关闭，残留回调不能再留着取消下一条连接
+  forgetTransferCancel(connId);
 }
 
 /**
@@ -185,6 +188,7 @@ export function attachConnection(
     if (getActive(connId)?.client !== client) return;
     unregisterActive(connId);
     forgetProgressStamp(connId);
+    forgetTransferCancel(connId);
     // shell / sftp 随底层连接一起失效：摘除引用，避免后续操作写到已死通道上
     entry.shell?.removeAllListeners();
     entry.shell = undefined;

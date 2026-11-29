@@ -44,6 +44,8 @@ export function SftpPanel({ connId }: Props) {
   const [error, setError] = useState<string | null>(null);
   // SFTP 传输进度（上传/下载中由主进程按块推送）
   const [progress, setProgress] = useState<SftpProgress | null>(null);
+  // 用户是否已请求取消当前传输（run() 收尾时据此给中性提示，而不是「上传完成」）
+  const cancelRequestedRef = useRef(false);
   // 删除确认目标（sandbox 渲染层无 window.confirm）
   const [deleteTarget, setDeleteTarget] = useState<SftpItem | null>(null);
   // 新建目录弹窗（sandbox 渲染层无 window.prompt）
@@ -137,6 +139,11 @@ export function SftpPanel({ connId }: Props) {
       setError(messageOf(e));
       return false;
     } finally {
+      // 取消提示只在这里给一次：上传/下载成功分支都返回 false，不会叠加「完成」提示
+      if (cancelRequestedRef.current) {
+        cancelRequestedRef.current = false;
+        showToast('已取消传输');
+      }
       setBusy(false);
       setProgress(null);
     }
@@ -159,7 +166,17 @@ export function SftpPanel({ connId }: Props) {
     run(async () => {
       const res = await window.yolen.sftpUpload(connId, path);
       if (!res.ok) throw new Error(res.error ?? '上传失败');
-      const { uploaded = 0, failed = [] } = res.data ?? { uploaded: 0, failed: [] };
+      const {
+        uploaded = 0,
+        failed = [],
+        cancelled
+      } = res.data ?? {
+        uploaded: 0,
+        failed: [],
+        cancelled: false
+      };
+      // 用户取消：已完成的文件保留，剩余不再尝试（提示由 run() 统一给）
+      if (cancelled) return false;
       // 逐文件容错：部分失败时给出清单（整批 toast 由 run 统一展示，这里覆盖为更精确的信息）
       if (failed.length > 0) {
         showToast(
@@ -174,6 +191,24 @@ export function SftpPanel({ connId }: Props) {
       // uploaded=0：用户取消了文件选择，或在同名覆盖确认里选了「取消」——不提示成功
       return uploaded > 0;
     }, '上传完成');
+
+  /** 取消进行中的传输：ssh2 无中止接口，主进程通过关闭 SFTP 通道实现（半截文件会清理） */
+  const handleCancelTransfer = async () => {
+    // 连点防重入：主进程注销取消器是即时的，第二次请求必然返回 false，
+    // 若照常处理会把 ref 复位并弹「没有进行中的传输」，把第一次真实取消的提示吃掉
+    if (cancelRequestedRef.current) return;
+    cancelRequestedRef.current = true;
+    try {
+      const cancelled = await window.yolen.sftpCancel(connId);
+      if (!cancelled) {
+        cancelRequestedRef.current = false;
+        showToast('没有进行中的传输');
+      }
+    } catch (e) {
+      cancelRequestedRef.current = false;
+      showToast(messageOf(e), 'error');
+    }
+  };
 
   const handleDownload = (item: SftpItem) =>
     run(async () => {
@@ -364,14 +399,23 @@ export function SftpPanel({ connId }: Props) {
 
       {error && <div className="db-error">{error}</div>}
 
-      {/* 传输进度条：busy 期间主进程按块推送进度事件 */}
+      {/* 传输进度条：busy 期间主进程按块推送进度事件；右侧可取消 */}
       {progress && (
         <div className="sftp-progress">
-          <div className="sftp-progress-label">
-            {progress.kind === 'upload' ? '上传' : '下载'} {progress.fileName}
-            {progress.total > 0
-              ? ` ${Math.min(100, Math.round((progress.transferred / progress.total) * 100))}%`
-              : ' …'}
+          <div className="sftp-progress-head">
+            <div className="sftp-progress-label">
+              {progress.kind === 'upload' ? '上传' : '下载'} {progress.fileName}
+              {progress.total > 0
+                ? ` ${Math.min(100, Math.round((progress.transferred / progress.total) * 100))}%`
+                : ' …'}
+            </div>
+            <button
+              className="sftp-transfer-cancel"
+              title="取消传输（未完成的文件会被丢弃，已完成的保留）"
+              onClick={() => void handleCancelTransfer()}
+            >
+              取消
+            </button>
           </div>
           <div className="sftp-progress-track">
             <div

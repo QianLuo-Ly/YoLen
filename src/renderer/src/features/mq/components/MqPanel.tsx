@@ -2,19 +2,26 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MqConnectionConfig, MqDestination, MqMessage } from '@shared/types';
 import { mqKindMeta } from '@shared/types';
 import { detectJsonFormat } from '@shared/utils';
-import { getCurrentConnectionId, setCurrentConnectionId } from '../store';
+import {
+  beginMqDisconnect,
+  isMqConnectedLocal,
+  markMqConnected,
+  markMqDisconnected,
+  subscribeMqState
+} from '../store';
 import { showToast } from '@/utils/toast';
 import { copyText } from '@/utils/clipboard';
 import { formatDateTime } from '@/utils/format';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import { MqBrandIcon } from '@/components/ui/brand/MqBrandIcon';
-import { GroupIcon, MqIcon } from '@/components/icons';
+import { GaugeIcon, GroupIcon, MqIcon } from '@/components/icons';
 import { MqDestList } from './MqDestList';
 import { MqSendForm } from './MqSendForm';
 import { MqBindingsPanel } from './MqBindingsPanel';
 import { MqCreateDestModals } from './MqCreateDestModals';
 import { MqConsumerGroups } from './MqConsumerGroups';
+import { MqMetricsView } from './MqMetricsView';
 import { MqMessageBody } from './MqMessageBody';
 import { formatMessageBody } from './mqFormat';
 import { messageOf } from '@shared/utils';
@@ -29,7 +36,9 @@ const MQ_MESSAGES_MAX = 1000;
 /** 消息队列面板：目的地列表 + 消息收发（单页，无多标签） */
 export function MqPanel({ connection }: Props) {
   const meta = mqKindMeta(connection.kind);
-  const [connected, setConnected] = useState(false);
+  // 连接状态取本地连接池镜像（与侧栏状态点同源，多连接可同时在线）。
+  // 面板以连接 id 作 key，切换连接即重新挂载，惰性初值足以反映进入时的真实状态。
+  const [connected, setConnected] = useState(() => isMqConnectedLocal(connection.id));
   const [connecting, setConnecting] = useState(false);
   const [destinations, setDestinations] = useState<MqDestination[]>([]);
   const [listError, setListError] = useState<string | null>(null);
@@ -65,36 +74,46 @@ export function MqPanel({ connection }: Props) {
     type: 'queue' | 'exchange';
     name: string;
   } | null>(null);
-  // 视图切换（仅 Kafka 展示）：消息收发 / 消费组
-  const [view, setView] = useState<'messages' | 'consumers'>('messages');
+  // 视图切换：消息收发 / 消费组（仅 Kafka）/ 监控指标
+  const [view, setView] = useState<'messages' | 'consumers' | 'metrics'>('messages');
 
-  /** 进入面板时仅同步已有连接状态，不自动发起连接：需用户手动点击「连接」按钮（避免误连/无效探测） */
+  // 连接状态以主进程连接池镜像为准：面板自己的「连接/断开」与外部断开（侧栏右键断开、
+  // 另一个窗口断开、服务端掉线）都收敛到同一处刷新，避免侧栏已显示离线、面板仍停在
+  // 「已连接」并允许发送（实际请求必然报「连接未建立」）
   useEffect(() => {
-    let cancelled = false;
-    // 若该连接在主进程已建立（如先前手动连接过），进入时直接显示已连接；否则停在未连接态等用户操作
-    void window.yolen.isMqConnected(connection.id).then((is) => {
-      if (cancelled || !is) return;
-      setConnected(true);
-      setCurrentConnectionId(connection.id);
+    /** 回到未连接态；message 为 null 表示主动断开（不提示错误） */
+    const applyDisconnected = (message: string | null): void => {
+      setConnected(false);
+      setConnecting(false);
+      setDestinations([]);
+      setMessages([]);
+      setSelected(null);
+      setView('messages');
+      setListError(message);
+    };
+    // 掉线的 UI 收尾统一交给下面的连接池订阅：markMqDisconnected 自己就会派发状态事件，
+    // 两处都写文案会互相覆盖（closed 的具体文案被通用文案顶掉）
+    const unsubEvent = window.yolen.onMqEvent((event) => {
+      if (event?.type !== 'closed' || event.connectionId !== connection.id) return;
+      markMqDisconnected(connection.id);
+    });
+    // 连接池镜像变化（含面板之外的断开路径）：只要不在池里就同步回未连接态。
+    // 「是否用户主动断开」由 store 的意图标记随事件下发——不能在面板里用 ref 判断：
+    // 侧栏右键断开走的是另一条调用栈，面板的 ref 拿不到那个意图
+    const unsubState = subscribeMqState((change) => {
+      if (change.id !== connection.id) return;
+      if (isMqConnectedLocal(connection.id)) {
+        setConnected(true);
+        return;
+      }
+      applyDisconnected(
+        change.intentional ? null : '连接已断开（服务端关闭或心跳超时），请重新连接'
+      );
     });
     return () => {
-      cancelled = true;
+      unsubEvent();
+      unsubState();
     };
-  }, [connection.id]);
-
-  // 订阅主进程断线推送：服务端关闭/心跳超时后连接已死，同步刷新 UI（此前“假活”导致发送无反应）
-  useEffect(() => {
-    return window.yolen.onMqEvent((event) => {
-      if (event?.type === 'closed' && event.connectionId === connection.id) {
-        setConnected(false);
-        setConnecting(false);
-        setDestinations([]);
-        setSelected(null);
-        setView('messages');
-        setListError('连接已断开（服务端关闭/心跳超时），请重新连接');
-        if (getCurrentConnectionId() === connection.id) setCurrentConnectionId(null);
-      }
-    });
   }, [connection.id]);
 
   const loadDestinations = useCallback(async () => {
@@ -330,17 +349,17 @@ export function MqPanel({ connection }: Props) {
   };
 
   const handleDisconnect = async () => {
+    // 先登记主动断开意图（同步）：主进程的池变化广播可能早于 disconnectMq 的 reply
+    beginMqDisconnect(connection.id);
     try {
       await window.yolen.disconnectMq(connection.id);
     } finally {
-      // 连接已不成立，无论 IPC 是否报错都回到未连接态（避免残留「已连接」假象）。
-      // 全局「当前连接」标记仅当确实属于本连接时才清——可能属于其他已连接配置
-      // （本面板未连接时点断开，不能误清别人的标记；与上方 closed 事件处理同口径）
+      // 连接已不成立，无论 IPC 是否报错都回到未连接态（避免残留「已连接」假象）
       setConnected(false);
       setDestinations([]);
       setMessages([]);
       setView('messages');
-      if (getCurrentConnectionId() === connection.id) setCurrentConnectionId(null);
+      markMqDisconnected(connection.id);
     }
   };
 
@@ -352,7 +371,7 @@ export function MqPanel({ connection }: Props) {
       const res = await window.yolen.connectMq(connection);
       if (res.ok) {
         setConnected(true);
-        setCurrentConnectionId(connection.id);
+        markMqConnected(connection.id);
         // 目的地列表由 useEffect([connected]) 统一加载，这里不再重复请求（此前多发一次）
       } else {
         setListError(`连接失败：${res.error ?? '未知错误'}`);
@@ -393,8 +412,8 @@ export function MqPanel({ connection }: Props) {
       {connecting && <div className="db-error info">正在连接 {connection.name}…</div>}
       {listError && <div className="db-error">{listError}</div>}
 
-      {/* 视图切换（仅 Kafka 展示：消息收发 / 消费组） */}
-      {connected && connection.kind === 'kafka' && (
+      {/* 视图切换：消息收发 / 消费组（仅 Kafka）/ 监控指标（各类型按能力降级） */}
+      {connected && (
         <div className="mq-view-switch">
           <button
             className={view === 'messages' ? 'active' : ''}
@@ -403,12 +422,18 @@ export function MqPanel({ connection }: Props) {
             <MqIcon size={14} />
             消息
           </button>
-          <button
-            className={view === 'consumers' ? 'active' : ''}
-            onClick={() => setView('consumers')}
-          >
-            <GroupIcon size={14} />
-            消费组
+          {connection.kind === 'kafka' && (
+            <button
+              className={view === 'consumers' ? 'active' : ''}
+              onClick={() => setView('consumers')}
+            >
+              <GroupIcon size={14} />
+              消费组
+            </button>
+          )}
+          <button className={view === 'metrics' ? 'active' : ''} onClick={() => setView('metrics')}>
+            <GaugeIcon size={14} />
+            监控
           </button>
         </div>
       )}
@@ -444,6 +469,9 @@ export function MqPanel({ connection }: Props) {
       {connected && view === 'consumers' && connection.kind === 'kafka' && (
         <MqConsumerGroups connectionId={connection.id} />
       )}
+
+      {/* 监控指标视图（各类型按 broker 能力降级，说明见 note） */}
+      {connected && view === 'metrics' && <MqMetricsView connectionId={connection.id} />}
 
       {/* 消息区 */}
       {connected && view === 'messages' && (

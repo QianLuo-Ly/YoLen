@@ -7,7 +7,7 @@ import {
   TAIL_QUIET_WINDOW_MS,
   type MqDriver
 } from './util';
-import { probeJolokia, type AmqBrokerType } from './jolokia';
+import { jolokiaBrokerMetrics, probeJolokia, type AmqBrokerType } from './jolokia';
 import {
   jolokiaAuth,
   jolokiaCreateQueue,
@@ -259,6 +259,20 @@ export async function connectActiveMq(
         destinations: [],
         error: `STOMP 无法列出队列，请直接输入队列名进行收发（管理 API 探测失败：${probe.reason}）`
       };
+    },
+    async metrics() {
+      // STOMP 协议没有任何指标能力：只能走 Jolokia（与管理 API 列表同一条链路）
+      const adminPort = cfg.adminPort;
+      if (!adminPort || adminPort <= 0) {
+        throw new Error('未配置管理端口（Jolokia）：STOMP 协议本身不提供 broker 指标，请先在连接配置中填写管理端口');
+      }
+      const adminPath = cfg.adminPath?.trim();
+      const customPath = adminPath
+        ? adminPath.startsWith('/')
+          ? adminPath
+          : `/${adminPath}`
+        : undefined;
+      return jolokiaBrokerMetrics(cfg.host, adminPort, jolokiaAuth(cfg), customPath, cfg.adminSsl);
     },
     async tail(destination, count, destType?) {
       // Artemis 的 unacked 消息只在会话（连接）关闭时 requeue（NACK 不触发 requeue，已实测）：

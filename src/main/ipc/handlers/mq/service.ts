@@ -2,6 +2,7 @@ import type { WebContents } from 'electron';
 import type { MqConnectResult, MqConnectionConfig } from '@shared/types';
 import {
   bindConnectionOwner,
+  broadcastMqConnectedIds,
   connections,
   friendlyMqError,
   handleMqClosed,
@@ -90,6 +91,8 @@ export async function connectMq(
         connections.set(cfg.id, driver);
         // 操作期错误映射依赖 kind：建连成功即登记（断开/断线/失败三处都有对应清理）
         registerConnectionKind(cfg.id, cfg.kind);
+        // 连接池变化广播：多连接可同时在线，侧栏状态点据此镜像
+        broadcastMqConnectedIds();
         // 建连期间用户已请求断开：入池后立即回收（否则断开请求被静默吞掉）
         if (disconnectWhileMqConnecting.has(cfg.id)) {
           disconnectWhileMqConnecting.delete(cfg.id);
@@ -141,6 +144,8 @@ export async function disconnectMq(id: string): Promise<void> {
   connections.delete(id);
   unregisterConnectionKind(id);
   bindConnectionOwner(id, undefined);
+  // 连接池变化广播（断开后侧栏状态点立即回离线，不必等渲染层自行推断）
+  broadcastMqConnectedIds();
   try {
     // 半死连接的 close() 可能挂起（amqplib conn.close 等待服务器响应），超时兜底不阻塞
     await withMqTimeout(() => driver.close(), '关闭连接超时');

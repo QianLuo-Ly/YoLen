@@ -16,7 +16,7 @@ import { MqKindSelect } from './MqKindSelect';
 import { DriverStatusRow } from '@/components/ui/driver/DriverStatusRow';
 import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { useDriverStatus } from '@/hooks/useDriverStatus';
-import { createConnectionId, saveConnection, setCurrentConnectionId } from '../store';
+import { createConnectionId, markMqConnected, markMqDisconnected, saveConnection } from '../store';
 import { showToast } from '@/utils/toast';
 import { messageOf } from '@shared/utils';
 
@@ -199,10 +199,10 @@ export function NewConnectionModal({ onClose, initial }: Props) {
         password: password || initial?.password || ''
       });
       if (res.ok) {
-        setCurrentConnectionId(saved.id);
+        markMqConnected(saved.id);
         onClose(saved.id);
       } else {
-        setCurrentConnectionId(null);
+        markMqDisconnected(saved.id);
         onClose(saved.id);
         showToast(`连接建立失败：${res.error ?? '未知错误'}`, 'error');
       }

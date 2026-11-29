@@ -59,6 +59,8 @@ import type {
 export interface SftpUploadResultData {
   uploaded: number;
   failed: Array<{ name: string; error: string }>;
+  /** 用户中途取消（已完成的文件保留） */
+  cancelled?: boolean;
 }
 import type {
   MqBinding,
@@ -71,6 +73,7 @@ import type {
   MqEvent,
   MqExchangeType,
   MqKind,
+  MqMetricsSnapshot,
   MqOffsetResetMode,
   MqPublishResult,
   MqResetOffsetsResult,
@@ -242,6 +245,8 @@ export interface YolenApi {
   sftpRename: (connId: string, oldPath: string, newPath: string) => Promise<SftpResult<null>>;
   sftpReadText: (connId: string, path: string) => Promise<SftpResult<string>>;
   sftpWriteText: (connId: string, path: string, content: string) => Promise<SftpResult<null>>;
+  /** 取消进行中的上传/下载（ssh2 无中止接口，主进程通过关闭 SFTP 通道实现） */
+  sftpCancel: (connId: string) => Promise<boolean>;
   /** 启动一条端口转发（本地 -L / 远程 -R / 动态 -D）；bindPort 为 0 时返回系统分配端口 */
   startSshForward: (connId: string, rule: SshForwardRule) => Promise<SshForwardResult>;
   /** 停止端口转发（按规则 id）；不存在时也返回 ok:true（幂等） */
@@ -252,7 +257,10 @@ export interface YolenApi {
   listMqDrivers: () => Promise<Array<{ kind: MqKind; installed: boolean }>>;
   testMq: (config: MqConnectionConfig) => Promise<MqConnectResult>;
   connectMq: (config: MqConnectionConfig) => Promise<MqConnectResult>;
-  isMqConnected: (id: string) => Promise<boolean>;
+  /** 当前已建立的消息队列连接 id 列表（多连接可同时在线） */
+  listMqConnected: () => Promise<string[]>;
+  /** 采集 MQ 监控指标（按类型能力降级，取不到的指标在 note 里说明） */
+  listMqMetrics: (id: string) => Promise<MqMetricsSnapshot>;
   disconnectMq: (id: string) => Promise<void>;
   listMqDestinations: (id: string) => Promise<{ destinations: MqDestination[]; error?: string }>;
   tailMq: (
@@ -330,6 +338,8 @@ export interface YolenApi {
     offset?: number
   ) => Promise<MqResetOffsetsResult>;
   onMqEvent: (listener: (event: MqEvent) => void) => () => void;
+  /** 订阅 MQ 连接池变化（负载为当前在线连接 id 列表） */
+  onMqConnectedChanged: (listener: (ids: string[]) => void) => () => void;
   ensureK8sDriver: () => Promise<{ ok: boolean; error?: string }>;
   isK8sDriverReady: () => Promise<boolean>;
   listK8sContexts: () => Promise<K8sContext[] | { error: string }>;

@@ -1,7 +1,25 @@
-import type { MqBinding, MqConnectionConfig, MqDestination, MqExchangeType } from '@shared/types';
+import type {
+  MqBinding,
+  MqConnectionConfig,
+  MqDestination,
+  MqExchangeType,
+  MqMetricsGroup
+} from '@shared/types';
 import { proxyFetch } from '../../../proxy';
 import { resolveTlsOptions, tlsDispatcher, type ResolvedTlsOptions } from '../../security/tls';
 import { safeString } from './util';
+import {
+  formatBytes,
+  formatCount,
+  formatPercent,
+  formatRate,
+  formatUptime,
+  metric,
+  numOf,
+  strOf,
+  uptimeSeconds,
+  usageTone
+} from './metrics';
 
 // ── RabbitMQ Management API 辅助 ─────────────────────────────────────
 
@@ -143,6 +161,8 @@ export interface RabbitMgmt {
   createExchange(name: string, type: MqExchangeType, opts?: { durable?: boolean }): Promise<void>;
   /** 删除交换机 */
   deleteExchange(name: string): Promise<void>;
+  /** 采集监控指标（overview + nodes 聚合，见实现注释） */
+  metrics(): Promise<MqMetricsGroup[]>;
 }
 
 /**
@@ -358,6 +378,158 @@ export function createRabbitMgmt(
       if (res.status !== 204 && !res.ok) {
         throw new Error(`删除交换机失败（HTTP ${res.status}）：交换机不存在，或仍有队列绑定`);
       }
+    },
+    async metrics() {
+      // overview 给对象数量与消息速率，nodes 给资源水位（内存/磁盘/文件描述符）。
+      // 两者都失败才抛错：单接口失败时仍返回另一半，避免一个端点 403 让整个面板空白。
+      // 并行而不是串行：单请求上限 8s，串行最坏 16s 会先撞外层 withMqTimeout（10s），
+      // 管理端口「能连上但不应答」时用户只会看到无信息量的超时。
+      const [overviewRes, nodesRes] = await Promise.all([
+        mgmtFetch(base('/api/overview'), auth).catch(() => null),
+        mgmtFetch(base('/api/nodes'), auth).catch(() => null)
+      ]);
+      const limited = (await readMgmtJsonOrNull(overviewRes)) as Record<string, unknown> | null;
+      const nodes = (await readMgmtJsonOrNull(nodesRes)) as Array<Record<string, unknown>> | null;
+      if (!limited && !nodes) {
+        // 保留 HTTP 状态用于定位：401/403 是「账号没 management 权限」，与「插件没开/端口不通」
+        // 是完全不同的处置方向，笼统说「确认插件已启用」会把人往错的方向带
+        const status = [overviewRes, nodesRes]
+          .map((r) => r?.status)
+          .find((s) => s !== undefined && s !== 200);
+        if (status === 401 || status === 403) {
+          throw new Error(
+            `Management API 拒绝访问（HTTP ${status}）：账号缺少 management 权限（需 administrator 或 management tag）`
+          );
+        }
+        throw new Error(
+          `无法读取监控数据：请确认 Management 插件已启用且端口 ${mgmtPort} 可达${
+            status ? `（HTTP ${status}）` : ''
+          }`
+        );
+      }
+      const groups: MqMetricsGroup[] = [];
+
+      if (limited) {
+        const queueTotals = limited.queue_totals;
+        const objectTotals = limited.object_totals;
+        const stats = limited.message_stats;
+        groups.push({
+          title: '对象',
+          metrics: [
+            metric('连接', formatCount(numOf(objectTotals, 'connections'))),
+            metric('通道', formatCount(numOf(objectTotals, 'channels'))),
+            metric('队列', formatCount(numOf(objectTotals, 'queues'))),
+            metric('消费者', formatCount(numOf(objectTotals, 'consumers'))),
+            metric('交换机', formatCount(numOf(objectTotals, 'exchanges')))
+          ]
+        });
+        groups.push({
+          title: '消息',
+          metrics: [
+            metric('就绪', formatCount(numOf(queueTotals, 'messages_ready')), {
+              hint: '等待投递的消息数'
+            }),
+            metric('未确认', formatCount(numOf(queueTotals, 'messages_unacknowledged')), {
+              hint: '已投递但消费者尚未 ack 的消息数'
+            }),
+            metric('积压合计', formatCount(numOf(queueTotals, 'messages')), {
+              // /api/overview 的 queue_totals 是 broker 级统计：含所有 vhost，不是当前 vhost
+              hint: 'broker 内全部队列的消息总数（含未确认，不限当前 vhost）'
+            }),
+            metric('发布速率', formatRate(numOf(stats, 'publish_details', 'rate')), {
+              hint: '整个 broker 的消息发布速率'
+            }),
+            metric('投递速率', formatRate(numOf(stats, 'deliver_get_details', 'rate')), {
+              hint: '投递给消费者的速率（含重投递）'
+            }),
+            metric('确认速率', formatRate(numOf(stats, 'ack_details', 'rate')), {
+              hint: '消费者 ack 的速率'
+            }),
+            metric('重投递速率', formatRate(numOf(stats, 'redeliver_details', 'rate')), {
+              hint: '被重新投递的速率，持续偏高说明消费端在失败重试'
+            })
+          ]
+        });
+        groups.push({
+          title: '集群',
+          metrics: [
+            metric('版本', strOf(limited, 'rabbitmq_version') ?? '—'),
+            metric('集群名', strOf(limited, 'cluster_name') ?? '—'),
+            metric('Erlang', strOf(limited, 'erlang_version') ?? '—')
+          ]
+        });
+      }
+
+      if (nodes && nodes.length > 0) {
+        // 多节点聚合：资源水位相加（内存/句柄）与取最小值（磁盘）更接近「集群还剩多少余量」
+        let memUsed = 0;
+        let memLimit = 0;
+        let fdUsed = 0;
+        let fdTotal = 0;
+        let diskFree: number | undefined;
+        let runQueue = 0;
+        let partitions = 0;
+        for (const node of nodes) {
+          memUsed += numOf(node, 'mem_used') ?? 0;
+          memLimit += numOf(node, 'mem_limit') ?? 0;
+          fdUsed += numOf(node, 'fd_used') ?? 0;
+          fdTotal += numOf(node, 'fd_total') ?? 0;
+          runQueue += numOf(node, 'run_queue') ?? 0;
+          const free = numOf(node, 'disk_free');
+          if (free !== undefined)
+            diskFree = diskFree === undefined ? free : Math.min(diskFree, free);
+          const parts = node.partitions;
+          if (Array.isArray(parts)) partitions += parts.length;
+        }
+        const memPct = memLimit > 0 ? (memUsed / memLimit) * 100 : undefined;
+        const fdPct = fdTotal > 0 ? (fdUsed / fdTotal) * 100 : undefined;
+        const metrics = [
+          metric('节点', formatCount(nodes.length)),
+          metric(
+            '内存',
+            `${formatBytes(memUsed)}${memLimit > 0 ? ` / ${formatBytes(memLimit)}` : ''}`,
+            {
+              hint: '已用 / 上限（memory watermark）',
+              tone: usageTone(memPct)
+            }
+          ),
+          metric('内存占用', formatPercent(memPct), { tone: usageTone(memPct) }),
+          metric('磁盘剩余', formatBytes(diskFree), {
+            hint: '各节点最小值（低于 disk_free_limit 会阻塞发布）',
+            tone: diskFree !== undefined && diskFree < 1.5 * 1024 ** 3 ? 'warn' : undefined
+          }),
+          metric('文件句柄', `${formatCount(fdUsed)} / ${formatCount(fdTotal)}`, {
+            tone: usageTone(fdPct)
+          }),
+          metric('Erlang 进程队列', formatCount(runQueue), {
+            hint: 'run_queue 持续偏高说明调度拥塞'
+          }),
+          // /api/nodes 的 uptime 是毫秒（官方 schema：Time since the Erlang VM started,
+          // in milliseconds），必须经 uptimeSeconds 换算——直接喂 formatUptime 会把
+          // 2 小时显示成「83 天 8 小时」
+          metric('运行时长', formatUptime(uptimeSeconds(numOf(nodes[0], 'uptime'))))
+        ];
+        if (partitions > 0) {
+          metrics.push(
+            metric('网络分区', `${partitions} 处`, {
+              hint: '集群出现网络分区，可能导致队列数据不一致',
+              tone: 'danger'
+            })
+          );
+        }
+        groups.push({ title: '资源', metrics });
+      }
+      return groups;
     }
   };
+}
+
+/** 解析 Management API 响应；响应缺失/非 2xx/解析失败一律返回 null（指标面板容忍单接口失败） */
+async function readMgmtJsonOrNull(res: Response | null): Promise<unknown> {
+  if (!res || !res.ok) return null;
+  try {
+    return await readMgmtJson(res);
+  } catch {
+    return null;
+  }
 }

@@ -40,6 +40,7 @@ import {
   type MqEvent,
   type MqExchangeType,
   type MqKind,
+  type MqMetricsSnapshot,
   type MqOffsetResetMode,
   type MqPublishResult,
   type MqResetOffsetsResult,
@@ -385,6 +386,8 @@ export const api = {
   /** SFTP 保存文本内容到远程文件 */
   sftpWriteText: (connId: string, path: string, content: string): Promise<SftpResult<null>> =>
     invoke(IpcChannels.SFTP_WRITE_TEXT, connId, path, content),
+  /** 取消进行中的上传/下载（返回是否有可取消的传输） */
+  sftpCancel: (connId: string): Promise<boolean> => invoke(IpcChannels.SFTP_CANCEL, connId),
   /** 启动端口转发（bindPort=0 时返回系统分配端口） */
   startSshForward: (connId: string, rule: SshForwardRule): Promise<SshForwardResult> =>
     invoke(IpcChannels.SSH_FORWARD_START, connId, rule),
@@ -407,7 +410,10 @@ export const api = {
   connectMq: (config: MqConnectionConfig): Promise<MqConnectResult> =>
     invoke(IpcChannels.MQ_CONNECT, config),
   /** 查询消息队列连接是否已建立 */
-  isMqConnected: (id: string): Promise<boolean> => invoke(IpcChannels.MQ_IS_CONNECTED, id),
+  /** 当前已建立的消息队列连接 id 列表（多连接可同时在线） */
+  listMqConnected: (): Promise<string[]> => invoke(IpcChannels.MQ_LIST_CONNECTED),
+  /** 采集 MQ 监控指标（按类型能力降级） */
+  listMqMetrics: (id: string): Promise<MqMetricsSnapshot> => invoke(IpcChannels.MQ_METRICS, id),
   /** 断开消息队列连接 */
   disconnectMq: (id: string): Promise<void> => invoke(IpcChannels.MQ_DISCONNECT, id),
   /** 列出连接下的队列/主题/交换机 */
@@ -513,6 +519,12 @@ export const api = {
     const handler = (_event: unknown, payload: MqEvent) => listener(payload);
     ipcRenderer.on(IpcChannels.MQ_EVENT, handler);
     return () => ipcRenderer.removeListener(IpcChannels.MQ_EVENT, handler);
+  },
+  /** 订阅 MQ 连接池变化（连接建立/断开/服务端掉线 → 状态点实时同步），返回取消订阅函数 */
+  onMqConnectedChanged: (listener: (ids: string[]) => void): (() => void) => {
+    const handler = (_event: unknown, ids: string[]) => listener(ids);
+    ipcRenderer.on(IpcChannels.MQ_CONNECTED_CHANGED, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.MQ_CONNECTED_CHANGED, handler);
   },
   /** 下载 Kubernetes 驱动（用户点击触发；从官方 npm registry 下载） */
   ensureK8sDriver: (): Promise<{ ok: boolean; error?: string }> =>

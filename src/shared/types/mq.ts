@@ -304,3 +304,37 @@ export interface MqResetOffsetsResult {
   partitions?: number;
   error?: string;
 }
+
+/** 指标色调：正常 / 需注意 / 危险（UI 据此着色，判定在主进程做，渲染层不重复规则） */
+export type MqMetricTone = 'normal' | 'warn' | 'danger';
+
+/** 单个监控指标（值已在主进程格式化，渲染层直出，避免两端重复实现单位换算） */
+export interface MqMetric {
+  label: string;
+  value: string;
+  /** 悬浮说明：指标含义与数据来源 */
+  hint?: string;
+  tone?: MqMetricTone;
+}
+
+/** 指标分组（集群 / 资源 / 吞吐…），UI 按组卡片渲染 */
+export interface MqMetricsGroup {
+  title: string;
+  metrics: MqMetric[];
+}
+
+/**
+ * MQ 监控指标快照。
+ * 各类型的可观测能力差异极大（RabbitMQ 有完整 Management API，RocketMQ gRPC 客户端
+ * 完全没有管理面），因此用「能给的给全 + note 说明缺什么」而不是统一成空面板——
+ * 用户需要知道「这条链路压根取不到指标」，而不是误以为 broker 正常无数据。
+ */
+export interface MqMetricsSnapshot {
+  ok: boolean;
+  /** 采集时间戳（ms） */
+  time?: number;
+  groups?: MqMetricsGroup[];
+  /** 能力说明：该类型缺哪些指标、为什么缺、替代查看方式 */
+  note?: string;
+  error?: string;
+}

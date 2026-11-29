@@ -20,6 +20,7 @@ import {
   uniqueTopics
 } from './consumerGroup';
 import { checkKafkaTopicName } from './validate';
+import { formatCount, metric } from './metrics';
 import {
   loadMqDriver,
   resolveSecret,
@@ -525,6 +526,46 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
         const partitions = computeResetOffsets(bounds, mode, offset);
         await a.setOffsets({ groupId, topic, partitions });
         return partitions.length;
+      } finally {
+        await a.disconnect();
+      }
+    },
+    /**
+     * 集群概览指标。
+     * Kafka 的协议层不暴露 broker 资源与吞吐（要 JMX 或 Prometheus 导出器），
+     * 因此这里只给「集群规模」这类能从 admin API 真实拿到的数字，不做假数据；
+     * 单主题位点与堆积由「消费组」视图提供（handler 在 note 里说明）。
+     */
+    async metrics() {
+      const a = kafka.admin();
+      await a.connect();
+      try {
+        const [cluster, topics, groupList] = await Promise.all([
+          a.describeCluster(),
+          a.listTopics(),
+          a.listGroups()
+        ]);
+        return [
+          {
+            title: '集群',
+            metrics: [
+              metric('Broker 数', formatCount(cluster.brokers.length), {
+                // broker 列表放 hint：节点不多时比单独一列更好读
+                hint: cluster.brokers
+                  .map((b) => `${b.nodeId}（${b.host}:${b.port}）`)
+                  .join('、')
+              }),
+              metric('集群 ID', cluster.clusterId ?? '—')
+            ]
+          },
+          {
+            title: '对象',
+            metrics: [
+              metric('主题', formatCount(topics.length)),
+              metric('消费组', formatCount(groupList.groups.length))
+            ]
+          }
+        ];
       } finally {
         await a.disconnect();
       }
