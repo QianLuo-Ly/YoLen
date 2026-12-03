@@ -85,6 +85,10 @@ export default function App() {
     return window.yolen.onUpdateDownloadProgress((p) => {
       if (p.status === 'installing') {
         showToast('下载完成，正在自动安装并重启 YoLen…');
+      } else if (p.status === 'elevating') {
+        // 整机安装的安装包需要管理员权限：弹一次 UAC，必须让用户知道要点「是」，
+        // 否则弹窗被忽略就会一直停在「正在安装」
+        showToast('安装需要管理员权限：请在系统弹窗中点击「是」（UAC）');
       } else if (p.status === 'error' || p.status === 'install-error') {
         showToast(`自动更新失败：${p.error ?? '网络异常'}，可在「设置 → 关于」中重试`, 'error');
       }

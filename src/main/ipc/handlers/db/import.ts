@@ -102,6 +102,9 @@ async function runDbImport(
   // 已完成批次的行数（失败时用于提示「已写入 N 行」，语义为已执行到该位置）
   let done = 0;
 
+  // 目标库上下文（仅 PostgreSQL 使用）：跨库导入必须把语句路由到该库的辅助连接，
+  // 否则 INSERT 会落到主连接所在库（表名相同就静默写错地方）
+  const dbOptions = request.database ? { database: request.database } : undefined;
   let tx: DbImportTx | null = null;
   if (conn.beginTransaction) {
     try {
@@ -111,13 +114,17 @@ async function runDbImport(
     }
   } else if (txn.begin) {
     try {
-      await conn.query(txn.begin);
+      await conn.query(txn.begin, undefined, dbOptions);
     } catch (error) {
       return { ok: false, inserted: 0, error: friendlyDbError(error, kind) };
     }
   }
   // 事务内语句执行器：能力事务走绑定连接；文本事务直接 conn.query（单连接，语义等价）
-  const exec = tx ? tx.query : conn.query;
+  const exec: (sql: string, params?: unknown[]) => Promise<void> = tx
+    ? tx.query
+    : async (sql, params) => {
+        await conn.query(sql, params, dbOptions);
+      };
 
   try {
     if (request.mode === 'truncate') {
@@ -136,12 +143,13 @@ async function runDbImport(
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
     if (tx) await tx.commit();
-    else if (txn.commit) await conn.query(txn.commit);
+    else if (txn.commit) await conn.query(txn.commit, undefined, dbOptions);
     return { ok: true, inserted: request.rows.length };
   } catch (error) {
     // 任一批失败：回滚整个事务（ClickHouse 无事务，回滚语句为 null，已写入行无法撤销）
     if (tx) await tx.rollback().catch(() => undefined);
-    else if (txn.rollback) await conn.query(txn.rollback).catch(() => undefined);
+    else if (txn.rollback)
+      await conn.query(txn.rollback, undefined, dbOptions).catch(() => undefined);
     return { ok: false, inserted: 0, done, error: friendlyDbError(error, kind) };
   }
 }

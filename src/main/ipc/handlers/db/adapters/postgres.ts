@@ -1,38 +1,25 @@
 import { quoteIdent } from '@shared/utils';
-import { PG_SYSTEM_SCHEMAS } from '@shared/types';
-import type { ActiveConnection } from '../util';
+import { PG_SYSTEM_SCHEMAS, type DbQueryOptions } from '@shared/types';
 import type { DbMetaAdapter } from './base';
 import { buildPgsqlDdl, normalizeFieldRows, pgColumnType } from './dialect';
 
 /**
- * PostgreSQL 适配器：连接固定单一数据库（databases[0]），listTables/schema 查询据此校验
- * 请求库，避免「请求库 ≠ 连接库」的表误导；schema 层级完整（树按 schema 分组）。
+ * PostgreSQL 适配器。
+ *
+ * PG 的一条会话只能绑定一个库，但**连接层已支持跨库**（connPostgres 按目标库懒开辅助连接）。
+ * 因此这里不需要再校验「请求库 == 绑定库」，只要把目标库作为 `options.database` 下发，
+ * 由连接层路由即可——侧栏多选几个库、各自展开表都走同一条路径。
  */
 
-/** 查询连接实际绑定库；查询失败（低权限环境）返回 null，由后续表查询自然报错 */
-async function currentDatabaseOf(conn: ActiveConnection): Promise<string | null> {
-  try {
-    const res = await conn.query('SELECT current_database() AS db');
-    return String(res.rows[0]?.['db'] ?? '') || null;
-  } catch {
-    return null;
-  }
-}
-
-/** PG 连接绑定单库校验：请求库与连接实际库不一致时抛出 */
-async function assertBoundDatabase(
-  conn: ActiveConnection,
-  database: string,
-  message: (actualDb: string) => string
-): Promise<void> {
-  const actualDb = await currentDatabaseOf(conn);
-  if (actualDb && database !== actualDb) {
-    throw new Error(message(actualDb));
-  }
+/** 目标库查询选项（省略/空串 = 用主连接所在库） */
+function dbOptions(database?: string): DbQueryOptions | undefined {
+  const db = (database ?? '').trim();
+  return db ? { database: db } : undefined;
 }
 
 export const postgresAdapter: DbMetaAdapter = {
   async listDatabases(conn) {
+    // pg_database 是集群级的：主连接即可列出全部库
     const res = await conn.query(
       'SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname'
     );
@@ -40,19 +27,15 @@ export const postgresAdapter: DbMetaAdapter = {
   },
 
   async listTables(conn, database) {
-    await assertBoundDatabase(
-      conn,
-      database,
-      (actualDb) =>
-        `PostgreSQL 连接当前位于数据库「${actualDb}」，无法浏览「${database}」，请在连接配置中将其设为唯一选中库`
-    );
     // 表 + 视图（pg_views），排除系统 schema；返回 "schema|table" 形式，前端按 schema 分组展示（兼容旧缓存数据）
     const sysSchemas = PG_SYSTEM_SCHEMAS.map((s) => `'${s}'`).join(', ');
     const res = await conn.query(
       `SELECT schemaname, tablename FROM pg_tables WHERE schemaname NOT IN (${sysSchemas})
        UNION ALL
        SELECT schemaname, viewname AS tablename FROM pg_views WHERE schemaname NOT IN (${sysSchemas})
-       ORDER BY 1, 2`
+       ORDER BY 1, 2`,
+      undefined,
+      dbOptions(database)
     );
     const items = res.rows.map((r) => `${String(r['schemaname'])}|${String(r['tablename'])}`);
     // 与 mysqlFamily 同理：超 QUERY_ROW_LIMIT(1000) 行时透传 truncated，避免侧栏静默截断
@@ -60,22 +43,19 @@ export const postgresAdapter: DbMetaAdapter = {
   },
 
   async listSchemas(conn, database) {
-    await assertBoundDatabase(
-      conn,
-      database,
-      (actualDb) => `PostgreSQL 连接当前位于数据库「${actualDb}」，无法浏览「${database}」的 schema`
-    );
     // information_schema.schemata 列出全部 schema（含无表的空 schema），排除系统 schema
     const sysSchemas = PG_SYSTEM_SCHEMAS.map((s) => `'${s}'`).join(', ');
     const res = await conn.query(
       `SELECT schema_name AS name FROM information_schema.schemata
        WHERE schema_name NOT IN (${sysSchemas})
-       ORDER BY schema_name`
+       ORDER BY schema_name`,
+      undefined,
+      dbOptions(database)
     );
     return res.rows.map((r) => String(r['name']));
   },
 
-  async listFields(conn, _database, table, schema) {
+  async listFields(conn, database, table, schema) {
     const res = await conn.query(
       `SELECT c.column_name AS name, c.data_type AS type,
               c.character_maximum_length AS max_len,
@@ -100,22 +80,24 @@ export const postgresAdapter: DbMetaAdapter = {
         AND kcu.column_name = c.column_name
        WHERE c.table_schema = $1 AND c.table_name = $2
        ORDER BY c.ordinal_position`,
-      [schema || 'public', table]
+      [schema || 'public', table],
+      dbOptions(database)
     );
     // 类型列补长度/精度（varchar(20)、numeric(10,2)、text[]）
     const rows = res.rows.map((r) => ({ ...r, type: pgColumnType(r) }));
     return normalizeFieldRows(conn.kind, rows);
   },
 
-  async getTableComment(conn, _database, table, schema) {
+  async getTableComment(conn, database, table, schema) {
     const res = await conn.query(
       `SELECT COALESCE(obj_description((quote_ident($1) || '.' || quote_ident($2))::regclass, ''), '') AS comment`,
-      [schema || 'public', table]
+      [schema || 'public', table],
+      dbOptions(database)
     );
     return String(res.rows[0]?.['comment'] ?? '');
   },
 
-  async getDdl(conn, _database, table, schema) {
+  async getDdl(conn, database, table, schema) {
     const res = await conn.query(
       `SELECT column_name AS name, data_type AS type,
               character_maximum_length AS max_len,
@@ -125,7 +107,8 @@ export const postgresAdapter: DbMetaAdapter = {
        FROM information_schema.columns
        WHERE table_schema = $1 AND table_name = $2
        ORDER BY ordinal_position`,
-      [schema || 'public', table]
+      [schema || 'public', table],
+      dbOptions(database)
     );
     const columns = res.rows.map((r) => ({
       name: String(r['name'] ?? ''),
@@ -137,6 +120,7 @@ export const postgresAdapter: DbMetaAdapter = {
   },
 
   async createDatabase(conn, name) {
+    // 在主连接执行即可：PG 只禁止「在自己当前所在的库上再建同名库」，新建库名不会撞上当前库
     await conn.query(`CREATE DATABASE ${quoteIdent('postgres', name)}`);
   }
 };

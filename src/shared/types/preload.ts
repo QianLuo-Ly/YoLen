@@ -108,8 +108,6 @@ export interface YolenApi {
   openUpdatePage: (url: string) => Promise<void>;
   /** 内置下载新版本完整安装包（进度经 onUpdateDownloadProgress 推送；下完自动静默安装并重启） */
   downloadUpdate: () => Promise<UpdateDownloadResult>;
-  /** 手动重试安装（自动安装失败后的兜底入口；正常流程由下载完成自动触发） */
-  installUpdate: () => Promise<UpdateDownloadResult>;
   onUpdateDownloadProgress: (listener: (progress: UpdateDownloadProgress) => void) => () => void;
   saveBackground: (dataUrl: string) => Promise<string>;
   removeBackground: () => Promise<void>;
@@ -176,6 +174,11 @@ export interface YolenApi {
   isDbConnected: (id: string) => Promise<boolean>;
   disconnectDb: (id: string) => Promise<void>;
   createDb: (id: string, name: string) => Promise<DbCreateResult>;
+  /**
+   * 释放某库的跨库连接（PostgreSQL 专用；删库前调用，其余类型空操作）。
+   * 侧栏展开过的库会保持一条辅助连接，不释放则 DROP DATABASE 会因「数据库正被访问」失败。
+   */
+  releaseDbDatabase: (id: string, database: string) => Promise<DbCreateResult>;
   /** 选择 SQLite 数据库文件（文件对话框；取消返回空串） */
   pickSqliteFile: () => Promise<string>;
   mongoWrite: (

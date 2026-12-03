@@ -138,6 +138,7 @@ export function registerDbOpsHandlers(): void {
         (optionsInvalid ? '查询选项不合法' : null) ??
         checkOffset(options?.offset) ??
         checkOptionalString(options?.sessionId, '会话 id', 253) ??
+        checkOptionalString(options?.database, '目标库', 253) ??
         checkOptionalString(options?.cancelKey, '取消标识', 128);
       if (err) {
         return {

@@ -238,7 +238,13 @@ export function CreateTableModal({ connId, database = '', schema = '', onClose }
         setError(`自动连接失败：${connRes.error ?? '未知错误'}`);
         return;
       }
-      const res = await window.yolen.queryDb(connId, createSql);
+      // 目标库随查询下传（PostgreSQL 多选库场景由主进程路由到该库的辅助连接；其余类型忽略）
+      const res = await window.yolen.queryDb(
+        connId,
+        createSql,
+        undefined,
+        database ? { database } : undefined
+      );
       if (!res.ok) {
         setError(res.error ?? '建表失败');
         return;

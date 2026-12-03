@@ -12,8 +12,6 @@ export const IpcChannels = {
   APP_OPEN_UPDATE_PAGE: 'app:open-update-page',
   /** 内置下载新版本完整安装包（进度走 UPDATE_DOWNLOAD_PROGRESS 事件） */
   APP_DOWNLOAD_UPDATE: 'app:download-update',
-  /** 安装更新：运行已下载的完整安装包并退出应用 */
-  APP_INSTALL_UPDATE: 'app:install-update',
   /** 主进程 → 渲染进程：更新下载/应用进度推送 */
   UPDATE_DOWNLOAD_PROGRESS: 'update:download-progress',
   /** 更新 Windows 系统窗口按钮 overlay 配色（跟随主题切换） */
@@ -89,6 +87,11 @@ export const IpcChannels = {
   DB_DISCONNECT: 'db:disconnect',
   /** 新建数据库（MySQL/PG 建库、MongoDB 建集合隐式建库、ES 建索引） */
   DB_CREATE_DATABASE: 'db:create-database',
+  /**
+   * 释放某库的跨库连接（PostgreSQL 专用）：删库前调用，否则辅助连接占着该库会让
+   * DROP DATABASE 报「数据库正被访问」。其余类型为空操作。
+   */
+  DB_RELEASE_DATABASE: 'db:release-database',
   /** 选择 SQLite 数据库文件（文件对话框，返回 .db 文件路径；取消返回空串） */
   DB_PICK_SQLITE_FILE: 'db:pick-sqlite-file',
   /** MongoDB 文档写操作（insert / update / delete） */
@@ -322,9 +325,10 @@ export interface ProxyTestResult {
 export type UpdateDownloadProgress = {
   /**
    * downloading=下载中；done=下载完成（随后自动进入 installing）；
-   * installing=正在静默安装并重启；error=下载失败；install-error=自动安装失败
+   * installing=正在静默安装并重启；elevating=等待用户在 UAC 弹窗中确认管理员授权；
+   * error=下载失败；install-error=自动安装失败
    */
-  status: 'downloading' | 'done' | 'installing' | 'error' | 'install-error';
+  status: 'downloading' | 'done' | 'installing' | 'elevating' | 'error' | 'install-error';
   /** 已下载字节数 */
   received: number;
   /** 总字节数（服务器未给 Content-Length 时为 0） */

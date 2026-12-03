@@ -29,6 +29,11 @@ interface Props {
   pendingDeleteIndexes?: Set<number>;
   /** 待提交单元格更新（key = "行:字段" → 记录内容，黄色标记，点「提交」后生效；仅用存在性判断） */
   pendingUpdateCells?: Record<string, { value: string }>;
+  /**
+   * Delete 键删除选中行（主流客户端习惯：选中行后按 Delete 标记删除）。
+   * 未提供时 Delete 键不生效；实际删除仍走工具栏的「提交」确认，不直接落库。
+   */
+  onDeleteSelectedRows?: () => void;
 }
 
 /** 行内新增行编辑状态（DataGrip 风格：表格末尾直接输入新行，提交由工具栏统一触发） */
@@ -87,12 +92,18 @@ export function ResultTable({
   widthKey,
   insertRow,
   pendingDeleteIndexes,
-  pendingUpdateCells
+  pendingUpdateCells,
+  onDeleteSelectedRows
 }: Props) {
   const [tip, setTip] = useState<TooltipState | null>(null);
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [ctxCell, setCtxCell] = useState<CtxCellState | null>(null);
   const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
+  /**
+   * 活动单元格（单击定位）：供 Ctrl+C 直接复制该单元格。
+   * 主流客户端里「单击单元格 + Ctrl+C」是最常用的取值方式，不该逼用户先开右键菜单。
+   */
+  const [activeCell, setActiveCell] = useState<{ row: number; field: string } | null>(null);
   // 列宽/列序/拖拽排序：useTableColumns 管理（hooks/useTableColumns.ts，按表维度持久化）
   // DOM refs 在组件内声明并传入 hook（拖拽幽灵/指示线由 ref 直写样式，不触发重渲染）
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -139,6 +150,65 @@ export function ResultTable({
     },
     []
   );
+
+  // 结果集换了（刷新 / 排序 / 筛选）：活动单元格指向的行已不是原来那条，清掉避免复制到错的数据
+  useEffect(() => {
+    // 微任务调度：规避 effect 内同步 setState 级联渲染（与 TableDataView 首屏加载同一处理）
+    void Promise.resolve().then(() => setActiveCell(null));
+  }, [result]);
+
+  /**
+   * 键盘操作对齐主流客户端：Ctrl+C 复制活动单元格、Delete 标记删除选中行、Esc 取消定位。
+   * 标签页保活（keepalive-pane）会让隐藏视图也收到 window 事件，故按可见性过滤。
+   */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((wrapRef.current?.getClientRects().length ?? 0) === 0) return;
+      const target = e.target as HTMLElement | null;
+      // 输入框/编辑器内不抢键（编辑单元格时 Delete 是删字符、Ctrl+C 是复制文本）
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        setActiveCell(null);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        if (!activeCell) return;
+        // 用户自己拖选了文本：让浏览器默认复制生效（复制的应是选区而非整个单元格）
+        if (window.getSelection()?.toString()) return;
+        const row = result.rows[activeCell.row];
+        if (!row) return;
+        e.preventDefault();
+        void copyText(formatText(row[activeCell.field]));
+        return;
+      }
+      if (e.key === 'Delete' && onDeleteSelectedRows && (selectedRows?.size ?? 0) > 0) {
+        e.preventDefault();
+        onDeleteSelectedRows();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeCell, result.rows, selectedRows, onDeleteSelectedRows]);
+
+  /**
+   * 单元格类名：活动格与「待提交更新」标记可以并存。
+   * 早前用三元二选一，点一下待提交的单元格就会把黄色标记盖掉——用户以为改动没了。
+   */
+  const cellClass = (row: number, field: string): string | undefined => {
+    const isActive = activeCell?.row === row && activeCell.field === field;
+    const stateClass =
+      pendingUpdateCells?.[`${row}:${field}`] !== undefined
+        ? 'result-cell-pending-update'
+        : onCellEdit
+          ? 'result-cell-editable'
+          : '';
+    return [isActive ? 'result-cell-active' : '', stateClass].filter(Boolean).join(' ') || undefined;
+  };
 
   const showTip = (e: React.MouseEvent, text: string) => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -363,13 +433,8 @@ export function ResultTable({
                   return (
                     <td
                       key={f}
-                      className={
-                        pendingUpdateCells?.[`${i}:${f}`] !== undefined
-                          ? 'result-cell-pending-update'
-                          : onCellEdit
-                            ? 'result-cell-editable'
-                            : undefined
-                      }
+                      className={cellClass(i, f)}
+                      onClick={() => setActiveCell({ row: i, field: f })}
                       onDoubleClick={() => {
                         if (!onCellEdit) return;
                         // NULL 单元格编辑框初始为空：与 cellText 撤销判断（改回即取消）对齐，
@@ -383,6 +448,7 @@ export function ResultTable({
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation(); // 单元格菜单优先，不冒泡到行菜单
+                        setActiveCell({ row: i, field: f });
                         setCtxCell({ row: i, field: f, x: e.clientX, y: e.clientY });
                       }}
                     >

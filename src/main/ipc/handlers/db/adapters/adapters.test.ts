@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DbKind } from '@shared/types';
+import type { DbKind, DbQueryOptions } from '@shared/types';
 import type { ActiveConnection } from '../util';
 import { adapterFor } from './index';
 
@@ -122,9 +122,8 @@ describe('mysqlFamilyAdapter（mysql / mariadb / doris）', () => {
 });
 
 describe('postgresAdapter', () => {
-  it('listTables：绑定库校验通过后返回 "schema|table" 复合名（含视图）', async () => {
+  it('listTables：返回 "schema|table" 复合名（含视图）', async () => {
     const conn = fakeConn('postgres', [
-      { fields: ['db'], rows: [{ db: 'app' }], rowCount: 1 },
       {
         fields: ['schemaname', 'tablename'],
         rows: [
@@ -142,14 +141,26 @@ describe('postgresAdapter', () => {
     ]);
   });
 
-  it('listTables：请求库与连接绑定库不一致时抛出可操作错误', async () => {
-    const conn = fakeConn('postgres', [{ fields: ['db'], rows: [{ db: 'other' }], rowCount: 1 }]);
-    await expect(adapterFor('postgres').listTables(conn, 'app')).rejects.toThrow('无法浏览');
+  it('listTables：目标库随查询下传（跨库由连接层路由到该库的辅助连接）', async () => {
+    const calls: { sql: string; options?: DbQueryOptions }[] = [];
+    const conn = {
+      kind: 'postgres',
+      close: async () => {},
+      query: async (sql: string, _params?: unknown[], options?: DbQueryOptions) => {
+        calls.push({ sql, options });
+        return { fields: ['schemaname', 'tablename'], rows: [], rowCount: 0 };
+      }
+    } as unknown as ActiveConnection;
+    await adapterFor('postgres').listTables(conn, 'other_db');
+    await adapterFor('postgres').listSchemas(conn, 'other_db');
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call.options).toEqual({ database: 'other_db' });
+    }
   });
 
   it('listTables：超过上限时透传 truncated 标记', async () => {
     const conn = fakeConn('postgres', [
-      { fields: ['db'], rows: [{ db: 'app' }], rowCount: 1 },
       {
         fields: ['schemaname', 'tablename'],
         rows: [{ schemaname: 'public', tablename: 'users' }],
@@ -163,9 +174,8 @@ describe('postgresAdapter', () => {
     });
   });
 
-  it('listSchemas：绑定库校验通过后返回 schema 名', async () => {
+  it('listSchemas：返回 schema 名', async () => {
     const conn = fakeConn('postgres', [
-      { fields: ['db'], rows: [{ db: 'app' }], rowCount: 1 },
       {
         fields: ['name'],
         rows: [{ name: 'public' }, { name: 'sales' }],

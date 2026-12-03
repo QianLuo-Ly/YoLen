@@ -110,6 +110,11 @@ const DIALOG_MAP: Record<string, DialogRenderer> = {
             if (!res.ok) throw new Error(res.error ?? '删除数据库失败');
           } else {
             const ident = quoteIdent(conn.kind, dbName);
+            // PostgreSQL：先释放该库的辅助连接（多选库后只要展开过就会占着它，
+            // 不释放则 DROP DATABASE 报「database is being accessed by other users」）
+            if (conn.kind === 'postgres') {
+              await window.yolen.releaseDbDatabase(conn.id, dbName);
+            }
             const res = await window.yolen.queryDb(conn.id, `DROP DATABASE ${ident}`);
             if (!res.ok) throw new Error(res.error ?? '删除数据库失败');
           }
@@ -162,11 +167,14 @@ function renderTableMutationDialog(isTruncate: boolean): DialogRenderer {
         onConfirm={async () => {
           // PostgreSQL：先判定对象类型（表/视图/物化视图）
           if (conn.kind === 'postgres') {
+            // 目标库随查询下传：主连接可能不在该库（多选库场景），由主进程路由到该库的辅助连接
+            const dbOptions = { database: parsed.database };
             const reg = `${quoteIdent('postgres', parsed.schema || 'public')}.${quoteIdent('postgres', parsed.table)}`;
             const typeRes = await window.yolen.queryDb(
               conn.id,
               'SELECT c.relkind AS kind FROM pg_class c WHERE c.oid = $1::regclass',
-              reg
+              reg,
+              dbOptions
             );
             if (typeRes.ok && typeRes.rows.length > 0) {
               const objKind = String(typeRes.rows[0]?.kind ?? '');
@@ -175,7 +183,12 @@ function renderTableMutationDialog(isTruncate: boolean): DialogRenderer {
               }
               if (!isTruncate && (objKind === 'v' || objKind === 'm')) {
                 const verb = objKind === 'm' ? 'DROP MATERIALIZED VIEW' : 'DROP VIEW';
-                const res = await window.yolen.queryDb(conn.id, `${verb} ${target}`);
+                const res = await window.yolen.queryDb(
+                  conn.id,
+                  `${verb} ${target}`,
+                  undefined,
+                  dbOptions
+                );
                 if (!res.ok) throw new Error(res.error ?? '删除失败');
                 reloadNode(dbNodeId(conn.id, parsed.database));
                 onClose();
@@ -243,7 +256,10 @@ function renderTableMutationDialog(isTruncate: boolean): DialogRenderer {
           }
           const res = await window.yolen.queryDb(
             conn.id,
-            `${isTruncate ? 'TRUNCATE TABLE' : 'DROP TABLE'} ${target}`
+            `${isTruncate ? 'TRUNCATE TABLE' : 'DROP TABLE'} ${target}`,
+            undefined,
+            // PostgreSQL 多选库：语句要落在节点所属库（其余类型忽略该选项）
+            parsed.database ? { database: parsed.database } : undefined
           );
           if (!res.ok) throw new Error(res.error ?? (isTruncate ? '清空失败' : '删除失败'));
           reloadNode(dbNodeId(conn.id, parsed.database));

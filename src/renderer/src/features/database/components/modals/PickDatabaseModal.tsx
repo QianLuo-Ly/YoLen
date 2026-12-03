@@ -29,8 +29,6 @@ export function PickDatabaseModal({ connId, onClose }: Props) {
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
-  // PostgreSQL 连接仅绑定单库（主进程按 databases[0] 建连，无法跨库），单选避免「多库展示错表」误导
-  const single = loadConnection(connId)?.kind === 'postgres';
 
   useEffect(() => {
     let cancelled = false;
@@ -78,8 +76,9 @@ export function PickDatabaseModal({ connId, onClose }: Props) {
   const handleApply = () => {
     const conn = loadConnection(connId);
     if (!conn) return;
-    // 单选模式兜底：即使回显了旧配置的多个库，保存也只保留第一个（主进程只连该库）
-    saveConnection({ ...conn, databases: single ? selected.slice(0, 1) : selected });
+    // 全类型统一多选：PostgreSQL 的其它库由主进程按需另开辅助连接（见 connPostgres），
+    // 不再有「只能绑一个库」的类型差异
+    saveConnection({ ...conn, databases: selected });
     // 通知侧栏：重载并自动展开该连接节点（展示所选库）
     window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: connId }));
     onClose();
@@ -87,7 +86,7 @@ export function PickDatabaseModal({ connId, onClose }: Props) {
 
   return (
     <MultiSelectListModal
-      title={single ? '选择数据库（PostgreSQL 仅支持单库）' : '选择数据库（可多选）'}
+      title="选择数据库（可多选）"
       items={dbs}
       systemItems={SYSTEM_DBS}
       selected={selected}
@@ -96,8 +95,6 @@ export function PickDatabaseModal({ connId, onClose }: Props) {
       error={error}
       onApply={handleApply}
       emptyText="服务器上没有数据库"
-      countHint={single ? '连接仅绑定所选库' : undefined}
-      maxSelected={single ? 1 : undefined}
       onClose={onClose}
     />
   );

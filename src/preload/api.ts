@@ -132,8 +132,6 @@ export const api = {
   openUpdatePage: (url: string): Promise<void> => invoke(IpcChannels.APP_OPEN_UPDATE_PAGE, url),
   /** 内置下载新版本完整安装包（下载完成后主进程自动静默安装并重启） */
   downloadUpdate: (): Promise<UpdateDownloadResult> => invoke(IpcChannels.APP_DOWNLOAD_UPDATE),
-  /** 手动重试安装（自动安装失败后的兜底入口） */
-  installUpdate: (): Promise<UpdateDownloadResult> => invoke(IpcChannels.APP_INSTALL_UPDATE),
   /** 订阅更新下载/安装进度，返回取消订阅函数 */
   onUpdateDownloadProgress: (
     listener: (progress: UpdateDownloadProgress) => void
@@ -274,6 +272,9 @@ export const api = {
   /** 新建数据库（MySQL/PG 建库、MongoDB 建集合隐式建库、ES 建索引） */
   createDb: (id: string, name: string): Promise<DbCreateResult> =>
     invoke(IpcChannels.DB_CREATE_DATABASE, id, name),
+  /** 释放某库的跨库连接（PostgreSQL 删库前调用；其余类型空操作） */
+  releaseDbDatabase: (id: string, database: string): Promise<DbCreateResult> =>
+    invoke(IpcChannels.DB_RELEASE_DATABASE, id, database),
   /** 选择 SQLite 数据库文件（文件对话框；取消返回空串） */
   pickSqliteFile: (): Promise<string> => invoke(IpcChannels.DB_PICK_SQLITE_FILE),
   /** MongoDB 文档写操作（insert / update / delete） */

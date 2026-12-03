@@ -17,7 +17,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { DbConnectionConfig } from '@shared/types';
 
-const LIVE = (process.env.E2E_LIVE ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const LIVE = (process.env.E2E_LIVE ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const want = (k: string) => LIVE.includes(k) || LIVE.includes('all');
 
 // ── 驱动目录 junction → 项目 node_modules ──
@@ -41,6 +44,7 @@ vi.mock('electron', () => ({
 }));
 
 import { createPostgresConnection } from './connPostgres';
+import { adapterFor } from './adapters';
 import { createSqliteConnection } from './connSqlite';
 import { createRedisConnection } from './connRedis';
 import { createMysqlConnection } from './connMysql';
@@ -78,23 +82,127 @@ describe.skipIf(!want('pg'))('PostgreSQL 真实例', () => {
   });
 
   it('错误密码给出明确报错（不泄漏明文）', async () => {
-    await expect(createPostgresConnection(pgConfig({ password: 'definitely-wrong-pw' }))).rejects.toThrow();
+    await expect(
+      createPostgresConnection(pgConfig({ password: 'definitely-wrong-pw' }))
+    ).rejects.toThrow();
   });
+
+  it('跨库：指定目标库时路由到辅助连接，主连接不受影响', async () => {
+    const boundDb = process.env.E2E_PG_DB ?? 'postgres';
+    const conn = await createPostgresConnection(pgConfig({ databases: [boundDb] }));
+    try {
+      // 找一个非绑定库（单库实例上无跨库可测，直接跳过断言）
+      const all = await conn.query!('SELECT datname FROM pg_database WHERE datistemplate = false');
+      const target = all.rows.map((r) => String(r['datname'])).find((d) => d !== boundDb);
+      if (!target) return;
+
+      // 1) 省略目标库 → 主连接
+      const main = await conn.query!('SELECT current_database() AS db');
+      expect(main.rows[0]!['db']).toBe(boundDb);
+
+      // 2) 指定目标库 → 辅助连接（真实在目标库执行，不是「假装切库」）
+      const cross = await conn.query!('SELECT current_database() AS db', undefined, {
+        database: target
+      });
+      expect(cross.rows[0]!['db']).toBe(target);
+
+      // 3) 适配器元数据也落在目标库：目标库里建的临时表只应出现在目标库
+      const marker = `e2e_cross_${Date.now()}`;
+      await conn.query!(`CREATE TABLE ${marker} (id int)`, undefined, { database: target });
+      try {
+        const inTarget = await adapterFor('postgres').listTables(conn, target);
+        const targetItems = Array.isArray(inTarget) ? inTarget : inTarget.items;
+        expect(targetItems.some((t) => String(t).endsWith(`|${marker}`))).toBe(true);
+
+        const inBound = await adapterFor('postgres').listTables(conn, boundDb);
+        const boundItems = Array.isArray(inBound) ? inBound : inBound.items;
+        expect(boundItems.some((t) => String(t).endsWith(`|${marker}`))).toBe(false);
+      } finally {
+        await conn.query!(`DROP TABLE IF EXISTS ${marker}`, undefined, { database: target });
+      }
+
+      // 4) 辅助连接复用：同库连续查询不报错，主连接仍指向原库
+      const again = await conn.query!('SELECT $1::int AS n', [7], { database: target });
+      expect(again.rows[0]!['n']).toBe(7);
+      const mainAfter = await conn.query!('SELECT current_database() AS db');
+      expect(mainAfter.rows[0]!['db']).toBe(boundDb);
+
+      // 5) 跨库查询可取消（按目标连接的后端 pid 下发 pg_cancel_backend）
+      let cancel: (() => void | Promise<void>) | undefined;
+      const slow = conn.query!(
+        'SELECT pg_sleep(20)',
+        undefined,
+        { database: target },
+        {
+          registerCancel: (fn) => {
+            cancel = fn;
+          }
+        }
+      );
+      // 先挂 rejection 断言再下发取消：否则取消产生的拒绝会在这条 await 前成为未处理拒绝
+      const slowRejected = expect(slow).rejects.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(cancel).toBeTypeOf('function');
+      await cancel!();
+      await slowRejected;
+    } finally {
+      await conn.close();
+    }
+  });
+
+  // PG 的 DROP DATABASE 在还有其他会话时不会立刻报错，而是重试约 5 秒后才失败，
+  // 故该用例必须放宽默认 5s 超时
+  it('跨库：releaseDatabase 释放辅助连接后 DROP DATABASE 才能成功', async () => {
+    const conn = await createPostgresConnection(pgConfig());
+    const temp = `e2e_drop_${Date.now()}`;
+    let created = false;
+    try {
+      await conn.query!(`CREATE DATABASE ${temp}`);
+      created = true;
+      // 浏览该库 → 建立辅助连接（这就是多选库后「删不掉库」的根因：还挂着一条会话）
+      await conn.query!('SELECT 1', undefined, { database: temp });
+
+      // 未释放：服务端拒绝删库（有其他会话连接着目标库）
+      await expect(
+        conn.query!(`DROP DATABASE ${temp}`).then(
+          (r) => r,
+          (e: Error) => e
+        )
+      ).resolves.toBeInstanceOf(Error);
+
+      // 释放后：主连接上可以正常删除
+      await conn.releaseDatabase!(temp);
+      await conn.query!(`DROP DATABASE ${temp}`);
+      created = false;
+    } finally {
+      if (created) {
+        await conn.releaseDatabase?.(temp).catch(() => undefined);
+        await conn.query!(`DROP DATABASE IF EXISTS ${temp}`).catch(() => undefined);
+      }
+      await conn.close();
+    }
+  }, 20_000);
 });
 
 describe.skipIf(!want('sqlite'))('SQLite 真实例', () => {
   const sqliteConfig = (file: string) =>
     ({
-      id: 'e2e-sqlite', kind: 'sqlite', name: 'e2e-sqlite',
-      host: '', port: 0, user: '', password: '',
-      databases: [], filePath: file
+      id: 'e2e-sqlite',
+      kind: 'sqlite',
+      name: 'e2e-sqlite',
+      host: '',
+      port: 0,
+      user: '',
+      password: '',
+      databases: [],
+      filePath: file
     }) as DbConnectionConfig;
 
   it('建库 / 建表 / 增删改查 / 关闭全链路', async () => {
     const file = path.join(driverRoot, 'e2e.sqlite');
     const conn = await createSqliteConnection(sqliteConfig(file));
     try {
-      await conn.query!("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)");
+      await conn.query!('CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)');
       await conn.query!("INSERT INTO t (name) VALUES ('张三')");
       const res = await conn.query!('SELECT id, name FROM t');
       expect(res.rowCount).toBe(1);
@@ -123,16 +231,20 @@ describe.skipIf(!want('sqlite'))('SQLite 真实例', () => {
     } finally {
       await conn.close();
     }
-  });
+  }, 20_000);
 });
 
 describe.skipIf(!want('redis'))('Redis 真实例', () => {
   const redisConfig = (): DbConnectionConfig =>
     ({
-      id: 'e2e-redis', kind: 'redis', name: 'e2e-redis',
+      id: 'e2e-redis',
+      kind: 'redis',
+      name: 'e2e-redis',
       host: process.env.E2E_REDIS_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_REDIS_PORT ?? 6379),
-      user: '', password: '', databases: ['0']
+      user: '',
+      password: '',
+      databases: ['0']
     }) as DbConnectionConfig;
 
   it('建连 / ping / 基础命令 / 关闭全链路', async () => {
@@ -161,7 +273,7 @@ describe.skipIf(!want('redis'))('Redis 真实例', () => {
     } finally {
       await conn.close();
     }
-  });
+  }, 20_000);
 });
 
 describe.skipIf(!want('mysql'))('MySQL 协议族真实例', () => {
@@ -169,7 +281,9 @@ describe.skipIf(!want('mysql'))('MySQL 协议族真实例', () => {
   const familyKind = (process.env.E2E_MYSQL_KIND ?? 'mysql') as 'mysql' | 'mariadb' | 'doris';
   const mysqlConfig = (kind: 'mysql' | 'mariadb' | 'doris' = familyKind): DbConnectionConfig =>
     ({
-      id: `e2e-${kind}`, kind, name: `e2e-${kind}`,
+      id: `e2e-${kind}`,
+      kind,
+      name: `e2e-${kind}`,
       host: process.env.E2E_MYSQL_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_MYSQL_PORT ?? 13306),
       user: process.env.E2E_MYSQL_USER ?? 'root',
@@ -208,16 +322,20 @@ describe.skipIf(!want('mysql'))('MySQL 协议族真实例', () => {
     } finally {
       await conn.close();
     }
-  });
+  }, 20_000);
 });
 
 describe.skipIf(!want('mongo'))('MongoDB 真实例', () => {
   const mongoConfig = (): DbConnectionConfig =>
     ({
-      id: 'e2e-mongo', kind: 'mongodb', name: 'e2e-mongo',
+      id: 'e2e-mongo',
+      kind: 'mongodb',
+      name: 'e2e-mongo',
       host: process.env.E2E_MONGO_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_MONGO_PORT ?? 27017),
-      user: '', password: '', databases: ['e2edb']
+      user: '',
+      password: '',
+      databases: ['e2edb']
     }) as DbConnectionConfig;
 
   it('建连 / ping / 查询归一化 / 分页 hasMore / 关闭全链路', async () => {
@@ -229,9 +347,7 @@ describe.skipIf(!want('mongo'))('MongoDB 真实例', () => {
     try {
       const col = seed.db('e2edb').collection('docs');
       await col.deleteMany({});
-      await col.insertMany(
-        Array.from({ length: 5 }, (_, i) => ({ n: i, name: `文档${i}` }))
-      );
+      await col.insertMany(Array.from({ length: 5 }, (_, i) => ({ n: i, name: `文档${i}` })));
     } finally {
       await seed.close();
     }
@@ -246,13 +362,15 @@ describe.skipIf(!want('mongo'))('MongoDB 真实例', () => {
     } finally {
       await conn.close();
     }
-  });
+  }, 20_000);
 });
 
 describe.skipIf(!want('clickhouse'))('ClickHouse 真实例', () => {
   const chConfig = (): DbConnectionConfig =>
     ({
-      id: 'e2e-ch', kind: 'clickhouse', name: 'e2e-ch',
+      id: 'e2e-ch',
+      kind: 'clickhouse',
+      name: 'e2e-ch',
       host: process.env.E2E_CH_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_CH_PORT ?? 18123),
       user: process.env.E2E_CH_USER ?? 'default',
@@ -276,13 +394,15 @@ describe.skipIf(!want('clickhouse'))('ClickHouse 真实例', () => {
     } finally {
       await conn.close();
     }
-  });
+  }, 20_000);
 });
 
 describe.skipIf(!want('influx'))('InfluxDB 2.x 真实例', () => {
   const influxConfig = (): DbConnectionConfig =>
     ({
-      id: 'e2e-influx', kind: 'influxdb', name: 'e2e-influx',
+      id: 'e2e-influx',
+      kind: 'influxdb',
+      name: 'e2e-influx',
       host: process.env.E2E_INFLUX_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_INFLUX_PORT ?? 18086),
       // Influx 2.x：user 承载 org、password 承载 API Token
@@ -302,8 +422,9 @@ describe.skipIf(!want('influx'))('InfluxDB 2.x 真实例', () => {
           Authorization: 'Token e2etoken0123456789',
           'Content-Type': 'text/plain; charset=utf-8'
         },
-        body: 'e2e_measurement,host=server01,name=张三 value=42i 1700000000000000000\n' +
-              'e2e_measurement,host=server02,name=李四 value=99i 1700000001000000000'
+        body:
+          'e2e_measurement,host=server01,name=张三 value=42i 1700000000000000000\n' +
+          'e2e_measurement,host=server02,name=李四 value=99i 1700000001000000000'
       }
     );
     expect(writeRes.status, await writeRes.text()).toBe(204);
@@ -321,7 +442,8 @@ describe.skipIf(!want('influx'))('InfluxDB 2.x 真实例', () => {
       // Flux 查询：_value 字段归一化（annotated CSV → 行对象）
       const res = await conn.query!(
         `from(bucket: "${bucket}") |> range(start: 2023-01-01T00:00:00Z, stop: 2024-01-01T00:00:00Z) |> filter(fn: (r) => r._measurement == "e2e_measurement") |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")`,
-        [], {}
+        [],
+        {}
       );
       expect(res.rowCount).toBe(2);
       const names2 = res.rows.map((r) => String(r['name'])).sort();
@@ -329,18 +451,21 @@ describe.skipIf(!want('influx'))('InfluxDB 2.x 真实例', () => {
 
       await conn.query!(
         `from(bucket: "${bucket}") |> range(start: 2023-01-01T00:00:00Z, stop: 2024-01-01T00:00:00Z) |> filter(fn: (r) => r._measurement == "e2e_measurement") |> drop(columns: ["_start", "_stop", "host", "name"]) |> limit(n: 1)`,
-        [], {}
+        [],
+        {}
       );
     } finally {
       await conn.close();
     }
-  });
+  }, 20_000);
 });
 
 describe.skipIf(!want('es'))('Elasticsearch 真实例', () => {
   const esConfig = (): DbConnectionConfig =>
     ({
-      id: 'e2e-es', kind: 'es', name: 'e2e-es',
+      id: 'e2e-es',
+      kind: 'es',
+      name: 'e2e-es',
       host: process.env.E2E_ES_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_ES_PORT ?? 19200),
       user: process.env.E2E_ES_USER ?? '',
@@ -353,7 +478,11 @@ describe.skipIf(!want('es'))('Elasticsearch 真实例', () => {
     try {
       await conn.ping!();
       // ES 的「库」即索引：用项目自己的 createDatabase / esWrite，而非原生驱动
-      try { await conn.createDatabase!('e2e_index'); } catch { /* 索引已存在 */ }
+      try {
+        await conn.createDatabase!('e2e_index');
+      } catch {
+        /* 索引已存在 */
+      }
       await conn.esWrite!('insert', 'e2e_index', { _id: '1', name: '张三😀', age: 30 });
       // 刷新使写入对搜索可见（通过底层 client 透传 refresh，是测试环境事而非项目 API）
       await fetch('http://127.0.0.1:19200/e2e_index/_refresh', { method: 'POST' });
@@ -375,7 +504,9 @@ describe.skipIf(!want('es'))('Elasticsearch 真实例', () => {
 describe.skipIf(!want('mssql'))('SQL Server 真实例', () => {
   const mssqlConfig = (): DbConnectionConfig =>
     ({
-      id: 'e2e-mssql', kind: 'mssql', name: 'e2e-mssql',
+      id: 'e2e-mssql',
+      kind: 'mssql',
+      name: 'e2e-mssql',
       host: process.env.E2E_MSSQL_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_MSSQL_PORT ?? 14330),
       user: process.env.E2E_MSSQL_USER ?? 'sa',
@@ -387,7 +518,9 @@ describe.skipIf(!want('mssql'))('SQL Server 真实例', () => {
     const conn = await createMssqlConnection(mssqlConfig());
     try {
       await conn.ping!();
-      await conn.query!("IF OBJECT_ID('e2e_t') IS NOT NULL DROP TABLE e2e_t; CREATE TABLE e2e_t (id INT, name NVARCHAR(50));");
+      await conn.query!(
+        "IF OBJECT_ID('e2e_t') IS NOT NULL DROP TABLE e2e_t; CREATE TABLE e2e_t (id INT, name NVARCHAR(50));"
+      );
       await conn.query!("INSERT INTO e2e_t (id, name) VALUES (1, N'张三😀')");
       const res = await conn.query!('SELECT id, name FROM e2e_t');
       expect(res.rowCount).toBe(1);
@@ -397,7 +530,7 @@ describe.skipIf(!want('mssql'))('SQL Server 真实例', () => {
       expect(p.rows[0]!['name']).toBe('张三😀');
       const dml = await conn.query!("UPDATE e2e_t SET name = N'李四' WHERE id = 1");
       expect(dml.rowCount).toBe(1);
-      await conn.query!("DROP TABLE e2e_t");
+      await conn.query!('DROP TABLE e2e_t');
     } finally {
       await conn.close();
     }
@@ -407,7 +540,9 @@ describe.skipIf(!want('mssql'))('SQL Server 真实例', () => {
 describe.skipIf(!want('oracle'))('Oracle 真实例', () => {
   const oracleConfig = (): DbConnectionConfig =>
     ({
-      id: 'e2e-oracle', kind: 'oracle', name: 'e2e-oracle',
+      id: 'e2e-oracle',
+      kind: 'oracle',
+      name: 'e2e-oracle',
       host: process.env.E2E_ORACLE_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_ORACLE_PORT ?? 1521),
       user: process.env.E2E_ORACLE_USER ?? 'system',

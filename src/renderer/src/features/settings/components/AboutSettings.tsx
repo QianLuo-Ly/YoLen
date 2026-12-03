@@ -26,8 +26,6 @@ export function AboutSettings() {
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
   /** 下载/安装失败原因（invoke 返回值优先，进度事件兜底） */
   const [errorText, setErrorText] = useState('');
-  /** 失败发生在安装阶段：true=重试安装（包已在本地），false=重试下载 */
-  const [installFailed, setInstallFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,11 +48,10 @@ export function AboutSettings() {
       setProgress(p);
       // done 到 installing 之间主进程要做签名校验（最多 15s），提前切到「安装中」
       // 避免进度条停在 100% 却仍显示「正在下载」。
-      if (p.status === 'done' || p.status === 'installing') {
+      if (p.status === 'done' || p.status === 'installing' || p.status === 'elevating') {
         setDownloadState('installing');
       } else if (p.status === 'error' || p.status === 'install-error') {
         setErrorText(p.error ?? '');
-        setInstallFailed(p.status === 'install-error');
         setDownloadState('error');
       }
     });
@@ -72,7 +69,6 @@ export function AboutSettings() {
   const handleDownload = async () => {
     setDownloadState('downloading');
     setErrorText('');
-    setInstallFailed(false);
     setProgress({ status: 'downloading', received: 0, total: 0, percent: 0 });
     const result = await window.yolen.downloadUpdate();
     // 主进程失败时会推送 error 事件，这里兜底（防止事件与 invoke 竞态遗漏）
@@ -82,20 +78,13 @@ export function AboutSettings() {
     }
   };
 
-  /** 失败重试：安装阶段失败直接重试安装（包已在本地，不必重下 90MB），否则重下 */
+  /**
+   * 失败重试：一律重新下载。
+   * 安装包不在磁盘上留（成功与否都清理），所以没有「只重试安装」这条捷径 ——
+   * 安装阶段的失败（如 UAC 被拒）同样要靠重新下载取得安装包。
+   */
   const handleRetry = async () => {
-    setDownloadState(installFailed ? 'installing' : 'downloading');
-    setErrorText('');
-    if (!installFailed) {
-      setProgress({ status: 'downloading', received: 0, total: 0, percent: 0 });
-    }
-    const result = installFailed
-      ? await window.yolen.installUpdate()
-      : await window.yolen.downloadUpdate();
-    if (!result.ok) {
-      setErrorText(result.error ?? '');
-      setDownloadState('error');
-    }
+    await handleDownload();
   };
 
   const statusText = (): string => {
@@ -182,7 +171,9 @@ export function AboutSettings() {
         {downloadState === 'installing' && (
           <div className="update-actions">
             <span className="update-hint">
-              下载完成，正在自动安装并重启 YoLen（安装目录保持不变，无需任何操作）
+              {progress?.status === 'elevating'
+                ? '已在系统弹窗中请求管理员权限（UAC）：请点击「是」完成安装，安装完成后 YoLen 会自动重启'
+                : '下载完成，正在自动安装并重启 YoLen（安装目录保持不变，无需任何操作）'}
             </span>
           </div>
         )}
@@ -192,7 +183,7 @@ export function AboutSettings() {
               更新失败：{errorText || progress?.error || '网络异常'}
             </span>
             <button className="update-check-btn" onClick={handleRetry}>
-              {installFailed ? '重试安装' : '重试下载'}
+              重试下载
             </button>
           </div>
         )}

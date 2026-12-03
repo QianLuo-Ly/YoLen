@@ -76,6 +76,23 @@ function enqueueConnectionRun(connId: string, task: () => Promise<void>): Promis
 const consoleCancelFlags = new Map<string, boolean>();
 
 /**
+ * PostgreSQL 会话当前生效的 search_path，键为 `连接 id|库`（`''` 表示主连接所在库）。
+ *
+ * PG 的 search_path 是**会话级状态**：控制台选过 schema 后再切回「（默认）」，
+ * 若不下发重置，后续语句会继续落在上一个 schema——静默查错表，比报错更难发现。
+ * 存模块级而非组件 state：会话是连接级的，同一连接可能被多个控制台共用，
+ * 状态必须与真实会话一致（组件内 state 会因各自都以为自己「没设过」而漏重置）。
+ * 已知边界：用户手工执行 SET search_path 不会被记录；连接重建后残留条目只会
+ * 导致多一次无害的 `SET ... TO DEFAULT`。
+ */
+const pgSearchPathState = new Map<string, string>();
+
+/** search_path 状态键：连接 + 目标库（`''` = 主连接所在库） */
+function pgSearchPathKey(connectionId: string, db: string): string {
+  return `${connectionId}|${db}`;
+}
+
+/**
  * 语句内容短摘要（djb2，32 位无符号）：控制台结果表的列宽记忆 key 用语句哈希而非语句序号。
  * 用序号时「第 1 条语句」的列宽会套到下次执行的第 1 条（往往是完全不同的 SQL）上，跨语句串宽。
  */
@@ -91,7 +108,8 @@ function stmtHash(sql: string): string {
  * 右键库/schema 节点打开时自动绑定该库/schema，执行前自动切换会话上下文：
  * - MySQL / ClickHouse：USE 切库（ClickHouse 依赖标签级 session_id 会话）；
  * - SQL Server：USE 与语句同批发送（连接池逐请求换连接，独立 USE 会丢状态）；
- * - PostgreSQL：SET search_path 切 schema（连接固定单库，跨库仅提示）。
+ * - PostgreSQL：SET search_path 切 schema；跨库靠 options.database 路由（主进程按库另开辅助连接），
+ *   与侧栏多选库共用同一条路径，不再「跨库仅提示」。
  * 回车执行，Ctrl+Enter / Shift+Enter 换行（补全弹窗打开时回车为接受补全）。
  */
 export function SqlConsoleView({ connectionId, database, schema, consoleId, initialSql }: Props) {
@@ -107,12 +125,16 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
   const [loading, setLoading] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** PG 跨库等不阻断提示（与执行错误区分） */
-  const [warning, setWarning] = useState<string | null>(null);
   /** 待导出的结果集（逐条结果各自可导出，null = 弹窗关闭） */
   const [exportItem, setExportItem] = useState<{ result: DbQueryResult; index: number } | null>(
     null
   );
+  /** 本次执行范围（整段 / 仅选中）：多语句与选区执行时，用户需要一眼确认「到底跑了哪部分」 */
+  const [lastRun, setLastRun] = useState<{ scope: 'all' | 'selection'; count: number } | null>(
+    null
+  );
+  /** 当前查看的结果标签（多语句结果用标签切换，不再竖直堆叠 N 个表格） */
+  const [activeResult, setActiveResult] = useState(0);
 
   const conn = loadConnection(connectionId);
   const kind: DbKind | undefined = conn?.kind;
@@ -160,6 +182,10 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
         connRunQueues.delete(connectionId);
         // 中断标记同属模块级执行态，随连接失效一并清理，避免被重建后的控制台继承
         consoleCancelFlags.delete(consoleKey);
+        // search_path 记录同样属于「已失效的会话状态」：重建的是全新会话
+        for (const key of [...pgSearchPathState.keys()]) {
+          if (key.startsWith(`${connectionId}|`)) pgSearchPathState.delete(key);
+        }
       }
     });
   }, [connectionId, consoleKey]);
@@ -218,29 +244,28 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
           : StandardSQL;
 
   /**
-   * 计算本次执行的会话上下文切换语句：
-   * 返回 { sql } 需要先切换；{ blockReason } 表示无法切换（提示不阻断）；两者皆无则无需切换。
+   * 计算本次执行需要先下发的会话上下文切换语句（null = 无需切换）。
+   * PostgreSQL 的跨库不走「切换」：目标库随 options.database 下传，由主进程路由。
    */
-  const buildSwitch = useCallback((): { sql: string | null; blockReason?: string } => {
+  const buildSwitch = useCallback((): { sql: string | null } => {
     if (!isRelational) return { sql: null };
     const db = dbSel.trim();
     const schema = schemaSel.trim();
-    if (!db && !schema) return { sql: null };
+    // PG 例外：库/schema 都为空时仍可能要「重置 search_path」，不能在这里提前返回
+    if (!db && !schema && kind !== 'postgres') return { sql: null };
     // SQLite 无跨库概念（文件即数据库），无需切库
     if (kind === 'sqlite') return { sql: null };
     // InfluxDB（Flux）：bucket 写在脚本 from(bucket:) 内，库选择器已隐藏，无会话上下文可切
     if (kind === 'influxdb') return { sql: null };
     if (kind === 'postgres') {
-      // PG 连接固定单库：跨库无法切换（提示不阻断——可写全限定名执行）
-      const bound = conn?.databases?.[0];
-      if (db && bound && db !== bound) {
-        return {
-          sql: null,
-          blockReason: `当前连接绑定数据库为「${bound}」，控制台选中的「${db}」无法直接切换（PostgreSQL 连接固定单库）；未限定库名的查询会落在 ${bound}，跨库请写 ${bound}.schema.table 全限定名或修改连接默认库。`
-        };
-      }
-      // schema 用 search_path 切换：PG 单连接串行执行，切换与后续语句原子生效
+      // PG 会话不能跨库切换（没有 USE）：目标库随查询下传，由主进程按库另开辅助连接执行
+      // （见 connPostgres），控制台切库与侧栏多选库走同一条路径。
+      // schema 用 search_path 切换：必须与语句同库执行，故同样经 options.database 路由
       if (schema) return { sql: `SET search_path TO ${quoteIdent('postgres', schema)}` };
+      // 切回「（默认）」：本库会话上曾设过 schema 就必须显式重置（search_path 不会自动回默认）
+      if (pgSearchPathState.has(pgSearchPathKey(connectionId, db))) {
+        return { sql: 'SET search_path TO DEFAULT' };
+      }
       return { sql: null };
     }
     if (!db) return { sql: null };
@@ -257,17 +282,25 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
     if (kind === 'clickhouse' && !consoleId) return { sql: null };
     // MySQL / MariaDB / Doris / ClickHouse：会话内 USE（mysql/doris 单连接持久；clickhouse 依赖标签级 session_id）
     return { sql: `USE ${quoteIdent(kind, db)}` };
-  }, [kind, dbSel, schemaSel, isRelational, conn, consoleId]);
+  }, [kind, dbSel, schemaSel, isRelational, consoleId, connectionId]);
 
-  const run = async () => {
+  const run = async (textOverride?: string) => {
     if (loading) return;
+    // 执行范围：显式传入（Ctrl+Enter 且编辑器有选区 → 只执行选中部分）优先，否则整段草稿
+    const source = textOverride ?? sqlDraft;
     // Flux 无多语句 / 分号语义，整段脚本一次执行；
     // 且 splitSqlStatements 的 `#` 注释与双引号转义规则是 SQL 方言的，套在 Flux 上会误切
     const statements =
       kind === 'influxdb'
-        ? [sqlDraft.trim()].filter((s) => s.length > 0)
-        : splitSqlStatements(sqlDraft, kind);
-    if (statements.length === 0) return;
+        ? [source.trim()].filter((s) => s.length > 0)
+        : splitSqlStatements(source, kind);
+    if (statements.length === 0) {
+      // 选区内只有空白/注释时不执行，但要明确告知——否则旧结果留在下方，看起来像「执行了却没变化」
+      if (textOverride !== undefined) showToast('选区内没有可执行的语句', 'error');
+      return;
+    }
+    // 记录本次范围，结果区据此标注「整段脚本 / 仅选中部分」
+    setLastRun({ scope: textOverride === undefined ? 'all' : 'selection', count: statements.length });
     // 新一次执行：清掉上一轮可能残留的中断标记
     consoleCancelFlags.set(consoleKey, false);
     setLoading(true);
@@ -280,6 +313,10 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
         const sessionId =
           currentKind === 'clickhouse' && consoleId ? `yolen:console:${consoleId}` : undefined;
         const isMssql = currentKind === 'mssql';
+        // PostgreSQL：目标库（主进程按库路由，可能另开该库的辅助连接；其余类型忽略）
+        const targetDb = currentKind === 'postgres' ? dbSel.trim() : '';
+        // 注意与上面的库下拉候选（dbOptions）区分：这里是要下发的查询选项
+        const targetDbOptions = targetDb ? { database: targetDb } : {};
 
         // 未连接则先自动连接（对齐双击表行为），失败给出明确错误而不是逐条报「未连接数据库」
         if (!isDbConnectedLocal(connectionId)) {
@@ -299,23 +336,25 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
         }
 
         const ctx = buildSwitch();
-        if (ctx.blockReason) {
-          setWarning(ctx.blockReason);
-        } else {
-          setWarning(null);
-        }
 
         // 先静默切换会话上下文（mysql/pg/clickhouse）；mssql 因连接池逐请求换连接，与语句同批发送
         if (ctx.sql && !isMssql) {
           try {
             const res = await window.yolen.queryDb(connectionId, ctx.sql, undefined, {
               ...(sessionId ? { sessionId } : {}),
+              ...targetDbOptions,
               cancelKey: queryOwner
             });
             // 被用户中断时不算「切换失败」：本次执行已作废，不再重复报错
             if (!res.ok) {
               if (!res.cancelled) setError(`切换数据库失败：${res.error ?? '未知错误'}`);
               return;
+            }
+            // 切换成功才记状态：失败时会话仍是旧 search_path，记了会漏掉后续重置
+            if (currentKind === 'postgres') {
+              const key = pgSearchPathKey(connectionId, targetDb);
+              if (schemaSel.trim()) pgSearchPathState.set(key, schemaSel.trim());
+              else pgSearchPathState.delete(key);
             }
           } catch (e) {
             setError(`切换数据库失败：${messageOf(e)}`);
@@ -334,7 +373,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
               connectionId,
               exec,
               currentKind === 'redis' ? (conn?.databases?.[0] ?? '0') : undefined,
-              { ...(sessionId ? { sessionId } : {}), cancelKey: queryOwner }
+              { ...(sessionId ? { sessionId } : {}), ...targetDbOptions, cancelKey: queryOwner }
             );
             next.push({
               sql: stmt,
@@ -348,6 +387,9 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
           }
         }
         setResults(next);
+        // 默认停在第一条失败/中断上：语句多时用户最需要先看到错误，而不是第 1 条成功结果
+        const firstProblem = next.findIndex((r) => r.error || r.cancelled);
+        setActiveResult(firstProblem >= 0 ? firstProblem : 0);
       });
     } finally {
       // 队列任务内部已 try/catch 兜底，此处 finally 防意外抛出导致 loading 卡死
@@ -364,7 +406,13 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
     if (!res.ok) showToast(res.error ?? '取消失败', 'error');
   };
 
-  const okCount = results.filter((r) => r.result?.ok ?? !r.error).length;
+  // 汇总计数：成功 / 失败 / 中断分开统计（被中断的不是失败，别混进同一栏）
+  const okCount = results.filter((r) => r.result?.ok && !r.cancelled && !r.error).length;
+  const failCount = results.filter((r) => r.error).length;
+  const cancelCount = results.filter((r) => r.cancelled).length;
+  // 结果集变短（重新执行更少语句）时把标签索引收敛回合法范围
+  const activeIdx = results.length === 0 ? 0 : Math.min(activeResult, results.length - 1);
+  const activeItem = results[activeIdx];
 
   return (
     <div className="sql-console">
@@ -383,7 +431,6 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
                   setSchemaSel('');
                   setResults([]);
                   setError(null);
-                  setWarning(null);
                 }}
               >
                 <option value="">（默认库）</option>
@@ -405,7 +452,6 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
                   setSchemaSel(e.target.value);
                   setResults([]);
                   setError(null);
-                  setWarning(null);
                 }}
               >
                 <option value="">（默认）</option>
@@ -420,8 +466,8 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
         </ToolbarGroup>
         <span className="sql-console-hint">
           {kind === 'influxdb'
-            ? '回车 执行 · Ctrl+Enter 换行 · 整段 Flux 脚本一次执行'
-            : '回车 执行 · Ctrl+Enter 换行 · 多条语句用分号分隔'}
+            ? 'Ctrl+Enter 执行 · Enter 换行 · 整段 Flux 脚本一次执行'
+            : 'Ctrl+Enter 执行（选中则只执行选中）· Enter 换行 · 多条语句用分号分隔'}
           {isRelational && kind !== 'influxdb' && dbSel
             ? ` · 当前库：${dbSel}${schemaSel ? ` / ${schemaSel}` : ''}`
             : ''}
@@ -431,7 +477,9 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
           <ToolbarButton
             icon={SendIcon}
             variant="accent"
-            title={loading ? '执行中…' : connecting ? '连接中…' : '执行（回车）'}
+            title={
+              loading ? '执行中…' : connecting ? '连接中…' : '执行全部语句（Ctrl+Enter 执行选中部分）'
+            }
             disabled={loading || connecting || !sqlDraft.trim()}
             onClick={() => void run()}
           />
@@ -451,7 +499,6 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
               setSqlDraft('');
               setResults([]);
               setError(null);
-              setWarning(null);
             }}
           />
         </ToolbarGroup>
@@ -481,19 +528,23 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
                 ]),
             // 自定义语法配色（纯黑/纯白底），覆盖 oneDark / 默认高亮
             consoleHighlight(resolved === 'dark'),
-            // 回车执行、Ctrl+Enter / Shift+Enter 换行（用户习惯）。Prec.high 压过 basicSetup
-            // 默认 keymap 的回车换行（同优先级按注册顺序先到先得）；补全弹窗的回车「接受补全」
-            // 在 Prec.highest，弹窗打开时仍优先，未开弹窗时返回 false 落到本回车执行。
+            // 键位对齐主流客户端（DataGrip / DBeaver / Navicat）：
+            // Ctrl(⌘)+Enter 执行（有选区则只执行选中部分），Enter / Shift+Enter 换行。
+            // 这样也消掉了「补全弹窗回车抢执行」的冲突——回车接受补全本就是主流行为。
+            // 默认 keymap 把 Mod-Enter 绑给 insertBlankLine，用 Prec.high 覆盖它。
             Prec.high(
               keymap.of([
                 {
-                  key: 'Enter',
-                  run: () => {
-                    void run();
+                  key: 'Mod-Enter',
+                  // CodeMirror 把 EditorView 直接传给命令，无需额外持有 ref
+                  run: (view) => {
+                    const { from, to } = view.state.selection.main;
+                    // 有选区 → 只执行选中部分（DataGrip / DBeaver 一致）；无选区 → 整段脚本
+                    const selected = from === to ? '' : view.state.sliceDoc(from, to);
+                    void run(selected || undefined);
                     return true;
                   }
                 },
-                { key: 'Mod-Enter', run: insertNewlineAndIndent },
                 { key: 'Shift-Enter', run: insertNewlineAndIndent }
               ])
             )
@@ -510,58 +561,97 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
         />
       </div>
 
-      {warning && <div className="sql-console-note">{warning}</div>}
       {error && <div className="db-error">{error}</div>}
 
-      {/* 结果区 */}
+      {/* 结果区：多语句用标签切换（只渲染当前标签的表格），语句多时不会叠一屏结果 */}
       {results.length > 0 && (
         <div className="sql-console-results">
-          <div className="sql-result-meta">
-            <span>
-              共 {results.length} 条语句 · {okCount} 条成功
+          <div className="sql-result-tabs">
+            <span className="sql-result-summary">
+              共 {results.length} 条 · {okCount} 成功
+              {failCount > 0 ? ` · ${failCount} 失败` : ''}
+              {cancelCount > 0 ? ` · ${cancelCount} 中断` : ''}
+              {lastRun ? `（${lastRun.scope === 'selection' ? '仅选中部分' : '整段脚本'}）` : ''}
             </span>
+            {/* 单条语句不显示标签条：没有可切换对象，多一行纯属噪音 */}
+            {results.length > 1 && (
+              <div className="sql-result-tab-list" role="tablist" aria-label="执行结果">
+                {results.map((item, idx) => {
+                  const state = item.error ? 'error' : item.cancelled ? 'cancelled' : 'ok';
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      role="tab"
+                      aria-selected={idx === activeIdx}
+                      className={`sql-result-tab state-${state}${idx === activeIdx ? ' active' : ''}`}
+                      title={item.sql}
+                      onClick={() => setActiveResult(idx)}
+                    >
+                      <span className="sql-result-tab-index">{idx + 1}</span>
+                      <span className="sql-result-tab-desc">
+                        {item.result
+                          ? `${item.result.rowCount} 行`
+                          : state === 'error'
+                            ? '失败'
+                            : '已中断'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
-          {results.map((item, idx) => (
-            <div key={idx} className={`sql-result-item${results.length === 1 ? ' fill' : ''}`}>
-              {item.cancelled ? (
+          {activeItem && (
+            <div
+              className={`sql-result-item${results.length === 1 ? ' fill' : ''}`}
+              role="tabpanel"
+            >
+              {activeItem.cancelled ? (
                 <div className="sql-console-note">
                   <span className="sql-result-stmt">
-                    语句 {idx + 1}：{item.sql.length > 80 ? `${item.sql.slice(0, 80)}…` : item.sql}
+                    语句 {activeIdx + 1}：
+                    {activeItem.sql.length > 120 ? `${activeItem.sql.slice(0, 120)}…` : activeItem.sql}
                   </span>
                   <br />
                   已中断执行（服务端查询已取消）
                 </div>
-              ) : item.error ? (
+              ) : activeItem.error ? (
                 <div className="db-error">
                   <span className="sql-result-stmt">
-                    语句 {idx + 1}：{item.sql.length > 80 ? `${item.sql.slice(0, 80)}…` : item.sql}
+                    语句 {activeIdx + 1}：
+                    {activeItem.sql.length > 120 ? `${activeItem.sql.slice(0, 120)}…` : activeItem.sql}
                   </span>
                   <br />
-                  {item.error}
+                  {activeItem.error}
                 </div>
-              ) : item.result ? (
+              ) : activeItem.result ? (
                 <>
                   <div className="sql-result-item-meta">
                     <span className="sql-result-stmt">
-                      语句 {idx + 1}：
-                      {item.sql.length > 80 ? `${item.sql.slice(0, 80)}…` : item.sql}
+                      语句 {activeIdx + 1}：
+                      {activeItem.sql.length > 120
+                        ? `${activeItem.sql.slice(0, 120)}…`
+                        : activeItem.sql}
                     </span>
                     <span className="sql-result-meta-right">
                       <span>
-                        {item.result.rowCount} 行（{item.result.durationMs} ms）
+                        {activeItem.result.rowCount} 行（{activeItem.result.durationMs} ms）
                       </span>
                       <ToolbarButton
                         icon={DownloadIcon}
                         title="导出该结果（CSV / JSON）"
                         iconSize={16}
-                        disabled={item.result.rows.length === 0}
-                        onClick={() => setExportItem({ result: item.result!, index: idx })}
+                        disabled={activeItem.result.rows.length === 0}
+                        onClick={() =>
+                          setExportItem({ result: activeItem.result!, index: activeIdx })
+                        }
                       />
                     </span>
                   </div>
-                  {item.result.hasMore && (
+                  {activeItem.result.hasMore && (
                     <div className="sql-console-note">
-                      结果超过 1000 行，已截断显示前 {item.result.rowCount} 行（
+                      结果超过 1000 行，已截断显示前 {activeItem.result.rowCount} 行（
                       {kind === 'influxdb'
                         ? '可在脚本中加 limit 或收窄 range 精确控制'
                         : '可在 SQL 中加 LIMIT 精确控制'}
@@ -569,13 +659,13 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
                     </div>
                   )}
                   <ResultTable
-                    result={item.result}
-                    widthKey={`console|${connectionId}|${stmtHash(item.sql)}`}
+                    result={activeItem.result}
+                    widthKey={`console|${connectionId}|${stmtHash(activeItem.sql)}`}
                   />
                 </>
               ) : null}
             </div>
-          ))}
+          )}
         </div>
       )}
 

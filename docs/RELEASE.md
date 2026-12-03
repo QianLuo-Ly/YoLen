@@ -97,7 +97,11 @@ git push
   事件推送（≥100ms 节流）
 - **安装**：下载完成后 `downloadUpdate()` 自动调用 `launchSilentInstall()`（无需用户点击）：
   先做 Authenticode 签名校验（未签名 B 档发布放行、签名非法拒绝、校验环境异常按完整性放行），
-  再 `spawn` 安装器并退出本进程；`installUpdate()` IPC 仅作失败后的手动重试入口。
+  再 `spawn` 安装器并退出本进程。安装包清单是 `requireAdministrator`（整机安装），
+  `spawn`（CreateProcess）不弹 UAC 会直接失败，因此权限不足时自动改走
+  `Start-Process -Verb RunAs` 提权启动（用户确认一次 UAC），见 `updaterElevate.ts`。
+  升级成功或失败都不在磁盘保留安装包：失败当场删，成功由新版首次启动清理（`cleanupUpdateDir()`），
+  所以失败重试一律是「重新下载」，渲染层没有单独的「重试安装」入口。
   参数由 `updaterInstallArgs.ts` 构造，四个都不能少：
 
   | 参数                 | 作用                                   | 漏了会怎样                                        |

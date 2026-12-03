@@ -13,15 +13,18 @@ import { fluxMeasurementPreview, fluxQuote } from '@shared/utils';
 import type { DbConnectionConfig } from '@shared/types';
 import {
   CheckIcon,
+  CopyIcon,
   DatabaseIcon,
   DownloadIcon,
   KeyIcon,
   PencilIcon,
+  RefreshIcon,
   TableIcon,
   TerminalIcon,
   TrashIcon
 } from '@/components/icons';
 import { showToast } from '@/utils/toast';
+import { copyText } from '@/utils/clipboard';
 import {
   notifyDriverDownloadDone,
   notifyDriverDownloading
@@ -78,6 +81,23 @@ function openSqlConsole(
   window.dispatchEvent(
     new CustomEvent<OpenSqlConsolePayload>(OPEN_SQL_CONSOLE_EVENT, { detail: payload })
   );
+}
+
+/**
+ * 右键「刷新」菜单项：重载指定节点的子树并自动展开（与双击连接节点同一路径）。
+ *
+ * 注意传哪个节点 id：Sidebar 的监听会调 `loadChildren({ id })`，
+ * 而 schema 节点没有异步子节点（loadChildren 返回 null，表是同库下发的），
+ * 所以 schema 上的刷新必须指向**所属库节点**，否则点了什么都不会发生。
+ */
+function reloadNodeItem(nodeId: string): ContextMenuItem {
+  return {
+    label: '刷新',
+    icon: <RefreshIcon size={14} />,
+    onSelect: () => {
+      window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: nodeId }));
+    }
+  };
 }
 
 export const databaseModule: ModuleMeta = {
@@ -237,6 +257,8 @@ export const databaseModule: ModuleMeta = {
         });
       }
       items.push(
+        // 刷新：与双击连接节点同一效果（重载子树并展开）。主流客户端的右键菜单第一项就干这个
+        reloadNodeItem(item.id),
         // SQLite 文件即数据库，无需"新建数据库"操作（其余类型均可，redis/es 弹窗内各自提示）
         ...(caps.canCreateDatabase
           ? [
@@ -344,6 +366,7 @@ export const databaseModule: ModuleMeta = {
       }
       // 关系型库节点：建表（PG/MSSQL 的表挂在 schema 下，db 节点不提供）/ 控制台 / 删库
       return [
+        reloadNodeItem(item.id),
         ...(caps.canCreateTable && !caps.hasSchemas
           ? [
               {
@@ -380,6 +403,8 @@ export const databaseModule: ModuleMeta = {
       if (!c || !database || !schema) return null;
       if (!dbKindCapabilities(c.kind).hasSchemas) return null;
       return [
+        // schema 节点没有异步子节点（表由所属库节点一次性下发），刷新必须打到库节点
+        reloadNodeItem(dbNodeId(connId, decodeIdPart(database))),
         {
           label: '新建表',
           icon: <TableIcon size={14} />,
@@ -399,8 +424,23 @@ export const databaseModule: ModuleMeta = {
       const c = parsed ? loadConnection(parsed.connId) : undefined;
       if (!c || !parsed) return null;
       const caps = dbKindCapabilities(c.kind);
+      // 通用项（各类型族一致）：打开数据（等于双击）/ 复制对象名 —— 主流客户端右键菜单必备项
+      const openAndCopy: ContextMenuItem[] = [
+        {
+          label: `打开${caps.tableNodeName}`,
+          icon: <TableIcon size={14} />,
+          onSelect: () =>
+            window.dispatchEvent(new CustomEvent(LEAF_OPEN_EVENT, { detail: item.id }))
+        },
+        {
+          label: `复制${caps.tableNodeName}名`,
+          icon: <CopyIcon size={14} />,
+          onSelect: () => void copyText(parsed.table)
+        }
+      ];
       if (caps.family === 'doc') {
         return [
+          ...openAndCopy,
           {
             label: `删除${caps.tableNodeName}`,
             icon: <TrashIcon size={14} />,
@@ -412,6 +452,7 @@ export const databaseModule: ModuleMeta = {
       }
       if (caps.family === 'redis') {
         return [
+          ...openAndCopy,
           {
             label: `删除${caps.tableNodeName}`,
             icon: <TrashIcon size={14} />,
@@ -424,6 +465,7 @@ export const databaseModule: ModuleMeta = {
       // 关系型表节点（mssql 含视图，删除时按对象类型判定 DROP TABLE/VIEW；oracle 清空用 TRUNCATE TABLE）
       if (caps.family === 'relational') {
         return [
+          ...openAndCopy,
           {
             label: '清空表',
             icon: <TableIcon size={14} />,
@@ -443,6 +485,7 @@ export const databaseModule: ModuleMeta = {
       // 时序表节点（InfluxDB Measurement）：无删改语义，入口为预填模板脚本的 Flux 控制台
       if (caps.family === 'ts') {
         return [
+          ...openAndCopy,
           {
             label: '新建 Flux 控制台',
             icon: <TerminalIcon size={14} />,

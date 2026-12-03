@@ -429,6 +429,14 @@ export interface DbQueryOptions {
    */
   sessionId?: string;
   /**
+   * 目标库（仅 PostgreSQL 使用，其余类型忽略）。
+   *
+   * PostgreSQL 的一条会话只能绑定一个库（`USE` 不存在、也不能跨库查询），
+   * 故浏览 / 查询其它库时由连接层按需另开该库的辅助连接执行（见 connPostgres.ts）。
+   * 省略或等于当前绑定库时走主连接。
+   */
+  database?: string;
+  /**
    * 取消标识（IPC 层字段，驱动忽略）：标记本次查询由哪个界面发起，
    * 取消时按它精确定位——同一连接上可能同时跑着不同视图的查询，
    * 没有它就只能取消队首，会误伤其它视图的查询。

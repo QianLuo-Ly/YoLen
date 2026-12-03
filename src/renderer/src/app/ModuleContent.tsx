@@ -151,6 +151,29 @@ export default function ModuleContent({
       </ViewSuspense>
     ) : null;
 
+  /**
+   * 标签视图顶部信息条（表视图与控制台共用同一结构）：只放「连接徽章 + 表注释」。
+   * 对象名已在标签栏上，这里不重复；两个分支结构一致，切标签时这一条始终在、不跳动。
+   */
+  const renderTabHeader = (connId: string, comment?: string) => {
+    const conn = loadConnectionById(connId);
+    const kind = conn?.kind;
+    if (!conn?.name && !comment) return null;
+    return (
+      <header className="table-view-header">
+        <div className="table-view-title">
+          {conn?.name && (
+            <span className={`db-kind-badge db-kind--${kind}`}>
+              {kind && <DbBrandIcon kind={kind} size={20} />}
+              {conn.name}
+            </span>
+          )}
+          {comment && <span className="table-view-desc">{comment}</span>}
+        </div>
+      </header>
+    );
+  };
+
   /** 非终端会话内容（数据库标签视图 / 模块自定义视图 / 叶子视图 / 空状态） */
   const renderRest = () => {
     // SQL 控制台标签：大编辑区 + 结果区（无表名标题行）
@@ -158,6 +181,9 @@ export default function ModuleContent({
       return (
         <ViewSuspense>
           <section className="module-page module-page--full">
+            {/* 顶部信息条（顶层）：表标签 ⇄ 控制台标签切换时这一条始终在，不会消失或跳动。
+                顺序固定为「信息条 → 标签栏 → 内容」 */}
+            {renderTabHeader(activeTab.connId)}
             <TabBar
               tabs={tabs.map(toTabMeta)}
               activeId={activeTabId}
@@ -191,10 +217,6 @@ export default function ModuleContent({
     }
 
     if (activeTab) {
-      const conn = loadConnectionById(activeTab.connId);
-      const connName = conn?.name ?? '';
-      const kind = conn?.kind;
-
       // 每个 pane 各自按所属连接的 family 分发：不同标签可能来自不同类型的连接，
       // 不能沿用「全局 activeTab 的 family」一次性决定（保活后同时存在多个视图）
       const renderTabView = (tab: TableTab) => {
@@ -235,19 +257,8 @@ export default function ModuleContent({
       return (
         <ViewSuspense>
           <section className="module-page module-page--full">
-            {/* 表名标题行：当前激活表名 + 连接徽章 + 表注释（薄版，紧贴标签栏） */}
-            <header className="table-view-header">
-              <div className="table-view-title">
-                <span className="table-view-name">{activeTab.table}</span>
-                {connName && (
-                  <span className={`db-kind-badge db-kind--${kind}`}>
-                    {kind && <DbBrandIcon kind={kind} size={16} />}
-                    {connName}
-                  </span>
-                )}
-                {activeTab.comment && <span className="table-view-desc">{activeTab.comment}</span>}
-              </div>
-            </header>
+            {/* 表名标题行（顶层）：与控制台分支同一顺序（信息条 → 标签栏 → 内容） */}
+            {renderTabHeader(activeTab.connId, activeTab.comment)}
             <TabBar
               tabs={tabs.map(toTabMeta)}
               activeId={activeTabId}

@@ -28,7 +28,7 @@ interface Props {
   emptyText?: string;
   /** 底部计数提示（不选 = 显示全部 等补充说明） */
   countHint?: string;
-  /** 最多可选数（如 PG 连接仅支持单库时传 1；不传不限） */
+  /** 最多可选数（不传不限；当前选库/选 schema 均已不限） */
   maxSelected?: number;
   onClose: () => void;
 }

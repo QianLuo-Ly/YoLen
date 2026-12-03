@@ -25,7 +25,7 @@ import { registerK8sHandlers } from './handlers/k8s';
 import { registerDriverHandlers } from './handlers/drivers';
 import { getBackground, removeBackground, saveBackground } from './handlers/bg';
 import { exportConfigBundle, pickConfigFileText } from './handlers/config';
-import { checkUpdate, downloadUpdate, installUpdate, openUpdatePage } from './handlers/updater';
+import { checkUpdate, downloadUpdate, openUpdatePage } from './handlers/updater';
 import { installIpcTrustGuard } from './security/trust';
 import { installQuitCleanup } from './lifecycle';
 import { initProxy, testProxyConnectivity } from '../proxy';
@@ -130,10 +130,6 @@ export function registerIpcHandlers(): void {
   // 内置下载更新安装包（流式下载 + sha512 校验，进度经 UPDATE_DOWNLOAD_PROGRESS 推送）
   ipcMain.handle(IpcChannels.APP_DOWNLOAD_UPDATE, (event) =>
     downloadUpdate(BrowserWindow.fromWebContents(event.sender)!)
-  );
-  // 安装更新：手动重试入口（正常由 downloadUpdate 下载完成后自动触发静默安装并重启）
-  ipcMain.handle(IpcChannels.APP_INSTALL_UPDATE, (event) =>
-    installUpdate(BrowserWindow.fromWebContents(event.sender))
   );
   // 退出清理拦截（必须在各模块注册完清理任务之后）：before-quit 里等待连接真正关闭
   installQuitCleanup();

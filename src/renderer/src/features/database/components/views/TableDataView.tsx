@@ -81,6 +81,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
 
   const connection = loadConnection(connectionId);
   const kind = connection?.kind ?? 'mysql';
+  /** 视图根节点：F5 / 快捷键按可见性判断（保活标签页里隐藏的视图不响应） */
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   // 查询中断（可中断性由连接类型决定：SQLite 同步执行 / Redis 无单命令撤销，不展示入口）。
   // owner 用表视图标识：同一连接可能同时跑着 SQL 控制台的查询，取消必须对准本视图发起的那条
@@ -95,9 +97,14 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
 
   const query = useCallback(
     async (sql: string) => {
-      return window.yolen.queryDb(connectionId, sql, undefined, { cancelKey: queryOwner });
+      // database：PostgreSQL 跨库时必须随查询下传（主进程按其另开该库的辅助连接），
+      // 其余类型忽略该字段（会话内 USE / 全限定名已覆盖）
+      return window.yolen.queryDb(connectionId, sql, undefined, {
+        cancelKey: queryOwner,
+        ...(database ? { database } : {})
+      });
     },
-    [connectionId, queryOwner]
+    [connectionId, queryOwner, database]
   );
 
   // DataGrip 两段式筛选（WHERE/ORDER BY）由 useTableFilter 管理（hooks/useTableFilter.ts）
@@ -353,6 +360,44 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     onError: setError
   });
 
+  /**
+   * 刷新守卫：存在待提交改动时拒绝刷新。
+   * 待提交的更新/删除按「结果集里的行号」记账，重新查询后行号可能指向别的行——
+   * 直接刷新会让它们落到错行（F5 让这个误操作变得极易触发），故先要求提交或撤销。
+   */
+  const refreshGuarded = useCallback(() => {
+    if (editing.pendingCount > 0) {
+      showToast(`有 ${editing.pendingCount} 处未提交改动，请先提交或撤销后再刷新`, 'error');
+      return;
+    }
+    void handleRefresh();
+  }, [editing.pendingCount, handleRefresh]);
+
+  /**
+   * F5 刷新（Navicat / DBeaver / DataGrip 一致的习惯键）：只重查本视图，不整窗重载。
+   * 标签页保活时隐藏的视图也会收到 window 事件，故按可见性过滤。
+   */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'F5' || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      if ((rootRef.current?.getClientRects().length ?? 0) === 0) return;
+      e.preventDefault();
+      refreshGuarded();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [refreshGuarded]);
+
+  /**
+   * 删除选中行：只标记「待删除」（不直接落库），由工具栏「提交」统一执行。
+   * 工具栏按钮与表格 Delete 键共用同一入口，避免两条路径日后各改一半。
+   */
+  const markSelectedRowsDeleted = useCallback(() => {
+    editing.handleToggleDelete(selectedRows);
+    setSelectedRows(new Set());
+    setError(null);
+  }, [editing, selectedRows]);
+
   /** 加载更多：追加下一页数据（多查 1 行探测；加载期间参数变化则丢弃旧结果防错位） */
   const handleLoadMore = async () => {
     if (loadingMore) return;
@@ -516,7 +561,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   };
 
   return (
-    <div className="table-view">
+    <div className="table-view" ref={rootRef}>
       {/* 功能按钮栏：透明工具条，图标按钮，分组分隔（Toolbar 组件统一尺寸） */}
       <TableDataViewToolbar
         refreshing={refreshing}
@@ -528,17 +573,13 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         hasSelection={selectedRows.size > 0}
         ddlLoading={ddlLoading}
         hasResult={result !== null}
-        onRefresh={() => void handleRefresh()}
+        onRefresh={refreshGuarded}
         onCancel={() => void handleCancel()}
         onInsert={() => {
           setError(null);
           editing.beginInsert();
         }}
-        onToggleDelete={() => {
-          editing.handleToggleDelete(selectedRows);
-          setSelectedRows(new Set());
-          setError(null);
-        }}
+        onToggleDelete={markSelectedRowsDeleted}
         onCommit={() => void editing.handleCommit()}
         onRollback={editing.handleRollback}
         onOpenDdl={() => void handleOpenDdl()}
@@ -607,6 +648,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
           }
           pendingDeleteIndexes={new Set(editing.pendingDeletes.keys())}
           pendingUpdateCells={editing.pendingUpdates}
+          onDeleteSelectedRows={markSelectedRowsDeleted}
         />
       ) : (
         !error &&

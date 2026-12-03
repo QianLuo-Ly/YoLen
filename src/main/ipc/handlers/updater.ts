@@ -2,7 +2,7 @@ import { app, shell, type BrowserWindow } from 'electron';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, open, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'path';
 import { lazyRequire } from '../../lazyRequire';
 import { proxyFetch } from '../../proxy';
@@ -10,6 +10,11 @@ import { messageOf } from '@shared/utils';
 import { assertSafeRequestUrl } from '../security/trust';
 import { buildSignatureCheckScript } from './updaterSignature';
 import { buildSilentInstallArgs, SILENT_INSTALL_SPAWN_OPTIONS } from './updaterInstallArgs';
+import {
+  buildElevatedLaunchScript,
+  isElevationRequiredError,
+  parseElevatedLaunchOutput
+} from './updaterElevate';
 import {
   IpcChannels,
   type UpdateCheckResult,
@@ -38,6 +43,8 @@ import {
  *   `--force-run` 让静默安装结束仍拉起新版（否则装完不启动应用）。
  *   spawn 必须带 `windowsVerbatimArguments: true`，否则 Node 会给含空格的 `/D=` 自动加引号，
  *   NSIS 会装到带尾部引号的错误目录（详见 updaterInstallArgs.ts）。
+ *   **安装包清单是 requireAdministrator**（nsis.perMachine=true）：CreateProcess 不弹 UAC、
+ *   直接报 EACCES，因此失败后要改走 ShellExecute runas 提权（详见 updaterElevate.ts）。
  *
  * 发版流程（已装旧版软件即可检查到新版本）：
  *   1. 改 package.json 版本号 + 更新 CHANGELOG.md
@@ -179,8 +186,10 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
 let downloadedInstaller: string | null = null;
 /** 正在下载标记：防重复点击并发下载 */
 let downloading = false;
-/** 正在安装标记：自动链路与「关于」页手动重试共用，防同时启动两个安装器 */
+/** 正在安装标记：防自动链路与手动重试（重新下载后自动安装）同时启动两个安装器 */
 let installing = false;
+/** 等待用户确认 UAC 的上限：对话框可能长时间无人理会，给足余量再判超时 */
+const ELEVATION_WAIT_TIMEOUT_MS = 180_000;
 
 /** 向发起下载的窗口推送进度事件 */
 function emitProgress(win: BrowserWindow | null, payload: UpdateDownloadProgress): void {
@@ -295,6 +304,48 @@ async function streamDownloadToFile(
 }
 
 /**
+ * 清理 updates 目录里其它版本的安装包（每个 ~93MB）。
+ *
+ * 历史版本不会自动消失：每次更新留一份，一年下来就是上 GB 的隐形占用
+ * （实测某台机器堆了 1.7.0~1.9.6 共 10 份、近 1GB）。只保留本次要装的那个，
+ * 清理失败（文件被占用 / 权限不足）不影响更新主流程，逐个吞掉错误。
+ */
+export async function pruneOldInstallers(dir: string, keepPath: string): Promise<void> {
+  try {
+    const names = await readdir(dir);
+    await Promise.all(
+      names
+        .filter((name) => /^YoLen-.+-setup\.exe$/i.test(name) && join(dir, name) !== keepPath)
+        .map((name) => rm(join(dir, name), { force: true }).catch(() => {}))
+    );
+  } catch {
+    // 目录不存在 / 无法枚举：静默跳过
+  }
+}
+
+/**
+ * 启动时清空下载目录里的安装包（升级成功后的收尾）。
+ *
+ * 成功路径上安装包正被安装器进程占用，本进程删不掉；而安装器装完会拉起新版，
+ * 所以「新版本启动时删」是唯一能覆盖成功路径的时机（含用户拒绝 UAC 后残留、
+ * 以及历史版本堆积）。失败路径不依赖这里 —— 那时当场就删了。
+ */
+export function cleanupUpdateDir(): Promise<void> {
+  return pruneOldInstallers(join(app.getPath('userData'), 'updates'), '');
+}
+
+/**
+ * 丢弃已下载的安装包。失败路径必须调用：宁可重试时重新下载，也不在磁盘上留 90MB 残留。
+ * 删除失败（文件被占用）不阻断错误上报 —— 下次启动的 cleanupUpdateDir 还会再试一次。
+ */
+async function discardInstaller(): Promise<void> {
+  const target = downloadedInstaller;
+  downloadedInstaller = null;
+  if (!target) return;
+  await rm(target, { force: true }).catch(() => {});
+}
+
+/**
  * 下载新版本完整安装包（流式下载 + 进度推送 + sha512 校验）。
  * 检查与下载共用 version.json 作为单一事实源。
  * 任何失败都会推送 error 事件，不抛异常。
@@ -330,6 +381,9 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
 
     downloadedInstaller = targetPath;
     const fileStat = await stat(targetPath);
+    // 旧版本安装包不再需要：只留本次要装的，避免 updates 目录逐年膨胀到 GB 级。
+    // 必须 await：应用在安装器启动后 800ms 就退出了，fire-and-forget 的删除会被截断
+    await pruneOldInstallers(dirname(targetPath), targetPath);
     emitProgress(win, {
       status: 'done',
       received: fileStat.size,
@@ -409,13 +463,76 @@ async function verifyInstallerSignature(exePath: string): Promise<void> {
 }
 
 /**
+ * 直接以当前进程的权限启动安装器（CreateProcess）。
+ * 安装包清单是 asInvoker（per-user 打包）或本进程已提权时，这条路就够了。
+ *
+ * 等待 `spawn` 事件再返回：Node 对「文件不存在 / 被杀软清理」不会同步抛错，
+ * 只发 error 事件；不确认就退出应用会导致「装也没装、应用却没了」。
+ */
+async function spawnInstallerDetached(installer: string, args: string[]): Promise<void> {
+  const child = spawn(installer, args, SILENT_INSTALL_SPAWN_OPTIONS);
+  await new Promise<void>((resolve, reject) => {
+    child.once('spawn', () => resolve());
+    child.once('error', reject);
+  });
+  child.unref(); // 脱离父进程：应用退出后安装器继续运行
+}
+
+/**
+ * 以管理员权限启动安装器（ShellExecute 的 runas 谓词，经 PowerShell 调用）。
+ *
+ * 仅作为 `spawnInstallerDetached` 因权限失败时的兜底：perMachine 安装包的清单是
+ * `requireAdministrator`，CreateProcess 不弹 UAC、直接返回 740（Node 侧 EACCES）。
+ * 详见 updaterElevate.ts 的成因说明。
+ *
+ * 用户确认 UAC 后本函数才返回 —— 调用方据此才退出应用，避免「提示都没出现进程就没了」。
+ */
+async function spawnInstallerElevated(installer: string, args: string[]): Promise<void> {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const execFileAsync = promisify(execFile);
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-EncodedCommand',
+        // 构建函数已按 -EncodedCommand 契约编码为 base64(UTF-16LE)，此处不要再包一层
+        buildElevatedLaunchScript(installer, args)
+      ],
+      { timeout: ELEVATION_WAIT_TIMEOUT_MS, windowsHide: true }
+    );
+    const parsed = parseElevatedLaunchOutput(stdout);
+    if (!parsed.ok) throw new Error(parsed.error ?? '以管理员权限启动安装器失败');
+  } catch (error) {
+    // 脚本 catch 分支带 exit 1，execFile 因此 reject —— 但 stdout 仍挂在 error 上，
+    // 用户点「否」的信息只在那里，必须取出来解析，否则把「取消授权」报成执行失败
+    const stdout = (error as { stdout?: unknown }).stdout;
+    if (typeof stdout === 'string' && stdout.trim()) {
+      const parsed = parseElevatedLaunchOutput(stdout);
+      if (!parsed.ok)
+        throw new Error(parsed.error ?? '以管理员权限启动安装器失败', { cause: error });
+      return;
+    }
+    if ((error as { killed?: unknown }).killed) {
+      throw new Error('等待管理员授权（UAC）超时，更新未安装；可在「设置 → 关于」重试', {
+        cause: error
+      });
+    }
+    throw new Error(`无法以管理员权限启动安装器：${messageOf(error)}`, { cause: error });
+  }
+}
+
+/**
  * 启动静默安装并退出本进程（自动更新链路最后一环）。
  *
- * 正常流程由 downloadUpdate 在下载完成后自动调用，用户无需点击任何按钮；
- * installUpdate IPC 复用此处，作为「关于」页自动安装失败后的手动重试入口。
- * installing 标记保证两条路径不会同时启动两个安装器。
+ * 只由 downloadUpdate 在下载完成后调用，没有第二个人口（渲染层无法触发安装，
+ * 也就无法指定任意路径）。installing 标记防重复启动两个安装器。
  *
- * 仅接受主进程 downloadUpdate 记录的路径，渲染层无法指定任意路径（防滥用）。
+ * 「不留安装包」的收尾分两条路径：失败当场删（见 discardInstaller），
+ * 成功时文件正被安装器占用、只能交给下一次启动的 cleanupUpdateDir。
+ *
  * 先启动安装器、稍后退出本进程：避免 YoLen.exe 被占用导致 NSIS 覆盖文件失败。
  */
 async function launchSilentInstall(win: BrowserWindow | null): Promise<UpdateDownloadResult> {
@@ -426,6 +543,7 @@ async function launchSilentInstall(win: BrowserWindow | null): Promise<UpdateDow
     const error = '开发环境不执行自动安装（仅打包后生效）';
     // 手动触发「立即更新」时也要给出失败反馈，否则界面会卡在假的「安装中」
     emitProgress(win, { status: 'install-error', received: 0, total: 0, percent: 0, error });
+    await discardInstaller();
     return { ok: false, error };
   }
   if (installing) return { ok: true }; // 已有安装器在跑：幂等返回，不重复 spawn
@@ -446,16 +564,23 @@ async function launchSilentInstall(win: BrowserWindow | null): Promise<UpdateDow
     if (process.platform === 'win32') {
       // 安装目录 = 当前 exe 所在目录；/D 固定它，覆盖注册表记录也保证「目录不变」
       const args = buildSilentInstallArgs(dirname(app.getPath('exe')));
-      // spawn 选项与参数数组是同一份 NSIS 契约（windowsVerbatimArguments 防止
-      // Node 自动给含空格的 /D= 加引号，见 updaterInstallArgs.ts）
-      const child = spawn(installer, args, SILENT_INSTALL_SPAWN_OPTIONS);
-      // 等待进程真正启动：spawn 对「文件不存在 / 被杀软清理」不会同步抛错，
-      // 只发 error 事件；不确认就退出应用会导致「装也没装、应用却没了」。
-      await new Promise<void>((resolve, reject) => {
-        child.once('spawn', () => resolve());
-        child.once('error', reject);
-      });
-      child.unref(); // 脱离父进程：应用退出后安装器继续运行
+      try {
+        // spawn 选项与参数数组是同一份 NSIS 契约（windowsVerbatimArguments 防止
+        // Node 自动给含空格的 /D= 加引号，见 updaterInstallArgs.ts）
+        await spawnInstallerDetached(installer, args);
+      } catch (error) {
+        if (!isElevationRequiredError(error)) throw error;
+        // perMachine 安装包清单为 requireAdministrator：CreateProcess 不弹 UAC，
+        // 只会返回 EACCES。改走 ShellExecute runas（用户需确认一次 UAC）。
+        emitProgress(win, {
+          status: 'elevating',
+          received: 0,
+          total: 0,
+          percent: 100,
+          path: installer
+        });
+        await spawnInstallerElevated(installer, args);
+      }
     } else {
       // 非 Windows 分发为 dmg/AppImage，无 NSIS 静默参数，沿用系统打开方式
       const error = await shell.openPath(installer);
@@ -468,6 +593,8 @@ async function launchSilentInstall(win: BrowserWindow | null): Promise<UpdateDow
   } catch (e) {
     installing = false;
     const message = messageOf(e);
+    // 失败即弃包：不让 90MB 安装包留在磁盘上（重试会重新下载并校验）
+    await discardInstaller();
     emitProgress(win, {
       status: 'install-error',
       received: 0,
@@ -477,12 +604,4 @@ async function launchSilentInstall(win: BrowserWindow | null): Promise<UpdateDow
     });
     return { ok: false, error: message };
   }
-}
-
-/**
- * 手动重试安装（IPC 入口）。正常自动链路不经过这里——下载完成后由主进程直接
- * 调用 launchSilentInstall；此处仅用于自动安装失败后「设置 → 关于」页的重试。
- */
-export function installUpdate(win: BrowserWindow | null = null): Promise<UpdateDownloadResult> {
-  return launchSilentInstall(win);
 }

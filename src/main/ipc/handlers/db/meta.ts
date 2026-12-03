@@ -106,6 +106,24 @@ export function registerDbMetaHandlers(): void {
   );
 
   ipcMain.handle(
+    IpcChannels.DB_RELEASE_DATABASE,
+    async (_event, id: string, database: string): Promise<DbCreateResult> => {
+      const err = checkId(id) ?? checkName(database, '数据库名');
+      if (err) return { ok: false, error: err };
+      const conn = connections.get(id);
+      if (!conn) return { ok: false, error: '连接未建立' };
+      // 无跨库连接概念的类型（mysql/mssql/redis…）视为已释放：不给前端增加分支判断
+      if (!conn.releaseDatabase) return { ok: true };
+      try {
+        await conn.releaseDatabase(database.trim());
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: friendlyDbError(error, conn.kind) };
+      }
+    }
+  );
+
+  ipcMain.handle(
     IpcChannels.DB_LIST_FIELDS,
     async (
       _event,

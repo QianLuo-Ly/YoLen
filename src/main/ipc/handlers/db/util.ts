@@ -43,7 +43,10 @@ export interface ActiveConnection {
   host?: string;
   port?: number;
   user?: string;
-  /** 实际绑定的默认库（PostgreSQL 连接固定单库，用于多库校验） */
+  /**
+   * 主连接绑定的默认库（PostgreSQL 以此为主库，其余库由连接层按需另开辅助连接；
+   * 也用于 DB_CONNECT 的幂等比较，判断配置是否换了库）。
+   */
   database?: string;
   /**
    * 建连所用 SSH 隧道连接 id（未走隧道时为空）。
@@ -98,6 +101,12 @@ export interface ActiveConnection {
   listTables?: (database: string) => Promise<string[] | { items: string[]; truncated?: boolean }>;
   /** 类型特有：新建数据库（mongodb 建集合隐式建库 / es 建索引；mysql/pg 走 query SQL） */
   createDatabase?: (name: string) => Promise<void>;
+  /**
+   * 类型特有：释放某库的跨库连接（仅 PostgreSQL 实现）。
+   * 多选库后每条浏览过的库都挂着一条辅助连接，删库前必须先释放，
+   * 否则服务端报「database is being accessed by other users」。其余类型无此概念。
+   */
+  releaseDatabase?: (database: string) => Promise<void>;
   /** MongoDB 文档写操作（insert / update / delete，仅 mongodb 实现） */
   mongoWrite?: (
     op: MongoWriteOp,

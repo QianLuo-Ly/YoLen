@@ -2,6 +2,7 @@ import { app, BrowserWindow, net, protocol } from 'electron';
 import { createMainWindow } from './window';
 import { registerIpcHandlers } from './ipc';
 import { findBackgroundFile } from './ipc/handlers/bg';
+import { cleanupUpdateDir } from './ipc/handlers/updater';
 import { perfLog } from './perf';
 import { pathToFileURL } from 'url';
 import { appendFile, mkdir } from 'fs/promises';
@@ -83,6 +84,9 @@ if (!app.requestSingleInstanceLock()) {
     perfLog('app-ready');
     registerIpcHandlers();
     perfLog('ipc-registered');
+    // 更新收尾：删掉上轮升级留下的安装包。成功路径上那个包当时正被安装器进程占用，
+    // 本进程删不掉 —— 新版第一次启动是唯一可靠的时机（也顺带清掉历史版本堆积）。
+    void cleanupUpdateDir();
     // 背景图协议：读取 userData/background.<ext>，缺失时返回 404
     protocol.handle('yolen-bg', async () => {
       const file = await findBackgroundFile();
