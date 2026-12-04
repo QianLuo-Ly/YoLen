@@ -1,9 +1,9 @@
-import { type WebContents } from 'electron';
 import { IpcError } from '@shared/ipcError';
 import { MQ_DRIVERS, type DriverSpec } from '../../../drivers/registry';
 import { ensureDriver, isDriverInstalled } from '../../../drivers/install';
 import { loadDriverModule } from '../../../drivers/loader';
 import { broadcastToAll } from '../../lifecycle';
+import { createConnectionOwnerRegistry } from '../../connectionOwners';
 import {
   IpcChannels,
   MQ_KINDS,
@@ -146,26 +146,17 @@ export function friendlyMqOperateError(id: string, error: unknown): string {
 }
 
 /**
- * 连接归属：连接 id → 发起该连接的渲染上下文。
+ * 连接归属：连接 id → 发起该连接的渲染上下文（实现见 ../../connectionOwners.ts）。
  * MqDriver 是驱动层契约（rabbit/kafka/activemq 各自实现），不适合塞入 owner 字段，
  * 故用并列映射维护，与 connections 同生命周期。用途：渲染上下文失效时按归属回收。
  */
-const connectionOwners = new Map<string, WebContents>();
+const ownerRegistry = createConnectionOwnerRegistry();
 
 /** 登记连接归属（建连成功时调用） */
-export function bindConnectionOwner(id: string, owner: WebContents | undefined): void {
-  if (owner) connectionOwners.set(id, owner);
-  else connectionOwners.delete(id);
-}
+export const bindConnectionOwner = ownerRegistry.bind;
 
 /** 该渲染上下文发起且仍在线的连接 id */
-export function connectionIdsOwnedBy(owner: WebContents): string[] {
-  const ids: string[] = [];
-  for (const [id, entryOwner] of connectionOwners) {
-    if (entryOwner === owner) ids.push(id);
-  }
-  return ids;
-}
+export const connectionIdsOwnedBy = ownerRegistry.idsOwnedBy;
 
 /** 单次 MQ 操作超时：连接半死/心跳超时等异常态下驱动调用可能永不返回，超时兜底保证渲染层必得反馈 */
 export const MQ_OP_TIMEOUT_MS = 10_000;
@@ -192,7 +183,7 @@ export function withMqTimeout<T>(run: () => Promise<T>, fallbackError: string): 
 /** 连接断开（服务端关闭/心跳超时）：从池中移除并推送渲染层刷新「已连接」状态，杜绝假活 */
 export function handleMqClosed(id: string, name?: string): void {
   connections.delete(id);
-  connectionOwners.delete(id);
+  ownerRegistry.forget(id);
   connectionKinds.delete(id);
   // 广播到所有窗口：此前只发聚焦窗口，第二个窗口的「已连接」状态会静默失效
   broadcastToAll(IpcChannels.MQ_EVENT, {

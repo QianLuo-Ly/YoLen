@@ -6,25 +6,12 @@ import { onStoreWrite, readStoreValue } from './ipc/handlers/store';
 import { SECRET_MAX_CHARS, resolveSecret } from './ipc/secret';
 
 /**
- * 主进程出网代理（统一出口）。
- *
- * 背景：设置页早就允许配置 HTTP 代理（proxy.enabled / host / port / username / password），
- * 密码也确实加了密写进 settings 键——但**没有任何一处出网代码读取它**：
- * API 请求（handlers/api.ts）与驱动下载（drivers/install.ts）走 Node 原生 fetch（undici）直连，
- * 更新检查与安装包下载（handlers/updater.ts）走 Electron net.fetch（Chromium 网络栈）直连。
- * 界面配了个寂寞：企业内网强制出网时，接口调不通、驱动装不上、更新检查静默失败。
- *
- * 本模块是**唯一**的代理配置消费者与出网收口：
- * - 全部主进程 HTTP(S) 出网统一走 proxyFetch（module 外不再直接调 fetch / net.fetch）
- * - 启用代理时挂 undici ProxyAgent（CONNECT 隧道，支持 https 目标与代理认证）
- * - 未启用代理时行为与改动前完全一致（不附加 dispatcher，零回归）
- *
- * 为什么用 undici dispatcher，而不是 Electron 的 session.setProxy：
- * 1. 主进程全局 fetch 是 Node 实现（undici），根本不经过 Chromium 网络栈，session.setProxy 对它无效；
- * 2. 改用 net.fetch 会把请求交给 Chromium（自带 cookie 管理、受限 header 黑名单、缓存/HSTS 介入），
- *    对「要求完全掌控请求」的 API 调试工具是功能退化；
- * 3. session 级代理会影响该 session 的所有请求（含窗口加载），配置错误可能连页面都打不开。
- * dispatcher 只替换传输层，请求语义完全不变。
+ * 职责：主进程唯一出网出口，也是代理配置的唯一消费者（module 外禁止直接调 fetch / net.fetch）。
+ * 约束：启用代理时挂 undici ProxyAgent（CONNECT 隧道，支持 https 目标与代理认证）；
+ *       未启用时不附加 dispatcher，行为与直连一致。
+ * 取舍：用 dispatcher 而非 session.setProxy——主进程 fetch 走 Node/undici，不经 Chromium
+ *       网络栈，session.setProxy 对它无效；改 net.fetch 会引入 cookie 管理、header 黑名单与
+ *       HSTS 介入，且 session 级代理影响窗口加载，配置错误可能连页面都打不开。
  */
 
 /** 代理配置所在的存储键（与 renderer/utils/persist.ts 的 FILE_KEYS 映射一致） */
@@ -41,7 +28,7 @@ const CACHE_TTL_MS = 3_000;
 const HOST_RE = /^[A-Za-z0-9\-._:[\]]+$/;
 /** 主机名长度上限（DNS 名称上限 253，防超长输入参与 URL 构造） */
 const MAX_HOST_LEN = 253;
-/** 代理用户名长度上限（§5.2 #2 普通字符串上限内的合理值） */
+/** 代理用户名长度上限（普通字符串上限内的合理值） */
 const MAX_USERNAME_LEN = 256;
 
 /**
@@ -228,7 +215,7 @@ const TEST_TIMEOUT_MS = 15_000;
 function testInputToSettingsMap(input: unknown): Record<string, unknown> | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const o = input as Record<string, unknown>;
-  // §5.2：类型 / 长度 / 范围逐项校验，不合预期直接拒绝（不猜测、不兜底）
+  // 类型 / 长度 / 范围逐项校验，不合预期直接拒绝（不猜测、不兜底）
   if (typeof o.enabled !== 'boolean') return null;
   if (typeof o.host !== 'string' || o.host.length > MAX_HOST_LEN) return null;
   if (typeof o.port !== 'number' || !Number.isFinite(o.port)) return null;

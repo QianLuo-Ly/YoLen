@@ -7,24 +7,17 @@ import { normalizeRows } from './serialize';
 import { isResultQuery } from './sqlClassify';
 
 /**
- * ClickHouse 连接（官方 @clickhouse/client，HTTP 接口）。
- *
- * 与其余关系型一致：query 为 SQL 字符串，库/表用 system 系统表列出；
- * 驱动通过 loadDriver 运行时直装（官方包，见 drivers/registry.ts）。
- *
- * 与 mysql/pg/mssql 的差异：
- * - 无持久连接，每次请求独立鉴权（建连时探活验证 url/凭据，错误在建连阶段暴露）；
- * - 不设客户端级默认库：SQL 控制台按标签持 session_id，执行前先 USE 切库（客户端级
- *   database 会以 URL 参数覆盖会话内 USE，故必须留空）；其余查询全限定名，不受影响；
- * - 语句分流：返回结果集的（SELECT/SHOW/DESCRIBE/EXPLAIN/WITH）走 query(format=JSON，
- *   结果自带 meta 列名），其余（DDL/INSERT/ALTER 等）走 command（rowCount = written_rows）；
- * - 参数绑定用服务端 query_params（{p0:String} 占位符），位置参数数组在此映射为命名参数，
- *   值上下文安全替换，标识符位置一律由调用方用 quoteIdent 自行处理；
- * - SSL（config.ssl）：URL 切 https 并用自定义 Agent 放行自签名证书（对齐 PG/MSSQL 的
- *   「自签名也放行」语义；官方客户端内置 HTTPS 连接无 rejectUnauthorized 开关，须 http_agent）；
- * - 客户端级 clickhouse_settings 锁定两项服务端行为：
- *   64 位整数 JSON 引号输出（防 JS 精度丢失，对齐 MySQL bigNumberStrings）；
- *   mutations_sync=1（ALTER UPDATE/DELETE 同步返回，行编辑提交后刷新即可见新数据）。
+ * 职责：ClickHouse 连接（官方 @clickhouse/client，HTTP 接口）。驱动经 loadDriver 运行时直装。
+ * 约束（与 mysql/pg/mssql 的差异）：
+ * - 无持久连接，每次请求独立鉴权；建连时探活验证 url/凭据。
+ * - 不设客户端级默认库：SQL 控制台按标签持 session_id，执行前先 USE 切库
+ *   （客户端级 database 会以 URL 参数覆盖会话内 USE，必须留空）。
+ * - 语句分流：SELECT/SHOW/DESCRIBE/EXPLAIN/WITH 走 query（format=JSON，自带 meta 列名），
+ *   DDL/INSERT/ALTER 走 command（rowCount = written_rows）。
+ * - 参数绑定用服务端 query_params（{p0:String}），位置参数在此映射为命名参数。
+ * - SSL：URL 切 https + 自定义 Agent 放行自签名（官方客户端无 rejectUnauthorized 开关）。
+ * - clickhouse_settings 锁两项：64 位整数 JSON 引号输出（防 JS 精度丢失）、
+ *   mutations_sync=1（ALTER UPDATE/DELETE 同步返回）。
  */
 
 /** @clickhouse/client createClient 的最小类型（强类型 cast，不依赖驱动类型声明） */

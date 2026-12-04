@@ -3,17 +3,14 @@ import type { ApiAuth, ApiRequestBody, HttpMethod, KeyValuePair } from '@shared/
 import { messageOf } from '@shared/utils';
 
 /**
- * OpenAPI 3.x / Swagger 2.0 导入（纯函数，无副作用，可单测）。
- *
- * 一份描述文件通常含多个 operation → 批量生成多个请求条目。解析要点：
- * - 支持 JSON 与 YAML（JSON 先试 JSON.parse，失败再走 js-yaml；YAML 是 JSON 超集）
- * - 支持 `$ref`（`#/components/schemas/...`、`#/definitions/...`），带循环引用保护（深度上限 + 路径去重）
- * - 路径参数转 `{{param}}` 占位符（客户端以 `{{变量名}}` 引用环境变量，导入后由用户填值）
- * - 请求体示例从 requestBody / parameters 的 schema 生成（example → default → enum → 类型默认值）
- * - auth 从 securitySchemes 映射（http basic→basic、http bearer→bearer、apiKey→apikey、oauth2→bearer）
- *
- * 说明（路径参数策略）：选择 `{{param}}` 而非 `:param`，因为渲染层已有 `{{key}}` 环境变量替换链路
- * （store.resolveEnvText），与 curl 的 `:param` 需额外解析不同；用户只需在环境变量里填一次即可复用。
+ * 职责：OpenAPI 3.x / Swagger 2.0 导入（纯函数，无副作用，可单测）。一份描述文件通常含
+ *       多个 operation → 批量生成多个请求条目。
+ * 约束：
+ * - 支持 JSON 与 YAML（先试 JSON.parse，失败走 js-yaml；YAML 是 JSON 超集）；
+ * - 支持 $ref（#/components/schemas/…、#/definitions/…），带循环引用保护（深度上限 + 路径去重）；
+ * - 路径参数转 {{param}} 占位符，复用渲染层既有的环境变量替换链路（store.resolveEnvText）；
+ * - 请求体示例从 schema 生成（example → default → enum → 类型默认值）；
+ * - auth 从 securitySchemes 映射（basic / bearer / apiKey / oauth2→bearer）。
  */
 
 /** 输入文本长度上限（与主进程 pickApiTextFile 的 5MB 上限一致） */

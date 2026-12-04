@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import type { ModuleItem, ApiRequestItem } from '@shared/types';
 import type { ModuleMeta } from '../types';
-import { ApiIcon, StarIcon } from '@/components/icons';
+import { ApiIcon } from '@/components/icons';
 import { ViewSuspense } from '@/components/ui/ViewSuspense';
 import { OPEN_API_REQUEST_EVENT } from '../types';
 import { kindBadge } from './utils/methodColor';
@@ -12,7 +12,6 @@ import {
   loadRequests,
   saveRequest,
   subscribeRequests,
-  toggleFavorite,
   UNGROUPED_ID
 } from './utils/store';
 
@@ -22,6 +21,9 @@ const NewRequestModal = lazy(() =>
 );
 const ApiSidebarExtra = lazy(() =>
   import('./components/views/ApiSidebarExtra').then((m) => ({ default: m.ApiSidebarExtra }))
+);
+const ApiCollectionAction = lazy(() =>
+  import('./components/controls/CollectionAction').then((m) => ({ default: m.CollectionAction }))
 );
 const ApiTabsView = lazy(() =>
   import('./components/views/ApiTabsView').then((m) => ({ default: m.ApiTabsView }))
@@ -64,8 +66,7 @@ function toItem(r: {
 
 /**
  * API 调试模块注册。
- * 侧栏按「收藏区 + 分组 + 未分组」树形展示保存的请求；
- * 点击请求条目打开请求标签，可多标签切换。
+ * 侧栏按「分组 + 未分组」树形展示保存的请求；点击请求条目打开请求标签，可多标签切换。
  */
 export const apiClientModule: ModuleMeta = {
   key: 'api',
@@ -74,27 +75,11 @@ export const apiClientModule: ModuleMeta = {
     'HTTP / WebSocket / SSE / GraphQL / Socket.IO 调试（类似 Apifox / Postman 核心能力）',
   icon: <ApiIcon />,
   items: [],
-  /** 分组节点默认展开，收藏区 / 未分组区也默认展开 */
-  defaultExpandedIds: () => ['__favorites__', ...loadCollections().map((c) => c.id), UNGROUPED_ID],
+  /** 分组节点与未分组区默认展开 */
+  defaultExpandedIds: () => [...loadCollections().map((c) => c.id), UNGROUPED_ID],
   getDynamicItems: () => {
-    // 拷贝后排序，避免原地 sort 污染 store 内存缓存（排序会被持久化写回）
-    const requests = [...loadRequests()].sort(
-      (a, b) => Number(b.favorite ?? false) - Number(a.favorite ?? false)
-    );
+    const requests = loadRequests();
     const groups: ModuleItem[] = [];
-
-    // 收藏区（始终置顶，独立于分组）
-    const favs = requests.filter((r) => r.favorite);
-    if (favs.length > 0) {
-      groups.push({
-        id: '__favorites__',
-        name: '收藏',
-        description: '',
-        expandable: true,
-        selectable: false,
-        children: favs.map(toItem)
-      });
-    }
 
     // 分组（空分组也展示，展开后待放入请求）
     for (const col of loadCollections()) {
@@ -109,29 +94,22 @@ export const apiClientModule: ModuleMeta = {
       });
     }
 
-    // 未分组（系统默认组，常驻显示；排除已收藏，避免三处重复）
-    const ungrouped = requests.filter((r) => !r.collectionId && !r.favorite).map(toItem);
+    // 未分组（系统默认组，常驻显示）
     groups.push({
       id: UNGROUPED_ID,
       name: '未分组',
       description: '',
       expandable: true,
       selectable: false,
-      children: ungrouped
+      children: requests.filter((r) => !r.collectionId).map(toItem)
     });
 
-    // 分组顺序契约：收藏置顶 → 分组按创建顺序 → 未分组固定垫底
-    return groups.sort((a, b) => {
-      const rank = (id: string): number => {
-        if (id === '__favorites__') return 0;
-        if (id === UNGROUPED_ID) return 2;
-        return 1;
-      };
-      return rank(a.id) - rank(b.id);
-    });
+    // 分组顺序契约：分组按创建顺序 → 未分组固定垫底
+    return groups.sort((a, b) => Number(a.id === UNGROUPED_ID) - Number(b.id === UNGROUPED_ID));
   },
   subscribeItems: (listener) => subscribeRequests(listener),
   NewDialog: NewRequestModal,
+  newLabel: '新建请求',
   renderItem: (item: ModuleItem) => (
     <ViewSuspense>
       <ApiTabsView item={item} />
@@ -147,24 +125,13 @@ export const apiClientModule: ModuleMeta = {
       </ViewSuspense>
     );
   },
-  // 侧栏条目右侧的「收藏」按钮（收藏的请求置顶显示）
-  renderItemAction: (item) => {
-    const req = loadRequest(item.id);
-    if (!req) return null;
-    return (
-      <button
-        className={`sidebar-item-action${req.favorite ? ' active' : ''}`}
-        title={req.favorite ? '取消收藏' : '收藏'}
-        onClick={(e) => {
-          e.stopPropagation();
-          toggleFavorite(req.id);
-        }}
-      >
-        <StarIcon size={13} />
-      </button>
-    );
-  },
-  // 侧栏头部下方的工具区：历史 / 环境变量 / 新建分组入口（挂起时静默等待）
+  // 侧栏头部：「新建分组」与「新建请求」并排（历史 / 环境变量留在工具区）
+  renderHeaderAction: () => (
+    <Suspense fallback={null}>
+      <ApiCollectionAction />
+    </Suspense>
+  ),
+  // 侧栏头部下方的工具区：历史 / 环境变量（挂起时静默等待）
   renderSidebarExtra: () => (
     <Suspense fallback={null}>
       <ApiSidebarExtra />
@@ -179,8 +146,8 @@ export const apiClientModule: ModuleMeta = {
         { label: '删除分组', danger: true, kind: 'dialog', dialogKey: 'delete' }
       ];
     }
-    // 固定区（收藏 / 未分组）无操作
-    if (item.id === UNGROUPED_ID || item.id === '__favorites__') return null;
+    // 未分组为固定区，无操作
+    if (item.id === UNGROUPED_ID) return null;
     // 请求节点
     return [{ label: '移动到分组', kind: 'dialog', dialogKey: 'move' }];
   },

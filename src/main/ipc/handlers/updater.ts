@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, readdir, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'path';
-import { lazyRequire } from '../../lazyRequire';
+import { loadSemver } from '../../semver';
 import { proxyFetch } from '../../proxy';
 import { messageOf } from '@shared/utils';
 import { assertSafeRequestUrl } from '../security/trust';
@@ -23,41 +23,18 @@ import {
 } from '@shared/types';
 
 /**
- * 更新清单地址：Gitee 公开仓库根目录 version.json 的 raw 直链。
- * 仓库：https://gitee.com/YoLen_Ly/yolen（公开，默认分支 master）
- *
- * version.json 是【检查更新 + 下载更新】的单一事实源：
- *   {
- *     "version": "1.7.1",
- *     "notes": "更新说明",
- *     "url": "完整安装包直链",
- *     "sha512": "安装包 base64 校验值"
- *   }
- *
- * 更新策略（完整安装包，全程自动、无需用户点击）：
- * - 检查：拉取 version.json 比对 semver（仓库文件，改版本号 + push 即生效）
- * - 下载：流式下载完整安装包到 userData/updates/（sha512 完整性校验）
- * - 安装：下载完成后主进程自动触发 —— Authenticode 校验 → 静默运行 NSIS 安装器
- *   （/S --force-run --updated /D=<当前目录>）→ 退出本进程 → 安装器装完自动运行新版。
- *   `/S` 跳过全部向导页（含目录选择）；`/D` 把目录固定为当前安装目录；
- *   `--force-run` 让静默安装结束仍拉起新版（否则装完不启动应用）。
- *   spawn 必须带 `windowsVerbatimArguments: true`，否则 Node 会给含空格的 `/D=` 自动加引号，
- *   NSIS 会装到带尾部引号的错误目录（详见 updaterInstallArgs.ts）。
- *   **安装包清单是 requireAdministrator**（nsis.perMachine=true）：CreateProcess 不弹 UAC、
- *   直接报 EACCES，因此失败后要改走 ShellExecute runas 提权（详见 updaterElevate.ts）。
- *
- * 发版流程（已装旧版软件即可检查到新版本）：
- *   1. 改 package.json 版本号 + 更新 CHANGELOG.md
- *   2. npm run build:win（生成 dist/YoLen-{version}-setup.exe）
- *   3. node scripts/release.mjs --notes "..."（更新 version.json）
- *   4. 上传安装包到 Gitee Release（tag=v{version}）
- *   5. git push 仓库（version.json 生效 → 已装软件下次启动自动检查到新版本并更新）
+ * 职责：自动更新（检查 / 下载 / 静默安装）。清单为 Gitee 公开仓库根目录的 version.json
+ *       （raw 直链，默认分支 master），是检查与下载的单一事实源：
+ *       { version, notes, url, sha512 }。
+ * 流程：semver 比对 → 流式下载到 userData/updates/（sha512 校验）→ Authenticode 校验
+ *       → 静默运行 NSIS 安装器（/S --force-run --updated /D=<当前目录>）→ 退出本进程。
+ * 约束：
+ * - spawn 必须带 `windowsVerbatimArguments: true`，否则 Node 会给含空格的 `/D=` 自动加引号，
+ *   NSIS 会装到带尾部引号的错误目录（见 updaterInstallArgs.ts）。
+ * - 安装包清单是 requireAdministrator（nsis.perMachine=true）：CreateProcess 不弹 UAC、
+ *   直接报 EACCES，因此失败后要改走 ShellExecute runas 提权（见 updaterElevate.ts）。
+ * 发版流程见 docs/RELEASE.md。
  */
-
-/** 延迟加载 semver（版本比对首次用到时才 require，不随主进程启动加载） */
-function loadSemver(): typeof import('semver') {
-  return lazyRequire<typeof import('semver')>('semver');
-}
 
 const UPDATE_MANIFEST_URL = 'https://gitee.com/YoLen_Ly/yolen/raw/master/version.json';
 /** 默认发布页：从清单地址推导 Gitee releases 页（version.json 未提供 url 时兜底） */
@@ -202,7 +179,7 @@ function emitProgress(win: BrowserWindow | null, payload: UpdateDownloadProgress
  * 流式计算文件 sha512（base64）。
  *
  * 安装包 90MB 级：`readFile` 会把整包读进内存再交给 hash，峰值等于「文件大小 + 哈希器」，
- * 在弱机上是一次无谓的内存尖峰（AGENTS.md §5.1「大文件流式处理」，与响应体流式读取同一条守则）。
+ * 在弱机上是一次无谓的内存尖峰（大文件必须流式处理，与响应体流式读取同理）。
  * 分块喂 hash 后峰值只剩一个 64KB 级的读缓冲。
  *
  * 读流失败（文件被杀软隔离/删除）会在 'error' 上拒绝，由调用方清理半成品并按校验失败处理。
@@ -254,7 +231,7 @@ async function streamDownloadToFile(
     const reader = response.body.getReader();
     const file = await open(targetPath, 'w');
     let received = 0;
-    // 进度推送节流：每 chunk 一条 IPC 属于高频小事件，≥100ms 才发一次（§5.5 IPC 聚合）
+    // 进度推送节流：每 chunk 一条 IPC 属于高频小事件，≥100ms 才发一次（IPC 聚合）
     let lastEmitAt = 0;
     try {
       while (true) {

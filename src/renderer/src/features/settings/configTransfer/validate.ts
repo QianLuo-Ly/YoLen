@@ -1,15 +1,12 @@
 /**
- * 导入数据的字段级校验（纯函数，无 store / DOM 依赖，可在 node 环境单测）。
- *
- * 为什么需要这一层：配置文件既可能被手工编辑，也可能来自旧版本应用，**不能信任内容**。
- * 早先 registry 只判「是不是对象」，于是一个 `{}` 或 `{"id":"db_1"}` 会被当作合法连接写入
- * store —— 用户在导入结果里看到「已导入 1 条」，随后点开侧栏就崩在
- * `dbKindMeta(undefined).defaultPort`，且这个坏条目已经落盘，重启也不会好。
- *
- * 校验策略（按「缺了会不会崩」定，而不是照着 interface 逐字段搬）：
- * - **必填**：参与分发 / 渲染键运算、缺失即抛异常的字段（`kind` / `id` / `port` 等）；
- * - **可选容忍**：有安全默认值、缺失只会退化成空串的字段（`password` / `vhost` / `schemas`），
- *   不因为旧配置少一个空字段就整条拒收。
+ * 职责：导入数据的字段级校验（纯函数，无 store / DOM 依赖，可在 node 环境单测）。
+ * 约束：配置文件可能被手工编辑或来自旧版本，**不能信任内容**。只判「是不是对象」会让
+ *       `{}` 或 `{"id":"db_1"}` 被当作合法连接写入 store——用户看到「已导入 1 条」，
+ *       点开侧栏即崩在 `dbKindMeta(undefined).defaultPort`，且坏条目已落盘。
+ * 策略（按「缺了会不会崩」定，不照 interface 逐字段搬）：
+ * - **必填**：参与分发 / 渲染键运算、缺失即抛异常的字段（kind / id / port 等）；
+ * - **可选容忍**：有安全默认值、缺失只退化成空串的字段（password / vhost / schemas），
+ *   不因旧配置少一个空字段就整条拒收。
  */
 
 import {
@@ -21,6 +18,7 @@ import {
   type SshConnectionConfig
 } from '@shared/types';
 import type { ApiCollection, ApiEnvironment } from '@/features/api-client/utils/store';
+import type { ConnectionGroup } from '@/utils/connectionGroups';
 
 /** 支持的 HTTP 方法（Postman 解析与导入校验共用，避免两份清单漂移） */
 export const HTTP_METHODS: ReadonlySet<string> = new Set([
@@ -158,7 +156,6 @@ export function isApiRequestItem(value: unknown): value is ApiRequestItem {
   if (!isStr(value.name) || !isStr(value.kind) || !API_ITEM_KINDS.has(value.kind)) return false;
   if (!isStr(value.url)) return false;
   if (value.collectionId !== undefined && !isStr(value.collectionId)) return false;
-  if (value.favorite !== undefined && typeof value.favorite !== 'boolean') return false;
 
   if (value.kind !== 'http') return true;
 
@@ -182,6 +179,12 @@ export function isApiEnvironment(value: unknown): value is ApiEnvironment {
 
 /** API 集合：只有 id/name，但仍要防 `{}` 之类的空条目污染分组列表 */
 export function isApiCollection(value: unknown): value is ApiCollection {
+  if (!isRecord(value)) return false;
+  return isStr(value.id) && isStr(value.name);
+}
+
+/** 连接侧栏分组（db / mq / ssh 共用）：只有 id/name，同样要防空条目 */
+export function isConnectionGroup(value: unknown): value is ConnectionGroup {
   if (!isRecord(value)) return false;
   return isStr(value.id) && isStr(value.name);
 }

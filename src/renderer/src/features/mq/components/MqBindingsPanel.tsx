@@ -24,7 +24,7 @@ export function MqBindingsPanel({ connectionId, exchange, queues }: Props) {
   const [bindQueueName, setBindQueueName] = useState('');
   const [bindRoutingKey, setBindRoutingKey] = useState('');
   const [binding, setBinding] = useState(false);
-  // 绑定加载代际号：快速切换交换机时丢弃过期响应，防旧绑定覆盖新交换机（§5.4 代际守卫）
+  // 绑定加载代际号：快速切换交换机时丢弃过期响应，防旧绑定覆盖新交换机（代际守卫）
   const bindSeqRef = useRef(0);
 
   /** 加载选中交换机的绑定列表 */

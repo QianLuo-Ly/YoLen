@@ -1,12 +1,9 @@
 /**
- * SSH 端口转发的表单解析与校验（纯函数，无 DOM / store 依赖，可在 node 环境直接单测）。
- *
- * 为什么从 `ForwardPanel.tsx` 搬出来：这 7 个函数原来内联在组件文件顶部（约 120 行），
- * 想测「remote 转发 bindPort=0 要被拒」只能靠 jsdom 渲染整个面板 + 打桩 IPC，
- * 而这本来是一条纯字符串判断。同模块的 `monitor.ts` / `parseLog.ts` 早已是这个形态。
- *
- * 与主进程 `ssh/forward.ts` 的 `validateForwardRule` 规则保持一致：
- * 这里只做「提交前的即时反馈」，权威校验仍在主进程（不软化、也不与之矛盾）。
+ * 职责：SSH 端口转发的表单解析与校验（纯函数，无 DOM / store 依赖，可直接单测）。
+ * 约束：规则须与主进程 `ssh/forward.ts` 的 `validateForwardRule` 一致——这里只做
+ *       「提交前的即时反馈」，权威校验仍在主进程（不软化、也不与之矛盾）。
+ * 拆出原因：这 7 个函数原内联在 ForwardPanel.tsx（约 120 行），测「bindPort=0 要被拒」
+ *       只能靠 jsdom 渲染整个面板 + 打桩 IPC，而它本是纯字符串判断。
  */
 
 import type { SshForwardRule, SshForwardStatus, SshForwardType } from '@shared/types';

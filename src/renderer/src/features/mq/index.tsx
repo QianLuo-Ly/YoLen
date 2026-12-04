@@ -1,9 +1,16 @@
 import { lazy } from 'react';
 import type { ModuleMeta } from '@/features/types';
 import type { MqConnectionConfig } from '@shared/types';
-import { MqIcon } from '@/components/icons';
+import { FolderIcon, MqIcon } from '@/components/icons';
 import { ViewSuspense } from '@/components/ui/ViewSuspense';
+import { ConnectionGroupDialog, SidebarGroupAction } from '@/components/ui/ConnectionGroups';
 import { formatConnAddress } from '@/utils/connectionString';
+import {
+  GROUP_DIALOG_KEYS,
+  MOVE_TO_GROUP_MENU,
+  groupMenuItems,
+  isGroupNodeId
+} from '@/utils/connectionGroups';
 import { MqBrandIcon } from '@/components/ui/brand/MqBrandIcon';
 import {
   beginMqDisconnect,
@@ -12,6 +19,7 @@ import {
   loadConnection,
   loadConnections,
   markMqDisconnected,
+  mqGroups,
   refreshMqConnectedIds,
   replaceMqConnectedIds,
   subscribeConnections,
@@ -55,8 +63,13 @@ export const mqModule: ModuleMeta = {
   description: '多消息队列客户端（RabbitMQ / Kafka / ActiveMQ / RocketMQ 消息收发）',
   icon: <MqIcon />,
   items: [],
+  /** 分组节点默认展开：连接列表与改造前一样一眼可见（新分组创建后仍收起，与 API 调试一致） */
+  defaultExpandedIds: () => mqGroups.nodeIds(),
+  // 顶栏首个节点是分组容器（不可选中），默认选中要落到第一个真实连接
+  firstSelectableId: () => mqGroups.firstConnectionId(),
   getDynamicItems: () =>
-    loadConnections().map((c) => ({
+    // 侧栏按「分组 → 连接」展示：旧配置无 groupId，统一落在「未分组」
+    mqGroups.buildTree((c) => ({
       id: c.id,
       name: c.name,
       // 状态点反映「实际已建立」的连接池（多连接可同时在线），不再受「当前连接」单点语义限制
@@ -66,6 +79,7 @@ export const mqModule: ModuleMeta = {
   subscribeItems: (listener) => {
     const unsubConfig = subscribeConnections(listener);
     const unsubState = subscribeMqState(listener);
+    const unsubGroups = mqGroups.subscribe(listener);
     // 主进程连接池推送（建立 / 断开 / 服务端掉线）→ 同步本地镜像 → subscribeMqState 触发刷新
     const unsubPush = window.yolen.onMqConnectedChanged((ids) => {
       replaceMqConnectedIds(ids);
@@ -76,13 +90,18 @@ export const mqModule: ModuleMeta = {
     return () => {
       unsubConfig();
       unsubState();
+      unsubGroups();
       unsubPush();
     };
   },
   NewDialog: NewConnectionModal,
+  newLabel: '新建连接',
+  // 侧栏头部操作：新建分组（与「新建连接」贴靠）
+  renderHeaderAction: () => <SidebarGroupAction groups={mqGroups} />,
   // 侧栏连接条目图标：品牌 logo（RabbitMQ 兔子 / Kafka / ActiveMQ / RocketMQ），
-  // 与数据库侧边栏一致：26px 方形展示（去掉圆形裁切）
+  // 与数据库侧边栏一致：26px 方形展示（去掉圆形裁切）；分组 → 文件夹
   renderItemIcon: (item) => {
+    if (isGroupNodeId(item.id)) return <FolderIcon size={15} />;
     const conn = loadConnection(item.id);
     if (conn) return <MqBrandIcon kind={conn.kind} size={26} />;
     return null;
@@ -98,22 +117,38 @@ export const mqModule: ModuleMeta = {
       </ViewSuspense>
     );
   },
-  // 右键菜单：断开 / 删除连接
-  contextMenuItems: (item) => [
-    {
-      label: '断开连接',
-      onSelect: () => {
-        void disconnectConn(item.id);
+  // 右键菜单：分组 = 重命名/删除；连接 = 移动到分组 / 断开 / 删除
+  contextMenuItems: (item) => {
+    if (isGroupNodeId(item.id)) return groupMenuItems(item.id);
+    return [
+      MOVE_TO_GROUP_MENU,
+      {
+        label: '断开连接',
+        onSelect: () => {
+          void disconnectConn(item.id);
+        }
+      },
+      {
+        label: '删除连接',
+        danger: true,
+        onSelect: () => {
+          void removeConn(item.id);
+        }
       }
-    },
-    {
-      label: '删除连接',
-      danger: true,
-      onSelect: () => {
-        void removeConn(item.id);
-      }
-    }
-  ]
+    ];
+  },
+  // 分组相关弹窗（MQ 其余右键项都是直接执行，无需弹窗）
+  renderContextDialog: (item, onClose, dialogKey) => {
+    if (!dialogKey || !GROUP_DIALOG_KEYS.has(dialogKey)) return null;
+    return (
+      <ConnectionGroupDialog
+        groups={mqGroups}
+        item={item}
+        dialogKey={dialogKey}
+        onClose={onClose}
+      />
+    );
+  }
 };
 
 /**

@@ -13,16 +13,16 @@ import {
 export { checkId, checkName, checkOptionalNumber, checkPort };
 
 /**
- * 消息队列 IPC 参数校验助手（AGENTS.md §5.2 五项：类型 / 长度 / 数值范围 / 白名单 / 结构）。
+ * 消息队列 IPC 参数校验助手（类型 / 长度 / 数值范围 / 白名单 / 结构）。
  * 约定：每个校验函数返回错误信息字符串（合法返回 null），handler 层按各自结果形状
  * 返回结构化 { ok: false, error }（与 db/validate.ts 同风格，不抛错）。
  * MQ 模块此前直接透传参数到驱动（对比 db 模块的 checkConnectConfig 缺口），
- * 本次按 §5.2 补齐：连接配置 / 目的地名 / 消息体 / 条数 / id 均在此拦截。
+ * 五项校验：连接配置 / 目的地名 / 消息体 / 条数 / id 均在此拦截。
  */
 
-/** 连接名 / 主机 / 用户名上限（对齐 §5.2 模板 253） */
+/** 连接名 / 主机 / 用户名上限（上限 253） */
 const NAME_MAX = 253;
-/** 普通字符串上限（消息体：§5.1 速查普通字符串 1MB；与 Kafka 默认单条消息上限一致） */
+/** 普通字符串上限（消息体上限 1MB；与 Kafka 默认单条消息上限一致） */
 const BODY_MAX = 1024 * 1024;
 /** 密码上限（明文 1MB 的 base64 密文对应 1.4MB，对齐解密通道 SECRET_MAX_CHARS） */
 const PASSWORD_MAX = 1_400_000;
@@ -32,7 +32,7 @@ const DEST_MAX = 255;
 const TAIL_COUNT_MAX = 500;
 /** Kafka 主题名上限（broker 侧规定；与驱动层共用同一份规则） */
 const KAFKA_TOPIC_MAX = 249;
-/** Kafka 消费组 id 上限（Kafka 无硬性上限，按 §5.2 模板 253 约束） */
+/** Kafka 消费组 id 上限（Kafka 无硬性上限，按 253 约束） */
 const GROUP_ID_MAX = 253;
 
 /** 可选字符串校验（undefined / null / 空串合法；默认上限为本模块的名称类 253） */
@@ -40,7 +40,7 @@ export function checkOptionalString(value: unknown, field: string, max = NAME_MA
   return optionalString(value, field, max);
 }
 
-/** 消息体校验（类型 + 1MB 上限，§5.1 普通字符串上限） */
+/** 消息体校验（类型 + 1MB 上限） */
 export function checkBody(value: unknown): string | null {
   if (typeof value !== 'string') return '消息体类型不合法';
   if (value.length > BODY_MAX) return `消息体超长（上限 ${BODY_MAX / 1024 / 1024}MB）`;

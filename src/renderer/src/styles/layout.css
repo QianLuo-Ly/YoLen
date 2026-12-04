@@ -212,6 +212,7 @@ body.resizing {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   padding: 10px 14px 8px;
   font-size: 11px;
   font-weight: 600;
@@ -221,38 +222,87 @@ body.resizing {
   border-bottom: 1px solid var(--border-soft);
 }
 
-/* 头部按钮组（重新连接 + 新建），贴靠排列 */
+/* 模块名：侧栏拖窄时省略而不是把按钮挤出边界 */
+.sidebar-header-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 头部按钮组（重新连接 / 新建分组 / 新建连接），贴靠排列；极窄时换行而不溢出 */
 .sidebar-header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
 }
 
-.sidebar-new {
+.sidebar-header-actions > * {
+  flex-shrink: 0;
+}
+
+/* 头部主操作（图标 + 文字，如「新建连接」）：覆盖头部的字距 / 字重，避免与标题同款 */
+.sidebar-action {
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 20px;
+  gap: 3px;
   height: 20px;
+  padding: 0 5px;
   border-radius: 4px;
   color: var(--fg-dim);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 
-.sidebar-new:hover {
+.sidebar-action:hover {
   background: var(--bg-hover);
   color: var(--fg-bright);
 }
 
-/* 连接中的旋转反馈（重新连接按钮） */
-.sidebar-new-busy {
-  color: var(--accent);
-  cursor: wait;
+/* 侧栏过窄：新建按钮退化为纯图标（文字由 .sidebar-action-label 收起） */
+.sidebar-compact .sidebar-action {
+  width: 20px;
+  padding: 0;
+  justify-content: center;
 }
 
-.sidebar-new-busy svg {
-  animation: sidebar-spin 0.9s linear infinite;
+.sidebar-compact .sidebar-action-label {
+  display: none;
 }
 
+/* 量测态：同步加删、不参与绘制——强制显示文字且单行，用于量头部真实需求宽度 */
+.sidebar-header.measuring {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+/* 量测时按钮组也禁止换行并取自然宽度，否则它自己先换行，header 就量不出溢出 */
+.sidebar-header.measuring .sidebar-header-actions {
+  flex-wrap: nowrap;
+  min-width: max-content;
+}
+
+/* 量测时标题也不许压缩：平时它先缩到 0 吸收溢出，会让「放不下」量成「刚好放下」 */
+.sidebar-header.measuring .sidebar-header-title {
+  flex-shrink: 0;
+}
+
+.sidebar-header.measuring .sidebar-action {
+  width: auto;
+  padding: 0 5px;
+  justify-content: flex-start;
+}
+
+.sidebar-header.measuring .sidebar-action-label {
+  display: inline;
+}
+
+/* 供各模块的「进行中」图标复用（设置页检查更新 / 数据库驱动探测） */
 @keyframes sidebar-spin {
   to {
     transform: rotate(360deg);

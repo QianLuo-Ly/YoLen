@@ -66,7 +66,7 @@ describe('totalWaitMs', () => {
 });
 
 describe('DEFAULT_BACKOFF', () => {
-  it('与 AGENTS.md §5.4 约定的口径一致', () => {
+  it('与统一退避口径一致', () => {
     expect(DEFAULT_BACKOFF.baseMs).toBe(2_000);
     expect(DEFAULT_BACKOFF.capMs).toBe(30_000);
     expect(DEFAULT_BACKOFF.maxAttempts).toBe(5);

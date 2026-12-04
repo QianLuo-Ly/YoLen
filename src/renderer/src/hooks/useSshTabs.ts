@@ -51,6 +51,9 @@ export function useSshTabs() {
 
   /** 打开（或激活已打开的）连接标签；重复打开同一连接只激活，不产生第二个标签 */
   const openSshTab = useCallback((connId: string) => {
+    // 只接受真实连接：侧栏分组节点、已删配置的 id 传进来会开出一个
+    // 「连接配置不存在」的空会话标签（全局搜索跳转分组时就会踩到）
+    if (!loadSshConnection(connId)) return;
     setState((prev) =>
       prev.tabs.includes(connId)
         ? { ...prev, activeId: connId }

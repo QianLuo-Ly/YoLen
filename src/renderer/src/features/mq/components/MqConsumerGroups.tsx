@@ -54,7 +54,7 @@ function resetConsequence(
 /**
  * Kafka 消费组视图（仅 Kafka 连接展示）：左侧消费组列表 + 右侧详情（成员 + 分区位点与堆积）。
  * 位点重置为危险操作，须经「选择模式 → 二次确认」两步。
- * 异步加载均以代际号丢弃过期响应（§5.4）。
+ * 异步加载均以代际号丢弃过期响应。
  */
 export function MqConsumerGroups({ connectionId }: Props) {
   const [groups, setGroups] = useState<MqConsumerGroup[]>([]);

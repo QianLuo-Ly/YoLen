@@ -7,13 +7,13 @@ const AUTH_FAILED_RE = /all configured authentication methods failed|permission 
 /** 私钥解析/口令问题 */
 const KEY_ERROR_RE =
   /private[ _-]?key|passphrase|unable to parse|unsupported key format|encrypted private key/i;
-/** 原始错误透传时的长度上限（AGENTS.md §5.7：服务端堆栈清洗首行 + 截断 ≤120 字符） */
+/** 原始错误透传时的长度上限（服务端堆栈清洗首行 + 截断 ≤120 字符） */
 const MAX_ERROR_LEN = 120;
 
 /**
  * SSH/SFTP 错误友好化：把 ssh2 / Node 网络层的英文原始错误翻译为可操作的中文提示；
  * 未匹配的错误截断后透传原消息。连接/命令/SFTP 类错误一律走本函数，
- * 禁止裸 messageOf 透传驱动错误（AGENTS.md §5.3 错误脱敏）。
+ * 禁止裸 messageOf 透传驱动错误（错误脱敏）。
  */
 export function friendlySshError(error: unknown): string {
   const message = messageOf(error);

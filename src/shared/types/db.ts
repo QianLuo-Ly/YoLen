@@ -299,6 +299,11 @@ export interface DbConnectionConfig extends TlsConfigFields {
    * @see shared/types/terminal.ts 的 SshForwardRule
    */
   sshConnId?: string;
+  /**
+   * 所属侧栏分组 id（未设置 = 「未分组」）。
+   * 旧配置没有该字段，读取时按未分组展示，无需迁移。
+   */
+  groupId?: string;
 }
 
 /** 连接测试 / 建立连接的结果 */

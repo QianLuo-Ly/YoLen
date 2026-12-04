@@ -7,18 +7,18 @@ import { checkId, checkName, checkPort, isPlainObject, optionalString } from '..
 export { checkId, checkName, checkPort };
 
 /**
- * 数据库 IPC 参数校验助手（AGENTS.md §5.2 五项：类型 / 长度 / 数值范围 / 白名单 / 结构）。
+ * 数据库 IPC 参数校验助手（类型 / 长度 / 数值范围 / 白名单 / 结构）。
  * 约定：每个校验函数返回错误信息字符串（合法返回 null），handler 层按各自结果形状
  * 返回结构化 { ok: false, error }（与 db 模块既有约定一致，不抛错）。
  */
 
-/** 标识符类参数上限（连接名 / 库名 / 表名 / schema / 索引 / 集合 / Key，对齐 §5.2 模板 253） */
+/** 标识符类参数上限（连接名 / 库名 / 表名 / schema / 索引 / 集合 / Key，上限 253） */
 const NAME_MAX = 253;
 /** 连接 id 上限 */
 const ID_MAX = 253;
-/** SQL 上限（§5.2 速查：SQL 5MB） */
+/** SQL 上限（SQL 5MB） */
 const SQL_MAX = 5 * 1024 * 1024;
-/** 普通字符串上限（查询上下文 context 等，§5.2 速查：普通字符串 1MB） */
+/** 普通字符串上限（查询上下文 context 等，上限 1MB） */
 const STRING_MAX = 1024 * 1024;
 /** 密码上限（明文 1MB 的 base64 密文对应 1.4MB，对齐 SECURITY_DECRYPT_SECRET 上限） */
 const PASSWORD_MAX = 1_400_000;
@@ -35,7 +35,7 @@ export const IMPORT_ROWS_MAX = 50_000;
 export const IMPORT_BYTES_MAX = 32 * 1024 * 1024;
 /** 导入列数上限（映射条数） */
 export const IMPORT_COLUMNS_MAX = 500;
-/** 单个单元格长度上限（对齐 §5.2 普通字符串 1MB） */
+/** 单个单元格长度上限（上限 1MB） */
 export const IMPORT_CELL_MAX = 1024 * 1024;
 /**
  * SQLite 单次导入行数上限（显著低于其余类型）：
@@ -126,7 +126,7 @@ export function checkConnectConfig(config: unknown): string | null {
 }
 
 /**
- * DB_IMPORT_ROWS 入参校验（§5.2 五项：类型 / 长度 / 数值范围 / 白名单 / 结构）。
+ * DB_IMPORT_ROWS 入参校验（类型 / 长度 / 数值范围 / 白名单 / 结构）。
  * 行数据量上限见上方常量；batchSize 不在此拒绝（由 handler clamp 到安全范围）。
  */
 export function checkImportRequest(request: unknown): string | null {

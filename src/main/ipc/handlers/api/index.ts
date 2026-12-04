@@ -282,7 +282,7 @@ async function readBodyStream(
  * 发送 HTTP 请求（主进程执行，规避渲染进程 CORS 限制）。
  * 使用 Node 原生 fetch（undici），支持超时、响应体大小控制与安全重定向跟随；
  * 出网统一经 proxyFetch，启用代理设置时走配置的 HTTP 代理（见 main/proxy.ts）。
- * 入参按 §5.2 校验（见 checkApiRequest），校验失败不发起请求。
+ * 入参逐项校验（见 checkApiRequest），校验失败不发起请求。
  */
 export async function sendApiRequest(data: unknown): Promise<ApiResponseResult> {
   const start = Date.now();
@@ -379,7 +379,7 @@ const CREDENTIAL_HEADER_KEYS = new Set(['authorization', 'cookie', 'proxy-author
  * 导出前脱敏：把认证配置中的秘密值（basic 密码 / bearer token / apikey 值）
  * 与凭据头（Authorization / Cookie 等）的值替换为占位符，保留字段结构
  * （导入后仍可识别认证方式，重新填写即可）。
- * 凭据加密链路只覆盖应用内持久化；导出文件会离开应用，明文写盘违反 AGENTS.md §5.3，
+ * 凭据加密链路只覆盖应用内持久化；导出文件会离开应用，明文写盘即凭据泄漏，
  * 因此一律脱敏，返回值标记是否确实发生了脱敏（供 UI 提示用户）。
  */
 function sanitizeForExport(data: ApiRequestItem): { sanitized: ApiRequestItem; stripped: boolean } {
@@ -419,7 +419,7 @@ function sanitizeForExport(data: ApiRequestItem): { sanitized: ApiRequestItem; s
 export async function exportApiRequest(data: unknown): Promise<ApiFileResult> {
   const win = hostWindow();
   if (!win) return { ok: false, error: '无窗口' };
-  // 结构校验：此前 data 为 null 时在 defaultPath 解引用处直接抛 TypeError（§5.2 #5）
+  // 结构校验：此前 data 为 null 时在 defaultPath 解引用处直接抛 TypeError
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return { ok: false, error: '请求数据不合法' };
   }

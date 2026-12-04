@@ -1,27 +1,13 @@
 /**
- * 安装器「需要管理员权限」时的提权启动路径。
- *
- * ## 为什么必须单独处理
- *
- * `nsis.perMachine: true`（整机安装，快捷方式写公共桌面/开始菜单）会让 electron-builder
- * 把安装器清单编成 `requestedExecutionLevel: requireAdministrator`。而
- * `child_process.spawn` 底层是 **CreateProcess**，它**不会弹 UAC**：遇到要求提权的映像
- * 直接失败 `ERROR_ELEVATION_REQUIRED`(740)，libuv 归一为 `EACCES`。
- *
- * 现象就是用户看到的 `spawn ...YoLen-1.9.6-setup.exe EACCES` —— 文件存在、哈希校验通过、
- * ACL 给足权限，却怎么也起不来；而手动双击同一个 exe 却能装（双击走 ShellExecute
- * 会自动弹 UAC）。这也是「per-user 包能自动更新、转 perMachine 后突然全挂」的原因：
- * 1.9.2 及更早的安装包清单是 asInvoker，1.9.4 起才是 requireAdministrator。
- *
- * ## 解法
- *
- * 补上 ShellExecute 的 `runas` 谓词。Electron 没有直接暴露 ShellExecuteEx，
- * 唯一不引第三方依赖（如 sudo-prompt / elevate.exe）的入口是 PowerShell 的
- * `Start-Process -Verb RunAs`。代价是用户要确认一次 UAC —— 整机安装的固有成本，
- * 除非把打包配置改回 per-user，否则绕不过去。
- *
- * 为什么不 `shell.openPath(installer)`：它同样走 ShellExecute 能弹 UAC，
- * 但**不能传参数**，`/S /D=<当前目录>` 全丢 —— 会退化成弹向导、且可能装到别的目录。
+ * 职责：安装器需要管理员权限时的提权启动路径。
+ * 约束：`nsis.perMachine: true` 会把安装器清单编成 requireAdministrator，而
+ *       child_process.spawn 底层 CreateProcess **不弹 UAC**，直接失败
+ *       ERROR_ELEVATION_REQUIRED(740) / libuv 归一为 EACCES——文件存在、哈希通过、
+ *       权限给足也起不来，而手动双击却能装（双击走 ShellExecute 会自动弹 UAC）。
+ * 做法：补 ShellExecute 的 runas 谓词。Electron 未暴露 ShellExecuteEx，不引第三方依赖的
+ *       唯一入口是 PowerShell `Start-Process -Verb RunAs`，代价是用户确认一次 UAC。
+ * 限制：不能用 `shell.openPath(installer)`——它走 ShellExecute 能弹 UAC 但**不能传参数**，
+ *       `/S /D=<当前目录>` 全丢，会退化成弹向导且可能装到别的目录。
  */
 
 /** Windows 下 Node 把「拒绝访问 / 需要提权」报成的 errno */

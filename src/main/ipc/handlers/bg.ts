@@ -55,7 +55,7 @@ async function removeBackgroundFiles(keep?: string): Promise<void> {
 
 /** 保存背景图片（dataURL → userData/background.<ext>），返回协议 URL；先落临时文件再原子替换 */
 export async function saveBackground(dataUrl: string): Promise<string> {
-  // 类型校验（§5.2 #1）：非字符串入参此前靠正则隐式转字符串后才失败，这里显式拒绝
+  // 类型校验：非字符串入参此前靠正则隐式转字符串后才失败，这里显式拒绝
   if (typeof dataUrl !== 'string') throw new Error('无效的图片数据');
   const match = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
   if (!match) throw new Error('无效的图片数据');

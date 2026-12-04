@@ -210,7 +210,7 @@ export function RequestEditor({ request }: Props) {
         auth: op.auth ?? { type: 'none' },
         tests: []
       }));
-      // 一次批量写入（避免逐条写盘放大，§5.5）
+      // 一次批量写入（避免逐条写盘放大）
       saveRequests(items);
       const suffix = parsed.truncated ? '（接口数超上限，已截断）' : '';
       showToast(`已从「${file.name ?? 'OpenAPI'}」导入 ${items.length} 个接口${suffix}`);
@@ -352,7 +352,7 @@ export function RequestEditor({ request }: Props) {
   };
 
   const handleSave = () => {
-    // 展开原请求保留 favorite 等未编辑字段（收藏状态不能被一次保存重置）
+    // 展开原请求，保留本次未编辑的字段（集合归属、脚本、提取规则等不能被一次保存重置）
     saveRequest({
       ...request,
       name: name.trim() || '未命名请求',

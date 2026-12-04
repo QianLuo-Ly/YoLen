@@ -1,19 +1,12 @@
 import { app, webContents, type WebContents } from 'electron';
 
 /**
- * 主进程常驻资源的归属与回收（连接生命周期底座）。
- *
- * 背景：SSH / WebSocket / SSE / DB / MQ 的连接都常驻主进程，不随 React 组件卸载释放，
- * 必须由主进程自己知道「什么时候该回收」。此前各模块各写一套清理钩子，而且只挂了
- * webContents 的 'destroyed' —— 而**整页刷新不会触发 'destroyed'**：
- * Ctrl+R / location.reload()（main.tsx 的 ErrorBoundary 兜底重载）/ HMR 全量刷新，
- * 都会销毁渲染层 JS 上下文但保留同一个 webContents。刷新后 React cleanup 不执行，
- * 且 WS/SSE 的 connectionId 是每次挂载新生成的 UUID，旧连接在主进程彻底不可寻址，
- * 只能等到窗口关闭才回收 —— 终端跑大输出 / WS 长连接面板开着时刷新一次就多留一套
- * socket / SSH client / keepalive 定时器，反复刷新线性累积。
- *
- * 本模块把「渲染上下文失效」与「应用退出」两类时机统一收口，业务模块只注册回调，
- * 不再各自挂钩子（避免同一个关注点出现多份实现与漂移的清理覆盖范围）。
+ * 职责：主进程常驻资源的归属与回收（连接生命周期底座）。
+ * 约束：SSH / WS / SSE / DB / MQ 连接常驻主进程，业务模块只注册回调，统一由本模块在
+ *       两类时机回收：渲染上下文失效（关窗 / 刷新 / 崩溃）与应用退出。
+ *       不能只挂 webContents 的 'destroyed'——**整页刷新不触发它**（Ctrl+R / ErrorBoundary
+ *       重载 / HMR 全量刷新都保留同一个 webContents），刷新后旧连接在主进程彻底不可寻址，
+ *       只能等窗口关闭才回收，反复刷新会线性累积 socket / SSH client / keepalive 定时器。
  */
 
 /** 渲染上下文失效清理：窗口销毁 / 整页刷新 / 渲染进程崩溃 */

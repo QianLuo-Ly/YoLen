@@ -50,7 +50,7 @@ describe('checkPort（端口范围）', () => {
   });
 });
 
-describe('checkBody（消息体 1MB 上限，§5.1）', () => {
+describe('checkBody（消息体 1MB 上限）', () => {
   it('普通消息通过；超 1MB 拒绝', () => {
     expect(checkBody('hello')).toBeNull();
     expect(checkBody('x'.repeat(1024 * 1024))).toBeNull();
@@ -87,7 +87,7 @@ describe('checkOptionalNumber（可选数值）', () => {
   });
 });
 
-describe('checkConnectConfig（连接配置结构校验，§5.2）', () => {
+describe('checkConnectConfig（连接配置结构校验）', () => {
   it('合法 RabbitMQ 配置：通过', () => {
     expect(checkConnectConfig(validConfig())).toBeNull();
   });

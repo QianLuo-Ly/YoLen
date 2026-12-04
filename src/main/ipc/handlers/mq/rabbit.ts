@@ -15,6 +15,12 @@ interface TxChannel extends Amqp.Channel {
   txRollback(): Promise<void>;
 }
 
+/**
+ * 建立 RabbitMQ 连接（amqplib）。
+ * @param cfg 连接配置，密码可为 enc: 密文（主进程内解密）
+ * @param onClose 连接被动关闭（驱动断线 / 服务端关闭）时的回调
+ * @returns 已就绪的 MqDriver
+ */
 export async function connectRabbit(
   cfg: MqConnectionConfig,
   onClose?: () => void

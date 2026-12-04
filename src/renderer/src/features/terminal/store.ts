@@ -1,5 +1,6 @@
 import type { SshConnectionConfig, SshJumpConfig } from '@shared/types';
 import { createConnectionStore } from '@/utils/connectionStore';
+import { createConnectionGroupStore } from '@/utils/connectionGroups';
 
 /** SSH 连接配置持久化键 */
 const STORAGE_KEY = 'yolen.ssh.connections';
@@ -153,3 +154,12 @@ export function subscribeSshReconnected(listener: (connId: string) => void): () 
   window.addEventListener(RECONNECTED_EVENT, handler);
   return () => window.removeEventListener(RECONNECTED_EVENT, handler);
 }
+
+/* ================= 侧栏分组（连接按分组展示；未设置 groupId = 未分组） ================= */
+
+/** SSH 连接的分组 store（侧栏构建、右键弹窗与配置迁移共用） */
+export const sshGroups = createConnectionGroupStore<SshConnectionConfig>({
+  storageKey: 'yolen.ssh.groups',
+  changeEvent: 'yolen:ssh-groups-changed',
+  connections: { loadAll: loadSshConnections, save: saveSshConnection }
+});

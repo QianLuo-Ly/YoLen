@@ -190,6 +190,120 @@ function socksConnect(socksPort: number, host: string, port: number): Promise<ne
 }
 
 describe('startSocks5Server', () => {
+  it('隧道建立前到达的数据不丢失（请求后紧接一个分片）', async () => {
+    const echo = await listenEcho();
+    // 故意延迟建隧道：制造「请求已解析、隧道尚未就绪」的窗口
+    const socks = await startSocks5Server({
+      openStream: (host, port) =>
+        new Promise<Duplex>((resolve, reject) => {
+          setTimeout(() => {
+            tcpOpenStream(host, port).then(resolve, reject);
+          }, 120);
+        })
+    });
+    try {
+      const received = await new Promise<string>((resolve, reject) => {
+        const socket = net.connect({ host: '127.0.0.1', port: socks.port }, () => {
+          socket.write(Buffer.from([0x05, 0x01, 0x00]));
+        });
+        let stage: 0 | 1 = 0;
+        let buf = Buffer.alloc(0);
+        let out = '';
+        // CONNECT 回复只消费一次：之后到达的全是回显数据
+        let replyRead = false;
+        const timer = setTimeout(() => reject(new Error('超时：分片被丢弃')), 3000);
+        socket.on('data', (chunk: Buffer) => {
+          if (stage === 0) {
+            buf = Buffer.concat([buf, chunk]);
+            if (buf.length < 2) return;
+            buf = buf.subarray(2);
+            stage = 1;
+            const hostBuf = Buffer.from('127.0.0.1', 'utf8');
+            const portBuf = Buffer.alloc(2);
+            portBuf.writeUInt16BE(echo.port);
+            socket.write(
+              Buffer.concat([
+                Buffer.from([0x05, 0x01, 0x00, 0x03, hostBuf.length]),
+                hostBuf,
+                portBuf
+              ])
+            );
+            // 请求发出后单独再发一个分片：此时服务端隧道还没建好
+            setTimeout(() => socket.write('early-chunk'), 10);
+            return;
+          }
+          buf = Buffer.concat([buf, chunk]);
+          if (!replyRead) {
+            if (buf.length < 10) return;
+            buf = buf.subarray(10);
+            replyRead = true;
+          }
+          out += buf.toString('utf8');
+          buf = Buffer.alloc(0);
+          if (out.length >= 'early-chunk'.length) {
+            clearTimeout(timer);
+            socket.destroy();
+            resolve(out);
+          }
+        });
+        socket.once('error', reject);
+      });
+      expect(received).toBe('early-chunk');
+    } finally {
+      await socks.close();
+      await echo.close();
+    }
+  });
+
+  it('问候 + 请求 + 大数据一次写出时不被握手长度上限误拒', async () => {
+    const echo = await listenEcho();
+    const socks = await startSocks5Server({ openStream: tcpOpenStream });
+    try {
+      const payload = 'x'.repeat(5000); // 超过握手阶段累积上限（4096）
+      const received = await new Promise<string>((resolve, reject) => {
+        const socket = net.connect({ host: '127.0.0.1', port: socks.port }, () => {
+          const hostBuf = Buffer.from('127.0.0.1', 'utf8');
+          const portBuf = Buffer.alloc(2);
+          portBuf.writeUInt16BE(echo.port);
+          socket.write(
+            Buffer.concat([
+              Buffer.from([0x05, 0x01, 0x00]), // 问候
+              Buffer.from([0x05, 0x01, 0x00, 0x03, hostBuf.length]), // 请求头
+              hostBuf,
+              portBuf,
+              Buffer.from(payload, 'utf8') // 紧跟的业务数据
+            ])
+          );
+        });
+        let buf = Buffer.alloc(0);
+        let replyRead = false;
+        let out = '';
+        const timer = setTimeout(() => reject(new Error('超时：一次写出的数据未被转发')), 3000);
+        socket.on('data', (chunk: Buffer) => {
+          buf = Buffer.concat([buf, chunk]);
+          if (!replyRead) {
+            // 问候回复 2 字节 + CONNECT 回复 10 字节，可能分批到达
+            if (buf.length < 12) return;
+            buf = buf.subarray(12);
+            replyRead = true;
+          }
+          out += buf.toString('utf8');
+          buf = Buffer.alloc(0);
+          if (out.length >= payload.length) {
+            clearTimeout(timer);
+            socket.destroy();
+            resolve(out);
+          }
+        });
+        socket.once('error', reject);
+      });
+      expect(received).toBe(payload);
+    } finally {
+      await socks.close();
+      await echo.close();
+    }
+  });
+
   it('完成握手并把流量转发到目标', async () => {
     const echo = await listenEcho();
     const socks = await startSocks5Server({ openStream: tcpOpenStream });

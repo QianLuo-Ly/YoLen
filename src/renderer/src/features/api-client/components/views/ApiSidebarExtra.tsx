@@ -3,9 +3,8 @@ import type { EnvVar } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
 import { ModalActions } from '@/components/ui/ModalActions';
 import { Select } from '@/components/ui/Select';
-import { ClockIcon, EnvIcon, FolderIcon, PlusIcon, TrashIcon } from '@/components/icons';
+import { ClockIcon, EnvIcon, PlusIcon, TrashIcon } from '@/components/icons';
 import { HistoryModal } from '../modals/HistoryModal';
-import { CollectionModal } from '../modals/CollectionModal';
 import {
   createEnvironment,
   deleteEnvironment,
@@ -190,22 +189,14 @@ function EnvModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** API 模块侧栏工具区：请求历史 / 环境变量 / 新建分组入口 */
+/** API 模块侧栏工具区：请求历史 / 环境变量入口（「新建分组」已移到侧栏头部） */
 export function ApiSidebarExtra() {
   const [showEnv, setShowEnv] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [showCollection, setShowCollection] = useState(false);
 
   return (
     <>
       <div className="sidebar-extra">
-        <button
-          className="sidebar-extra-btn"
-          title="新建分组：把请求分组管理"
-          onClick={() => setShowCollection(true)}
-        >
-          <FolderIcon size={13} /> 新建分组
-        </button>
         <button
           className="sidebar-extra-btn"
           title="请求历史：发送过的请求可一键恢复"
@@ -221,7 +212,6 @@ export function ApiSidebarExtra() {
           <EnvIcon size={13} /> 环境变量
         </button>
       </div>
-      {showCollection && <CollectionModal onClose={() => setShowCollection(false)} />}
       {showHistory && <HistoryModal onClose={() => setShowHistory(false)} />}
       {showEnv && <EnvModal onClose={() => setShowEnv(false)} />}
     </>

@@ -1,13 +1,12 @@
 /**
- * IPC 错误码契约（三端共用：主进程抛出 / preload 解码 / 渲染层消费）。
- *
- * 背景与约定（AGENTS.md §5.7）：
- * - 「预期业务失败」继续走 `{ ok: false, error }` 结果对象（渲染层按 ok 分支，已有 128 处消费点）。
+ * 职责：IPC 错误码契约（三端共用：主进程抛出 / preload 解码 / 渲染层消费）。
+ * 约定：
+ * - 「预期业务失败」走 `{ ok: false, error }` 结果对象（渲染层按 ok 分支）。
  * - 「需要程序化区分失败类型」的异常走 throw：主进程 `throw new IpcError(code, message)`，
- *   经 trust.ts 的全局 handle 包装自动编码为信封文本跨桥，preload 解码后渲染层拿到
- *   带 `.code` 的 Error（`getIpcErrorCode(e)` 读取）。
- * - 未打码的普通 Error 原样透传（仅文案，无 code）——渲染层拿不到 code 时按通用失败处理。
- *   因此**只给真正需要分型的错误打码**，不为「以后可能有用」贴标签。
+ *   经 trust.ts 全局 handle 包装编码跨桥，preload 解码后渲染层拿到带 `.code` 的 Error
+ *   （`getIpcErrorCode(e)` 读取）。
+ * - 未打码的普通 Error 原样透传（仅文案，无 code）。**只给真正需要分型的错误打码**，
+ *   不为「以后可能有用」贴标签。
  */
 
 /** IPC 错误码。新增值时同步更新 IPC_ERROR_CODES 运行时集合（decode 侧校验用） */

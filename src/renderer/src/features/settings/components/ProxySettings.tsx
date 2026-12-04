@@ -19,7 +19,7 @@ export function ProxySettings() {
 
   // 文本字段本地即时编辑 + 停止输入后统一落盘：
   // set() 每次都会「整个 settings JSON 序列化 + localStorage + 主进程 store 全量重写」，
-  // 此前逐键调用等同于每敲一个字符写一次盘（AGENTS.md §5.5 要求编辑持久化防抖）。
+  // 此前逐键调用等同于每敲一个字符写一次盘（要求编辑持久化防抖）。
   const [host, setHost] = useState(() => get<string>(SettingKeys.PROXY_HOST, ''));
   const [port, setPort] = useState(() => get<number>(SettingKeys.PROXY_PORT, 1080));
   const [username, setUsername] = useState(() => get<string>(SettingKeys.PROXY_USERNAME, ''));

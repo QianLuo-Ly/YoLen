@@ -5,7 +5,7 @@ import { TLS_PEM_CIPHER_MAX_LEN, type TlsVerifyMode } from '@shared/types';
  *
  * 为什么单独成文件而不是放进 main/ipc/tls.ts：tls.ts 需要秘密解密（secret.ts → electron.safeStorage），
  * 而 db/validate.ts、mq/validate.ts 都是被单测直接引用的纯函数模块，一旦牵进 electron 就全挂。
- * 供两处 validate 共用同一份判定（§5.6 复用优先：两边各写一份必然漂移）。
+ * 供两处 validate 共用同一份判定（复用优先：两边各写一份必然漂移）。
  * 约定与两个 validate 模块一致：返回错误信息字符串（合法返回 null）。
  */
 

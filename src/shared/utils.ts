@@ -3,13 +3,13 @@ import type { KeyValuePair } from './types';
 import type { TlsVerifyMode } from './types/tls';
 
 /**
- * 按数据库类型引用标识符（表名 / 列名 / 库名）：
- * MySQL 协议族（mysql / mariadb / doris）与 ClickHouse 用反引号
- * （ClickHouse 双引号在部分设置下被当字符串字面量，反引号恒为标识符；
- * MariaDB 协议兼容、Doris 走 MySQL 协议，标识符语法与 MySQL 一致，统一反引号）、
- * PostgreSQL 用双引号、SQL Server 用方括号，标识符内的引号双写转义。
- * 主进程（DDL/SHOW 拼接）与渲染进程（SQL 生成）共用，语义统一。
- * 协议族判定复用 isMysqlFamily 单一事实源，新增协议兼容类型无需改本函数。
+ * 按数据库类型引用标识符（表名 / 列名 / 库名），标识符内的引号双写转义。
+ * 引用符：MySQL 协议族（mysql / mariadb / doris）与 ClickHouse 用反引号（ClickHouse 双引号
+ * 在部分设置下被当字符串字面量），PostgreSQL / SQLite / Oracle 用双引号，SQL Server 用方括号。
+ * 主进程（DDL / SHOW 拼接）与渲染进程（SQL 生成）共用；协议族判定复用 isMysqlFamily。
+ * @param kind 数据库类型；无 SQL 标识符语义的类型（redis / mongodb / es / influxdb）抛错
+ * @param name 原始标识符，不做大小写转换
+ * @returns 带引用符的标识符
  */
 export function quoteIdent(kind: DbKind, name: string): string {
   if (isMysqlFamily(kind) || kind === 'clickhouse') return `\`${name.replace(/`/g, '``')}\``;
@@ -28,8 +28,10 @@ export function quoteIdent(kind: DbKind, name: string): string {
 }
 
 /**
- * 拼接已启用查询参数到 URL（主进程发送请求与渲染层代码生成共用同一规则，
- * 避免「同一规则两端各写一份」漂移）。URL 非法时原样返回 baseUrl。
+ * 拼接已启用查询参数到 URL（主进程发送请求与渲染层代码生成共用同一规则）。
+ * @param baseUrl 原始 URL；非法时原样返回，不抛错
+ * @param params 查询参数列表，只拼接 enabled 且 key 非空的项
+ * @returns 追加参数后的 URL 字符串
  */
 export function buildQueryString(baseUrl: string, params: KeyValuePair[]): string {
   try {
@@ -99,7 +101,7 @@ export function detectJsonFormat(body: string): 'json' | 'text' {
  * CSI（ESC [ 参数 中间字节 最终字节：颜色/光标/擦除）、OSC/DCS（ESC ] ... 以 BEL 或 ESC \ 终止：标题/超链接）、
  * 其余单字节 C0 控制字符。
  * 远端文本（SSH 输出、MQ 消息、K8s 日志）进提示条 / 标题 / 复制文本前必须清洗，
- * 防伪造状态行 / 超链接 / 控制字符注入（AGENTS.md §5.3 渲染安全）。
+ * 防伪造状态行 / 超链接 / 控制字符注入（渲染安全）。
  * 正则用 fromCharCode 构造 ESC，避免字面控制字符触发 ESLint no-control-regex。
  */
 const ESC_CHAR = String.fromCharCode(27);
@@ -138,9 +140,11 @@ export function stripAnsi(text: string): string {
 
 /**
  * 并发限制执行：最多 limit 个任务同时进行，按序写入结果（与输入同序）。
- * 纯函数（无 Electron 依赖），主进程驱动安装（install.ts）、Jolokia 探测（mq/jolokia.ts）
- * 等场景共用，避免各模块各写一份（§5.6 复用优先）。
- * limit ≤ 0 时退化为 0 并发（不执行任何任务）；items 为空直接返回空数组。
+ * 纯函数（无 Electron 依赖），主进程驱动安装、Jolokia 探测等场景共用。
+ * @param items 待处理项
+ * @param limit 最大并发数；≤ 0 时退化为 0 并发（不执行任何任务）
+ * @param fn 处理函数，接收项与其原始下标
+ * @returns 与输入同序的结果数组；items 为空时返回空数组
  */
 export async function mapWithLimit<T, R>(
   items: T[],
@@ -160,16 +164,14 @@ export async function mapWithLimit<T, R>(
 }
 
 /**
- * TLS 校验策略判定（纯函数，主进程主/渲染侧共用，便于单测覆盖）。
- *
+ * TLS 校验策略判定（纯函数，三端共用，便于单测覆盖）。
  * 规则：
- * 1. 显式设置 tlsMode → 以其为准（用户显式意图最高，包括「有 CA 但仍放宽」的调试场景）；
- * 2. 未设置 → **verify（默认严格校验）**。
- *
- * 为什么改掉「未导入 CA 就放行自签名」：那等于默认关闭证书链校验，中间人可解密全部流量
- * 并窃取数据库/MQ 口令 —— 与「企业级工具」的定位直接冲突，且用户从界面上看不出自己没受保护。
- * 自签名场景改为**显式**选择「放宽」，或导入该证书的 CA；默认路径不再有静默降级。
- * 原 `hasCustomCa` 参数随默认值变更失去意义，已从签名移除（有 CA 与否都校验）。
+ * 1. 显式设置 tlsMode → 以其为准（含「有 CA 但仍放宽」的调试场景）；
+ * 2. 未设置 → verify（默认严格校验）。
+ * 默认不放行自签名：那等于关闭证书链校验，中间人可解密全部流量并窃取口令，且界面上
+ * 看不出自己没受保护。自签名场景须显式选「放宽」或导入该证书 CA，不做静默降级。
+ * @param mode 用户配置的校验策略（未设置时为 undefined）
+ * @returns 生效的校验策略
  */
 export function resolveTlsMode(mode: TlsVerifyMode | undefined): TlsVerifyMode {
   if (mode === 'verify' || mode === 'insecure') return mode;

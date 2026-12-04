@@ -10,7 +10,7 @@ const sockets = new Map<string, { socket: WebSocket; target: WebContents }>();
 
 /** connectionId 长度上限（形如 ws_<uuid>，≤64；留足余量，防被攻陷渲染层灌入超长 key） */
 const MAX_CONN_ID_LEN = 128;
-/** 连接 URL 长度上限（AGENTS.md §5.2 普通字符串 1MB 内的合理 WebSocket URL 上限） */
+/** 连接 URL 长度上限（普通字符串 1MB 内的合理 WebSocket URL 上限） */
 const MAX_WS_URL_LEN = 8192;
 /** 单帧发送文本长度上限（普通字符串 1MB，防无界数据灌入 socket） */
 const MAX_FRAME_LEN = 1024 * 1024;
@@ -133,7 +133,7 @@ export function registerWebSocketHandlers(): void {
 
   ipcMain.handle(IpcChannels.WS_CONNECT, async (event, url: unknown, connectionId: unknown) => {
     const target = event.sender;
-    // 参数校验：可信来源 + url/connectionId 类型与长度（AGENTS.md §5.2）。
+    // 参数校验：可信来源 + url/connectionId 类型与长度。
     // 校验失败时用原始 connectionId（若为字符串）推送 error，渲染层按 connectionId 过滤能收到。
     const rawConnId = typeof connectionId === 'string' ? connectionId : 'unknown';
     if (!isTrustedSender(event)) {

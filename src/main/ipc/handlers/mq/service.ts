@@ -18,6 +18,12 @@ import { connectRocketMq } from './rocketmq';
 
 // ── 连接生命周期 ─────────────────────────────────────────────────────
 
+/**
+ * 按 cfg.kind 分派到具体驱动建连。Pulsar 无纯 JS 驱动，直接抛错。
+ * @param cfg 连接配置，kind 决定分派目标（密码可为 enc: 密文，由各驱动自行解密）
+ * @param onClose 连接被动断开时的回调（主动 disconnect 不触发），供 connectMq 清理登记
+ * @returns 已就绪的驱动实例
+ */
 export async function buildDriver(
   cfg: MqConnectionConfig,
   onClose?: () => void
@@ -73,6 +79,12 @@ const connectingMq = new Map<string, Promise<void>>();
  */
 const disconnectWhileMqConnecting = new Set<string>();
 
+/**
+ * 建立 MQ 连接（同 id 并发去重；已存在连接先断开再重连）。
+ * @param cfg 连接配置，id 用作连接池键
+ * @param owner 发起连接的渲染上下文，用于上下文失效时按归属回收
+ * @returns 建连结果；失败返回 { ok:false, error }，不抛异常
+ */
 export async function connectMq(
   cfg: MqConnectionConfig,
   owner?: WebContents

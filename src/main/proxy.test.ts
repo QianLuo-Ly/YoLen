@@ -74,7 +74,7 @@ describe('toProxyConfig', () => {
     expect(config?.url).toBe('http://proxy.corp:3128');
   });
 
-  it('端口为小数时四舍五入取整（§5.2：先 isFinite 再 round，防小数端口进 URL）', () => {
+  it('端口为小数时四舍五入取整（先 isFinite 再 round，防小数端口进 URL）', () => {
     const config = toProxyConfig({
       [SettingKeys.PROXY_ENABLED]: true,
       [SettingKeys.PROXY_HOST]: 'proxy.corp',

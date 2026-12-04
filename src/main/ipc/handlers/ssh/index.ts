@@ -68,13 +68,13 @@ import {
  * 上传/下载走主进程原生对话框选择本地路径（sandbox 渲染层无文件系统访问）。
  */
 
-/** SSH 命令长度上限（AGENTS.md §5.2：命令 4KB） */
+/** SSH 命令长度上限（命令 4KB） */
 const MAX_CMD_LEN = 4096;
 /** SSH_EXEC 单次输出累计上限（超出即截断并销毁流） */
 const MAX_EXEC_OUTPUT_LEN = 1024 * 1024;
 /** 文本文件读写大小上限（与 READ_TEXT 截断阈值一致） */
 const MAX_TEXT_FILE_LEN = 2 * 1024 * 1024;
-/** 单次 shell 输入长度上限（AGENTS.md §5.2：普通 1MB，容纳超大粘贴，防无界数据灌入） */
+/** 单次 shell 输入长度上限（普通 1MB，容纳超大粘贴，防无界数据灌入） */
 const MAX_SHELL_INPUT_LEN = 1024 * 1024;
 
 export function registerSshHandlers(): void {

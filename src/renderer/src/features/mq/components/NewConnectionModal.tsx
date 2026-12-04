@@ -146,6 +146,8 @@ export function NewConnectionModal({ onClose, initial }: Props) {
           adminSsl
         }
       : {}),
+    // 侧栏分组归属：表单不编辑分组，但编辑保存必须原样带回，否则改一次配置就掉出分组
+    ...(initial?.groupId ? { groupId: initial.groupId } : {}),
     ...tls
   });
 

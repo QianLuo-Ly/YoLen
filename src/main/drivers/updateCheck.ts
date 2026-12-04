@@ -12,16 +12,12 @@ import { classifyDriverError } from './driverErrors';
 import { isUpdateAvailable } from './versionCheck';
 
 /**
- * 驱动更新检查（设置页「驱动管理」的数据源）。
- *
- * 对 DB/MQ 每个驱动：读磁盘已装版本 + 拉 npm 元数据，算出「范围内最新版本」。
- * 只提示范围内（semver `^`）更新——跨大版本可能需要适配代码变更，随应用发版走；
- * dist-tags.latest 一并返回供 UI 提示「存在更新的 major，需升级 YoLen」。
- *
- * 单驱动失败（网络不通 / 该包元数据异常）只影响该条目的 error 字段，不拖垮整份清单；
- * 失败按 driverErrors 归类（network / other），渲染层据此把「整片连不上源」聚合成一条横幅，
- * 而不是 16 行重复同一句报错。
- *
+ * 职责：驱动更新检查（设置页「驱动管理」的数据源）。对每个 DB/MQ 驱动读磁盘已装版本
+ *       + 拉 npm 元数据，算出「范围内最新版本」。
+ * 约束：只提示范围内（semver ^）更新——跨大版本可能需适配代码，随应用发版走；
+ *       dist-tags.latest 一并返回，供 UI 提示「存在更新的 major，需升级 YoLen」。
+ *       单驱动失败只写该条目的 error 字段，不拖垮整份清单；失败按 driverErrors 归类
+ *       （network / other），渲染层据此把「整片连不上源」聚合成一条横幅。
  * 源：入参 registry（设置页显式传入）优先，缺省按环境变量 > 设置项解析。
  */
 

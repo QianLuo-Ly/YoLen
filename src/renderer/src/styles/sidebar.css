@@ -37,12 +37,6 @@
   background: var(--accent-soft);
 }
 
-/* 收藏按钮激活态（星标点亮） */
-.sidebar-item-action.active,
-.sidebar-item-action.active:hover {
-  color: var(--warning);
-}
-
 /* ===== 环境变量编辑 ===== */
 
 .modal-desc {

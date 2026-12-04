@@ -16,6 +16,7 @@ import {
   CopyIcon,
   DatabaseIcon,
   DownloadIcon,
+  FolderIcon,
   KeyIcon,
   PencilIcon,
   RefreshIcon,
@@ -23,6 +24,13 @@ import {
   TerminalIcon,
   TrashIcon
 } from '@/components/icons';
+import { ConnectionGroupDialog, SidebarGroupAction } from '@/components/ui/ConnectionGroups';
+import {
+  GROUP_DIALOG_KEYS,
+  MOVE_TO_GROUP_MENU,
+  groupMenuItems,
+  isGroupNodeId
+} from '@/utils/connectionGroups';
 import { showToast } from '@/utils/toast';
 import { copyText } from '@/utils/clipboard';
 import {
@@ -30,11 +38,11 @@ import {
   notifyDriverDownloading
 } from '@/components/ui/driver/driverDownloadEvents';
 import { DbBrandIcon } from '@/components/ui/brand/DbBrandIcon';
-import { ReconnectButton } from './components/controls/ReconnectButton';
 import { PickDbButton } from './components/controls/PickDbButton';
 import { PickSchemaButton } from './components/controls/PickSchemaButton';
 import { dbNodeId, listDatabasesOf, loadTablesOf } from './dbTree';
 import {
+  dbGroups,
   deleteConnection,
   ensureConnected,
   isDbConnectedLocal,
@@ -42,10 +50,10 @@ import {
   loadConnection,
   loadConnections,
   notifyDriversChanged,
+  reconnectConnection,
   refreshConnectedIds,
   refreshDbDriverStatus,
   replaceConnectedIds,
-  resolveSelectedConn,
   subscribeConnections,
   subscribeDbState
 } from './store';
@@ -106,9 +114,13 @@ export const databaseModule: ModuleMeta = {
   description: '多数据库客户端（MySQL / PostgreSQL / ClickHouse 等连接与 SQL 查询）',
   icon: <DatabaseIcon />,
   items: [],
+  /** 分组节点默认展开：连接列表与改造前一样一眼可见（新分组创建后仍收起，与 API 调试一致） */
+  defaultExpandedIds: () => dbGroups.nodeIds(),
+  // 顶栏首个节点是分组容器（不可选中），默认选中要落到第一个真实连接
+  firstSelectableId: () => dbGroups.firstConnectionId(),
   getDynamicItems: () => {
-    // 状态点反映「实际已建立」的连接池（多连接可同时在线），不再受「当前连接」单点语义限制
-    return loadConnections().map((c) => {
+    // 侧栏按「分组 → 连接」展示：旧配置无 groupId，统一落在「未分组」
+    return dbGroups.buildTree((c) => {
       // SQLite 文件型数据库：侧栏描述用文件路径（无 user@host:port 概念）
       const description = dbKindMeta(c.kind).fileBased
         ? c.filePath || '(未指定文件)'
@@ -122,9 +134,10 @@ export const databaseModule: ModuleMeta = {
     });
   },
   subscribeItems: (listener) => {
-    // 连接配置变更 + 连接池状态变更都触发侧栏刷新（状态点多连接联动）
+    // 连接配置变更 + 连接池状态变更 + 分组增删改都触发侧栏刷新（状态点多连接联动）
     const unsubConfig = subscribeConnections(listener);
     const unsubState = subscribeDbState(listener);
+    const unsubGroups = dbGroups.subscribe(listener);
     // 主进程连接池推送（连接建立/断开/服务端掉线）→ 同步本地镜像 → subscribeDbState 触发刷新
     const unsubPush = window.yolen.onDbConnectedChanged((ids) => {
       replaceConnectedIds(ids);
@@ -132,31 +145,15 @@ export const databaseModule: ModuleMeta = {
     return () => {
       unsubConfig();
       unsubState();
+      unsubGroups();
       unsubPush();
     };
   },
   NewDialog: NewConnectionModal,
-  // 侧栏头部操作：重新连接（选中连接时）+ 新建 SQL 控制台（仅关系型，能力矩阵判定）
-  renderHeaderAction: (selectedId) => {
-    const conn = resolveSelectedConn(selectedId);
-    const canSql = conn !== undefined && dbKindCapabilities(conn.kind).canSqlConsole;
-    return (
-      <>
-        {conn && <ReconnectButton conn={conn} />}
-        {canSql && (
-          <button
-            className="sidebar-new"
-            title="新建 SQL 控制台"
-            onClick={() => {
-              openSqlConsole(conn.id);
-            }}
-          >
-            <TerminalIcon size={14} />
-          </button>
-        )}
-      </>
-    );
-  },
+  newLabel: '新建连接',
+  // 侧栏头部只留「新建分组」：重连 / 新建 SQL 控制台都已在连接节点右键菜单里，
+  // 头部每多一个按钮就多占一份宽度，窄侧栏下还得整体收成图标
+  renderHeaderAction: () => <SidebarGroupAction groups={dbGroups} />,
   // 树形加载：连接 → （库 → ）表（在线时刷新并写缓存；未连接时复用缓存）
   loadChildren: async (item) => {
     // 连接节点
@@ -231,8 +228,9 @@ export const databaseModule: ModuleMeta = {
   renderSelected: () => null,
   // 连接条目不再渲染右侧 SQL 面板（双击表直接在右侧展示数据表格）
   renderItem: () => null,
-  // 连接条目图标：品牌 logo（MySQL 海豚 / PostgreSQL 大象）；库 → 数据库图标；表 → 表格图标
+  // 连接条目图标：品牌 logo（MySQL 海豚 / PostgreSQL 大象）；分组 → 文件夹；库 → 数据库图标；表 → 表格图标
   renderItemIcon: (item) => {
+    if (isGroupNodeId(item.id)) return <FolderIcon size={15} />;
     const conn = loadConnection(item.id);
     if (conn) return <DbBrandIcon kind={conn.kind} size={26} />;
     if (item.id.startsWith('table|')) return <TableIcon size={20} />;
@@ -240,8 +238,10 @@ export const databaseModule: ModuleMeta = {
     if (item.id.startsWith('db|')) return <DatabaseIcon size={20} />;
     return null;
   },
-  // 右键菜单：连接节点 = 建库/编辑/删除；库节点（含 ES 索引）= 建集合/建 Key/删除；集合与 Key 节点 = 删除
+  // 右键菜单：分组 = 重命名/删除；连接节点 = 建库/移动分组/编辑/删除；库节点 = 建集合/建 Key/删除
   contextMenuItems: (item) => {
+    // 分组节点（「未分组」返回 null，无操作）
+    if (isGroupNodeId(item.id)) return groupMenuItems(item.id);
     // 连接节点
     const conn = loadConnection(item.id);
     if (conn) {
@@ -259,6 +259,22 @@ export const databaseModule: ModuleMeta = {
       items.push(
         // 刷新：与双击连接节点同一效果（重载子树并展开）。主流客户端的右键菜单第一项就干这个
         reloadNodeItem(item.id),
+        // 重新连接：断开后重建会话（刷新只重载树、不动连接池，服务端重启后仍需它）
+        {
+          label: '重新连接',
+          icon: <RefreshIcon size={14} />,
+          onSelect: () => {
+            void (async () => {
+              const res = await reconnectConnection(conn);
+              if (res.ok) {
+                showToast(`已连接 ${conn.name}`);
+                window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: conn.id }));
+              } else {
+                showToast(`连接失败：${res.error ?? conn.name}`, 'error');
+              }
+            })();
+          }
+        },
         // SQLite 文件即数据库，无需"新建数据库"操作（其余类型均可，redis/es 弹窗内各自提示）
         ...(caps.canCreateDatabase
           ? [
@@ -295,6 +311,7 @@ export const databaseModule: ModuleMeta = {
             })();
           }
         },
+        MOVE_TO_GROUP_MENU,
         { label: '属性', kind: 'dialog', icon: <PencilIcon size={14} /> },
         {
           label: '删除连接',
@@ -505,11 +522,24 @@ export const databaseModule: ModuleMeta = {
   },
   // 右键菜单 dialog 弹窗渲染（拆分至 renderDialogs.tsx，保持注册文件聚焦；
   // 懒加载组件挂起时静默等待，不闪空白弹窗）
-  renderContextDialog: (item, onClose, dialogKey) => (
-    <Suspense fallback={null}>
-      <DbContextDialog item={item} onClose={onClose} dialogKey={dialogKey} />
-    </Suspense>
-  ),
+  renderContextDialog: (item, onClose, dialogKey) => {
+    // 分组相关（新建/重命名/删除分组、移动到分组）由共用组件处理
+    if (dialogKey && GROUP_DIALOG_KEYS.has(dialogKey)) {
+      return (
+        <ConnectionGroupDialog
+          groups={dbGroups}
+          item={item}
+          dialogKey={dialogKey}
+          onClose={onClose}
+        />
+      );
+    }
+    return (
+      <Suspense fallback={null}>
+        <DbContextDialog item={item} onClose={onClose} dialogKey={dialogKey} />
+      </Suspense>
+    );
+  },
   // 侧栏节点右侧操作按钮：连接节点 = 选库；有 schema 层级的库节点 = 选 schema（其余节点不显示）
   renderItemAction: (item) => {
     const conn = loadConnection(item.id);

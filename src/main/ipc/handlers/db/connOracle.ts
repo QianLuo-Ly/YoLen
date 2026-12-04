@@ -3,21 +3,15 @@ import { loadDriver, resolvePassword, type ActiveConnection } from './util';
 import { normalizeRows, sanitize } from './serialize';
 
 /**
- * Oracle 连接（oracledb@6 thin 模式）。
- *
- * thin 模式（oracledb 6.x 默认）为纯 JS 实现，无需 Oracle Instant Client；
- * 与其余关系型一致：query 为 SQL 字符串，schema 用 ALL_* 系统视图列出。
- *
- * 与 mysql/pg 的差异：
- * - 连接串为 host:port/service_name（config.databases[0] 作为 service name，缺省用连接用户名）；
- * - schema 即用户：listDatabases 返回当前用户可见的 schema（ALL_USERS），
- *   listTables 按 owner 过滤返回纯表名（树中 schema 即「库」层，与 PG 的 db→schema 不同）；
- * - 参数绑定用 :1 / :2 位置占位符（oracledb execute 的 binds 数组）；
- * - CLOB 列以字符串返回（fetchAsString 声明），避免 LOB 句柄无法序列化；
- * - 标识符用双引号（quoteIdent 默认分支），表名/列名大小写敏感；
- * - 分页用 OFFSET ... ROWS FETCH NEXT ... ROWS ONLY（Oracle 12c+）；
- * - 已知限制：NUMBER 列默认返回 JS number，精度 > 15 位（如雪花 ID）会丢精度，
- *   与主流工具（DataGrip/DBeaver）一致，暂不做全局字符串化（会拖累正常数字列展示）。
+ * 职责：Oracle 连接（oracledb@6 thin 模式，纯 JS，无需 Instant Client）。
+ * 约束（与 mysql/pg 的差异）：
+ * - 连接串 host:port/service_name（config.databases[0] 作 service name，缺省用连接用户名）；
+ * - schema 即用户：listDatabases 返回 ALL_USERS 可见 schema，listTables 按 owner 过滤返回
+ *   纯表名（树中 schema 即「库」层，与 PG 的 db→schema 不同）；
+ * - 参数绑定用 :1 / :2 位置占位符；CLOB 列以字符串返回（fetchAsString，避免 LOB 句柄）；
+ * - 标识符双引号、大小写敏感；分页用 OFFSET ... ROWS FETCH NEXT ... ROWS ONLY（12c+）。
+ * 限制：NUMBER 列返回 JS number，精度 > 15 位（雪花 ID）会丢精度——与 DataGrip/DBeaver
+ *       一致，不做全局字符串化（会拖累正常数字列展示）。
  */
 interface OracleExecuteResult {
   rows?: unknown[];

@@ -5,14 +5,12 @@ import type { ResolvedTlsOptions } from './tlsOptions';
 import { lazyRequire } from '../../lazyRequire';
 
 /**
- * TLS 连接配置统一解析（数据库 / 消息队列 / 后续 API 客户端 mTLS 共用）。
- *
- * 为什么收敛到一处：TLS 校验与证书链的处理此前散落在各驱动里，且**行为不一致**——
- * 全部是硬编码的「放行自签名」，既没有校验开关也没有 CA 导入通道（企业审计必挂）。
- * 各驱动只负责把本函数返回的选项塞进自己 SDK 对应字段，判定/解密逻辑保持单一来源。
- *
- * 纯函数部分（ResolvedTlsOptions / isInsecureTls / tlsOptionsFingerprint）拆到 ./tlsOptions，
- * 此处只保留必须触碰 electron 的解密与组装。对外仍从本模块统一导出，调用方无需关心拆分。
+ * 职责：TLS 连接配置统一解析（数据库 / 消息队列 / API 客户端 mTLS 共用）。
+ * 约束：各驱动只负责把本函数返回的选项塞进自己 SDK 的对应字段，判定 / 解密逻辑保持
+ *       单一来源——分散到各驱动会漂移（曾全部硬编码「放行自签名」，既无校验开关
+ *       也无 CA 导入通道，企业审计必挂）。
+ * 拆分：纯函数部分（ResolvedTlsOptions / isInsecureTls / tlsOptionsFingerprint）在
+ *       ./tlsOptions，此处只保留必须触碰 electron 的解密与组装；对外仍统一导出。
  */
 export type { ResolvedTlsOptions } from './tlsOptions';
 export { isInsecureTls, tlsOptionsFingerprint } from './tlsOptions';

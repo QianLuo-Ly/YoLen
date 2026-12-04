@@ -1,6 +1,6 @@
 {
-  "version": "1.9.8",
-  "notes": "修复整机安装包在自动更新阶段无法提权安装、安装包残留于磁盘的问题；PostgreSQL 连接支持多选库浏览，控制台多语句结果改为标签切换，执行键位与结果集交互对齐主流客户端",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.8/YoLen-1.9.8-setup.exe",
-  "sha512": "XiM/RHMdpaER1+1klN4VQgYUYmYGDxNt/+DxTge5alyMNgo74yepZuIXz+5UY0y2t7ZA++d7GE3B2jv6lAIKxA=="
+  "version": "1.9.9",
+  "notes": "终端 / 数据库 / 消息队列 / API 调试的侧栏支持按分组管理连接与请求；标签栏总宽度超出单行时自动折行，连接名与标签并排显示；API 调试移除请求收藏，此前收藏的请求自动归入「未分组」",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.9/YoLen-1.9.9-setup.exe",
+  "sha512": "n7kVXz9f7eK0Svt5AbuXrfDU0jHyVQXj5D8lsA0S7CKOFM1/ygobJUmgAilMHYM1FGVtJjGfQuumWfRoR6jRFg=="
 }

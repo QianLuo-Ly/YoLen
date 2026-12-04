@@ -126,6 +126,20 @@ export default function ModuleContent({
       badge: cfg ? formatConnAddress(cfg.host, cfg.port, cfg.user) : undefined
     };
   });
+  // ── 标签栏三行封顶：溢出时淘汰最早打开的标签 ──
+  // tabs / sshTabs 数组顺序即打开顺序，最左 = 最早打开。静默关闭：连开多个标签时
+  // 一次可能连关好几个，逐条提示只会把屏幕刷满。
+  const closeEarliestTab = () => {
+    const first = tabs[0];
+    if (!first) return;
+    onCloseTab(first.id);
+  };
+  const closeEarliestSshTab = () => {
+    const first = sshTabs[0];
+    if (!first) return;
+    onCloseSshTab(first);
+  };
+
   const sshSection =
     sshTabs.length > 0 ? (
       <ViewSuspense>
@@ -139,6 +153,7 @@ export default function ModuleContent({
             onClose={onCloseSshTab}
             onCloseOthers={onCloseSshOthers}
             onCloseAll={onCloseSshAll}
+            onOverflow={closeEarliestSshTab}
           />
           <div className="ssh-tab-panes">
             {sshTabs.map((id) => (
@@ -181,16 +196,17 @@ export default function ModuleContent({
       return (
         <ViewSuspense>
           <section className="module-page module-page--full">
-            {/* 顶部信息条（顶层）：表标签 ⇄ 控制台标签切换时这一条始终在，不会消失或跳动。
+            {/* 顶部信息条与标签栏同一行：表标签 ⇄ 控制台标签切换时这一条始终在，不会消失或跳动。
                 顺序固定为「信息条 → 标签栏 → 内容」 */}
-            {renderTabHeader(activeTab.connId)}
             <TabBar
+              leading={renderTabHeader(activeTab.connId)}
               tabs={tabs.map(toTabMeta)}
               activeId={activeTabId}
               onActivate={onActivateTab}
               onClose={onCloseTab}
               onCloseOthers={onCloseOthers}
               onCloseAll={onCloseAll}
+              onOverflow={closeEarliestTab}
             />
             {/* 控制台同样保活：切标签不丢未执行的 SQL 草稿、已执行结果与滚动位置 */}
             <div className="keepalive-panes">
@@ -257,15 +273,16 @@ export default function ModuleContent({
       return (
         <ViewSuspense>
           <section className="module-page module-page--full">
-            {/* 表名标题行（顶层）：与控制台分支同一顺序（信息条 → 标签栏 → 内容） */}
-            {renderTabHeader(activeTab.connId, activeTab.comment)}
+            {/* 表名标题行与标签栏同一行：与控制台分支同一顺序（信息条 → 标签栏 → 内容） */}
             <TabBar
+              leading={renderTabHeader(activeTab.connId, activeTab.comment)}
               tabs={tabs.map(toTabMeta)}
               activeId={activeTabId}
               onActivate={onActivateTab}
               onClose={onCloseTab}
               onCloseOthers={onCloseOthers}
               onCloseAll={onCloseAll}
+              onOverflow={closeEarliestTab}
             />
             {/* 表/集合视图保活：切标签不丢排序、分页、已加载行，也不再重新建连重查 */}
             <div className="keepalive-panes">

@@ -46,20 +46,24 @@ function normalize(item: unknown): ApiRequestItem | null {
 /**
  * 形状补全：请求条目可能来自导入文件 / 旧版本数据，缺字段（headers/params/body/auth 等）
  * 会在渲染时崩溃（如 headers.filter）。保存前统一补默认值，保证任何入口的数据都结构完整。
- * 仅补缺失字段，不覆盖已有值；收藏/集合等可选字段缺省即 undefined。
+ * 仅补缺失字段，不覆盖已有值；集合等可选字段缺省即 undefined。
+ * 旧版本已移除的字段（favorite）在此丢弃，避免随保存/导入反复回写。
  */
 export function withRequestDefaults(request: ApiRequestItem): ApiRequestItem {
+  const rest: ApiRequestItem & { favorite?: boolean } = { ...request };
+  // 旧版本已移除的收藏字段：在此丢弃，避免随保存 / 导入文件反复回写
+  delete rest.favorite;
   return {
-    ...request,
-    method: request.method ?? 'GET',
-    params: Array.isArray(request.params) ? request.params : [],
-    headers: Array.isArray(request.headers) ? request.headers : [],
+    ...rest,
+    method: rest.method ?? 'GET',
+    params: Array.isArray(rest.params) ? rest.params : [],
+    headers: Array.isArray(rest.headers) ? rest.headers : [],
     body:
-      request.body && typeof request.body === 'object' && request.body.type
-        ? request.body
+      rest.body && typeof rest.body === 'object' && rest.body.type
+        ? rest.body
         : { type: 'none', content: '' },
-    auth: request.auth && request.auth.type ? request.auth : { type: 'none' },
-    tests: Array.isArray(request.tests) ? request.tests : []
+    auth: rest.auth && rest.auth.type ? rest.auth : { type: 'none' },
+    tests: Array.isArray(rest.tests) ? rest.tests : []
   };
 }
 
@@ -130,7 +134,7 @@ export function saveRequest(request: ApiRequestItem): void {
 
 /**
  * 批量新增请求（一次持久化）。
- * 用于 OpenAPI 批量导入：逐条 saveRequest 会触发 N 次加密 + 写盘 + 事件广播（写放大，§5.5），
+ * 用于 OpenAPI 批量导入：逐条 saveRequest 会触发 N 次加密 + 写盘 + 事件广播（写放大），
  * 故合并为一次读-改-写。
  */
 export function saveRequests(requests: ApiRequestItem[]): void {
@@ -143,15 +147,6 @@ export function saveRequests(requests: ApiRequestItem[]): void {
 /** 删除请求，完成后通知订阅者 */
 export function deleteRequest(id: string): void {
   persist(readAll().filter((r) => r.id !== id));
-}
-
-/** 切换请求收藏状态（收藏的请求在侧栏置顶显示） */
-export function toggleFavorite(id: string): void {
-  const requests = readAll();
-  const req = requests.find((r) => r.id === id);
-  if (!req) return;
-  req.favorite = !req.favorite;
-  persist(requests);
 }
 
 /* ===== 环境变量（多环境） ===== */

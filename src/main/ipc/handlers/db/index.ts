@@ -92,7 +92,7 @@ export function registerDatabaseHandlers(): void {
     IpcChannels.DB_TEST,
     async (event, config: DbConnectionConfig): Promise<DbConnectResult> => {
       if (!isTrustedSender(event)) return { ok: false, error: '拒绝访问：来源不可信' };
-      // §5.2 配置校验（结构/白名单/类型/长度/端口范围），失败直接返回
+      // 配置校验（结构/白名单/类型/长度/端口范围），失败直接返回
       const configError = checkConnectConfig(config);
       if (configError) return { ok: false, error: configError };
       try {
@@ -233,7 +233,7 @@ export function registerDatabaseHandlers(): void {
   // 通用安全通道：db / ssh / mq / api 的凭据加密统一走这里（不按模块分通道，避免跨模块依赖）
   ipcMain.handle(IpcChannels.SECURITY_ENCRYPT_SECRET, (event, plain: string) => {
     if (!isTrustedSender(event)) return plain;
-    // 类型校验（§5.2 #1）：非字符串入参直接原样返回，杜绝 encryptString(非 string) 抛 TypeError
+    // 类型校验：非字符串入参直接原样返回，杜绝 encryptString(非 string) 抛 TypeError
     if (typeof plain !== 'string') return plain;
     // 系统安全存储不可用时**不静默明文回退**：原样返回明文 + 渲染层经
     // SECURITY_ENCRYPTION_AVAILABLE 探测后给出明确警告（见各连接弹窗与 secureStore）
@@ -244,7 +244,7 @@ export function registerDatabaseHandlers(): void {
   });
   ipcMain.handle(IpcChannels.SECURITY_DECRYPT_SECRET, (event, key: string, value: string) => {
     if (!isTrustedSender(event)) return value;
-    // 类型校验（§5.2 #1）：key/value 非字符串直接原样返回，杜绝 value.startsWith 抛 TypeError
+    // 类型校验：key/value 非字符串直接原样返回，杜绝 value.startsWith 抛 TypeError
     if (typeof key !== 'string' || typeof value !== 'string') return value;
     // 仅允许解密渲染层自身加密存储的 api/代理密文（按 key 白名单），
     // 杜绝被攻陷渲染层用本通道还原 db.connections 等连接密码明文

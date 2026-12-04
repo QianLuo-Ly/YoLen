@@ -88,7 +88,7 @@ export function registerIpcHandlers(): void {
     if (!validColor(color) || !validColor(symbolColor)) return;
     BrowserWindow.fromWebContents(event.sender)?.setTitleBarOverlay(colors);
   });
-  // 入参类型为 unknown：handler 内部按 §5.2 校验（checkApiRequest），不信任渲染层送来的形状
+  // 入参类型为 unknown：handler 内部逐项校验（checkApiRequest），不信任渲染层送来的形状
   ipcMain.handle(IpcChannels.API_SEND_REQUEST, (_event, request: unknown) =>
     sendApiRequest(request)
   );
@@ -116,7 +116,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IpcChannels.BG_REMOVE, () => removeBackground());
   ipcMain.handle(IpcChannels.BG_GET, () => getBackground());
   // 配置迁移的文件层：导出（保存对话框 + 原子写）/ 导入（打开对话框 + 大小上限后读取）。
-  // 入参类型为 unknown：导出包外形由 configValidate.validateExportBundle 按 §5.2 校验，
+  // 入参类型为 unknown：导出包外形由 configValidate.validateExportBundle 逐项校验，
   // 不信任渲染层送来的形状（与 API_SEND_REQUEST 同处理方式）
   ipcMain.handle(IpcChannels.CONFIG_EXPORT_ALL, (event, bundle: unknown) =>
     exportConfigBundle(BrowserWindow.fromWebContents(event.sender), bundle)

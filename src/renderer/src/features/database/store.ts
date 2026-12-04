@@ -2,6 +2,7 @@ import { dbKindMeta, isMysqlFamily, type DbConnectionConfig, type DbKind } from 
 import { CONNECTION_DELETED_EVENT } from '@/features/types';
 import { persistLocal, removePersistedByPrefix } from '@/utils/persist';
 import { createConnectionStore, resolveSelectedConnection } from '@/utils/connectionStore';
+import { createConnectionGroupStore } from '@/utils/connectionGroups';
 import { messageOf } from '@shared/utils';
 
 /** 连接配置持久化键 */
@@ -61,6 +62,27 @@ export async function ensureConnected(connId: string): Promise<EnsureConnectedRe
     const res = await window.yolen.connectDb(config);
     if (!res.ok) return { ok: false, error: res.error ?? '连接失败' };
     markConnected(connId);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: messageOf(e) };
+  }
+}
+
+/**
+ * 强制重连：先断开再建立（与「刷新」不同——刷新只重载树，不动连接池）。
+ * 用于连接陈旧 / 服务端重启后无响应，需要重建会话的场景。失败不抛出，由调用方展示 error。
+ * @param conn 目标连接配置（侧栏右键菜单持有的是配置对象，不再回查 store）
+ * @returns 是否连上；失败时带原因
+ */
+export async function reconnectConnection(
+  conn: DbConnectionConfig
+): Promise<EnsureConnectedResult> {
+  try {
+    await window.yolen.disconnectDb(conn.id);
+    markDisconnected(conn.id);
+    const res = await window.yolen.connectDb(conn);
+    if (!res.ok) return { ok: false, error: res.error ?? '连接失败' };
+    markConnected(conn.id);
     return { ok: true };
   } catch (e) {
     return { ok: false, error: messageOf(e) };
@@ -360,3 +382,12 @@ export function saveSqlHistory(connId: string, connName: string, sql: string): v
     // 持久化失败不阻断
   }
 }
+
+/* ================= 侧栏分组（连接按分组展示；未设置 groupId = 未分组） ================= */
+
+/** 数据库连接的分组 store（侧栏构建、右键弹窗与配置迁移共用） */
+export const dbGroups = createConnectionGroupStore<DbConnectionConfig>({
+  storageKey: 'yolen.db.groups',
+  changeEvent: 'yolen:db-groups-changed',
+  connections: { loadAll: loadConnections, save: saveConnection }
+});

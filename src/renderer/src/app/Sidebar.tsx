@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ModuleMeta } from '@/features';
 import { SIDEBAR_RELOAD_EVENT, type ContextMenuItem } from '@/features/types';
 import type { ModuleItem } from '@shared/types';
@@ -8,6 +8,8 @@ interface Props {
   module: ModuleMeta;
   items: ModuleItem[];
   selectedId: string | null;
+  /** 侧栏当前宽度（拖拽结束时提交）：头部按钮是否需要收起文字由它触发重算 */
+  width: number;
   onSelect: (id: string) => void;
   onNew: () => void;
 }
@@ -35,7 +37,7 @@ function isHintOnly(children: ModuleItem[]): boolean {
   return children.length > 0 && children.every((c) => c.id.startsWith('hint|'));
 }
 /** 中间列：按当前模块展示已保存的连接 / 会话 / 设置项列表（支持树形展开、右键菜单） */
-export default function Sidebar({ module, items, selectedId, onSelect, onNew }: Props) {
+export default function Sidebar({ module, items, selectedId, width, onSelect, onNew }: Props) {
   // 每个模块独立的树状态（展开/加载缓存按模块保留，切换模块不丢失）
   // 进入模块时按 defaultExpandedIds 默认展开对应节点
   const defaultExpanded = module.defaultExpandedIds?.() ?? [];
@@ -92,10 +94,16 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
   }, [ctxMenu]);
 
   const handleContextMenu = (item: ModuleItem, x: number, y: number) => {
-    if (!module.contextMenuItems?.(item)?.length) return;
+    const entries = module.contextMenuItems?.(item);
+    if (!entries?.length) {
+      // 无操作节点（如「未分组」）：顺手关掉上一次的菜单，
+      // 否则右键过去后旧菜单还挂在原地，看起来像「这个节点也有这些操作」
+      setCtxMenu(null);
+      return;
+    }
     // 防出屏：菜单尺寸按约 160×（项数×30）估算，靠近右下角时向左/上回退
     const menuW = 160;
-    const menuH = Math.max(40, (module.contextMenuItems(item)?.length ?? 0) * 30 + 12);
+    const menuH = Math.max(40, entries.length * 30 + 12);
     const safeX = Math.min(x, window.innerWidth - menuW - 8);
     const safeY = Math.min(y, window.innerHeight - menuH - 8);
     setCtxMenu({ item, x: Math.max(4, safeX), y: Math.max(4, safeY) });
@@ -199,18 +207,36 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
     }
   };
 
+  const newLabel = module.newLabel ?? `新建${module.label}`;
+  // 头部放不下两个带文字的按钮时，一起收成纯图标：临时挂 measuring 强制单行量「需求宽度」，
+  // 再与可用宽度比较（不猜断点，也不按模块写死，按钮数量随选中项变化时同样成立）
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const [compact, setCompact] = useState(false);
+  // 每次渲染后量一次：切换模块、选中项增减按钮、拖拽结束（App 提交宽度后重渲染）都会走到这里。
+  // 不用 ResizeObserver —— 拖拽期间只改 CSS 变量，松手才重渲染，量在这一刻已足够。
+  useLayoutEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    el.classList.add('measuring');
+    const need = el.scrollWidth;
+    const have = el.clientWidth;
+    el.classList.remove('measuring');
+    setCompact(need > have + 1);
+  }, [width, module.key, selectedId, compact]);
+
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar${compact ? ' sidebar-compact' : ''}`}>
       <div className="sidebar-panel">
-        <div className="sidebar-header">
+        <div className="sidebar-header" ref={headerRef}>
           <span className="sidebar-header-title">{module.label}</span>
           <div className="sidebar-header-actions">
             {/* 模块自定义头部操作（如数据库「重新连接」），与「+」贴靠 */}
             {module.key !== 'settings' && module.renderHeaderAction?.(selectedId)}
-            {/* 设置是内置项，无「新建」语义，仅连接类模块显示 + 按钮 */}
+            {/* 设置是内置项，无「新建」语义，仅连接类模块显示新建按钮 */}
             {module.key !== 'settings' && (
-              <button className="sidebar-new" title={`新建${module.label}`} onClick={onNew}>
-                <PlusIcon size={14} />
+              <button className="sidebar-action" title={newLabel} onClick={onNew}>
+                <PlusIcon size={13} />
+                <span className="sidebar-action-label">{newLabel}</span>
               </button>
             )}
           </div>
@@ -221,7 +247,7 @@ export default function Sidebar({ module, items, selectedId, onSelect, onNew }: 
         {items.length === 0 ? (
           <div className="sidebar-empty">
             <p>暂无{module.label}</p>
-            <span>点击右上角「+」新建</span>
+            <span>点击右上角「{newLabel}」</span>
           </div>
         ) : (
           <ul className="sidebar-list">

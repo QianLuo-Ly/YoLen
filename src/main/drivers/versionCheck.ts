@@ -1,9 +1,5 @@
-import { lazyRequire } from '../lazyRequire';
+import { loadSemver } from '../semver';
 
-/** 延迟加载 semver（与 install.ts 同款：首次用到才 require，不随主进程启动加载） */
-function loadSemver(): typeof import('semver') {
-  return lazyRequire<typeof import('semver')>('semver');
-}
 
 /**
  * 判断驱动是否有范围内可更新版本（纯函数，独立文件便于单测——

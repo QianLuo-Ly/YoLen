@@ -7,20 +7,15 @@ import { normalizeRows, QUERY_ROW_LIMIT } from './serialize';
 import { toFluxRow, unionFields, type FluxTableMetaLike } from './fluxResult';
 
 /**
- * InfluxDB 连接（官方 @influxdata/influxdb-client，HTTP 接口 8086，仅 InfluxDB 2.x）。
- *
- * 配置映射：查询 API 必须携带 org，「用户名」字段承载 org、「密码」字段承载 API Token
- * （InfluxDB 2.x 默认开启认证，Token 通常必填；空 Token 仅适用于自行关闭鉴权的代理/测试实例）。
- * 树形结构 Bucket=库、Measurement=表；查询语言为 Flux，
- * 经 SQL 控制台整段执行（Flux 无多语句与分号语义，控制台不做语句切分）。
- *
- * 与 ClickHouse（同为 HTTP 型连接）的差异：
- * - 取消：queryRows 的 useCancellable 停止消费响应流并立即完成 Promise（驱动不销毁 TCP，
- *   服务端查询会自然跑完，但客户端已按「已取消」返回，不阻塞界面）；
- * - 取值：行对象保留 annotated CSV 原始字符串（见 fluxResult.ts 的精度取舍说明）；
- * - 行数上限：collect 全量流的驱动 API 一律不用，统一走 queryRows + 行数上限触发的
- *   cancellable 取消（超过上限即停止消费，hasMore 标记截断）；
- * - TLS：官方客户端经 transportOptions.agent 接受 node https.Agent，证书策略与 PG/MSSQL 对齐。
+ * 职责：InfluxDB 连接（官方 @influxdata/influxdb-client，HTTP 8086，仅 2.x）。
+ * 约束：查询 API 必须带 org——「用户名」字段承载 org，「密码」字段承载 API Token
+ *       （2.x 默认开启认证，Token 通常必填）。树形 Bucket=库、Measurement=表；
+ *       查询语言为 Flux，经 SQL 控制台整段执行（无多语句与分号语义，不做语句切分）。
+ * 与 ClickHouse（同为 HTTP 型）的差异：
+ * - 取消：停止消费响应流并立即完成 Promise（不销毁 TCP，服务端查询自然跑完）；
+ * - 取值：行对象保留 annotated CSV 原始字符串（精度取舍见 fluxResult.ts）；
+ * - 行数：不用 collect 全量流 API，统一走 queryRows + 上限触发 cancellable 取消；
+ * - TLS：经 transportOptions.agent 接受 node https.Agent，策略与 PG/MSSQL 对齐。
  */
 
 /** 驱动最小类型（强类型 cast，不依赖驱动类型声明） */

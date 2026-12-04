@@ -1,11 +1,10 @@
 /**
- * 配置迁移的文件层校验（纯函数，无 electron 依赖，可单测）。
- *
- * 两件事：
- * 1. **外框校验**——导出包来自渲染层，按 AGENTS.md §5.2 逐项校验（类型 / 长度上限 /
- *    条目数上限 / 单条大小上限 / 结构），不能因为「是自己家的渲染层」就不设上限；
- * 2. **明文凭据巡检**——导出文件是会被拷进 U 盘、贴进群聊的东西，一旦含明文密码就是真泄漏。
- *    这里只在导出前把「疑似明文凭据」的字段路径找出来提醒用户，不代替用户做加密决定。
+ * 职责：配置迁移的文件层校验（纯函数，无 electron 依赖，可单测）。
+ * 约束：
+ * 1. **外框校验**——导出包来自渲染层，逐项校验类型 / 长度上限 / 条目数上限 /
+ *    单条大小上限 / 结构，不因「自己家的渲染层」就不设上限；
+ * 2. **明文凭据巡检**——导出文件会被拷进 U 盘、贴进群聊，含明文密码即真泄漏。
+ *    只在导出前把疑似明文凭据的字段路径找出来提醒，不代替用户做加密决定。
  */
 
 import type { ConfigExportBundle } from '@shared/types';
@@ -25,7 +24,7 @@ export const MAX_IMPORT_FILE_BYTES = 1024 * 1024;
 const SECRET_KEY_RE =
   /^(?:password|passwd|passphrase|private_?key|secret|client_?secret|credential|token|access_?token|refresh_?token|auth_?token|api_?key)$/i;
 
-/** 密文前缀：主进程 secret.ts 的加密产物形态（见 AGENTS.md §5.3） */
+/** 密文前缀：主进程 secret.ts 的加密产物形态 */
 const CIPHER_PREFIX = 'enc:';
 
 /**

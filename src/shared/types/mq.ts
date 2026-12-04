@@ -161,6 +161,8 @@ export interface MqConnectionConfig extends TlsConfigFields {
    * ACL 受限集群需填入已授权的消费组名。
    */
   consumerGroup?: string;
+  /** 所属侧栏分组 id（未设置 = 「未分组」；旧配置无该字段，按未分组展示） */
+  groupId?: string;
 }
 
 /** RocketMQ 预览消费组默认名（拉取消息专用，与业务消费组隔离） */

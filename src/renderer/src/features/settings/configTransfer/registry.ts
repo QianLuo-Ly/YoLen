@@ -1,17 +1,12 @@
 /**
- * 配置迁移「单一事实源」注册表（AGENTS.md §5.6）。
- *
- * 导出与导入都只遍历这一张表：哪个主进程存储键属于哪个模块、读取/写回走哪个 store、
- * 是否敏感、是否参与导出，全部在此登记。新增模块 = 新增一行，导出/导入逻辑零改动。
- *
- * 键必须与 `src/shared/types/settings.ts` 的 STORE_ALLOWED_KEYS / STORE_ALLOWED_KEY_PREFIXES 对齐
- * （主进程只接受白名单内的键，写错会静默失败）。
- *
- * 安全分层（见 shared/types/config-transfer.ts 头注释）：
- * - 连接类（db / mq / ssh / settings 内的代理密码）以「字段级 enc: 密文」随条目存储，
- *   换机器解不开但代价可控（重填密码即可），因此按原样导出，`secret: false`；
- * - API 请求 / 环境变量等（api.*）为「整块 blob 加密」，密文换机器后整块失效且**静默**
- *   （解密失败被吞、表现为空列表），因此整块受「包含凭据」开关门控，`secret: true`。
+ * 职责：配置迁移的「单一事实源」注册表。导出与导入都只遍历这一张表：
+ *       存储键归属哪个模块、读写走哪个 store、是否敏感、是否参与导出，全部在此登记。
+ *       新增模块 = 新增一行，导出/导入逻辑零改动。
+ * 约束：键必须与 `shared/types/settings.ts` 的 STORE_ALLOWED_KEYS /
+ *       STORE_ALLOWED_KEY_PREFIXES 对齐（主进程只接受白名单内的键，写错会静默失败）。
+ * 安全分层：连接类（db/mq/ssh/代理密码）是「字段级 enc: 密文」，换机器解不开但重填即可，
+ *       按原样导出（secret: false）；api.* 是「整块 blob 加密」，换机器整块静默失效
+ *       （解密失败被吞、表现为空列表），故受「包含凭据」开关门控（secret: true）。
  */
 
 import type {
@@ -28,15 +23,22 @@ import type {
 } from '@shared/types';
 import {
   createConnectionId as createDbConnectionId,
+  dbGroups,
   loadConnections as loadDbConnections,
   saveConnection as saveDbConnection
 } from '@/features/database/store';
 import {
   createConnectionId as createMqConnectionId,
   loadConnections as loadMqConnections,
+  mqGroups,
   saveConnection as saveMqConnection
 } from '@/features/mq/store';
-import { createSshId, loadSshConnections, saveSshConnection } from '@/features/terminal/store';
+import {
+  createSshId,
+  loadSshConnections,
+  saveSshConnection,
+  sshGroups
+} from '@/features/terminal/store';
 import {
   createCollectionId,
   createRequestId,
@@ -57,12 +59,14 @@ import {
   getStoredTheme
 } from '@/providers/theme';
 import { persistLocal } from '@/utils/persist';
+import type { ConnectionGroup, GroupController } from '@/utils/connectionGroups';
 import { mergeEntries, mergeValue, type MergeHooks } from './merge';
 import {
   describeRejected,
   isApiCollection,
   isApiEnvironment,
   isApiRequestItem,
+  isConnectionGroup,
   isDbConnectionConfig,
   isMqConnectionConfig,
   isSettingsRecord,
@@ -205,6 +209,26 @@ function makeEnvId(): string {
 }
 
 /**
+ * 连接分组切片：只有 id/name，必须与所属连接一起迁移——
+ * 少了它，导入到新机器的连接会因 groupId 指向不存在的分组而全部落进「未分组」。
+ */
+function groupSlice(key: string, label: string, groups: GroupController): ConfigSlice {
+  return listSlice<ConnectionGroup>({
+    key,
+    label,
+    secret: false,
+    read: () => groups.loadAll(),
+    isValid: isConnectionGroup,
+    persist: (items) => items.forEach((group) => groups.save(group)),
+    hooks: {
+      makeId: () => groups.createId(),
+      getName: (group) => group.name,
+      setName: (group, name) => ({ ...group, name })
+    }
+  });
+}
+
+/**
  * 全部已知存储键的登记表（覆盖 STORE_ALLOWED_KEYS）。
  * 顺序即导出文件内 data 的键顺序，便于人工核对。
  */
@@ -223,6 +247,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
       setName: (item, name) => ({ ...item, name })
     }
   }),
+  groupSlice('db.groups', '数据库分组', dbGroups),
   {
     key: 'db.treeCache',
     label: '数据库树缓存',
@@ -252,6 +277,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
       setName: (item, name) => ({ ...item, name })
     }
   }),
+  groupSlice('mq.groups', '消息队列分组', mqGroups),
   listSlice<SshConnectionConfig>({
     key: 'ssh.connections',
     label: 'SSH 连接',
@@ -265,6 +291,7 @@ export const CONFIG_SLICES: ConfigSlice[] = [
       setName: (item, name) => ({ ...item, name })
     }
   }),
+  groupSlice('ssh.groups', 'SSH 分组', sshGroups),
   {
     key: 'ssh.knownHosts',
     label: 'SSH 主机指纹',

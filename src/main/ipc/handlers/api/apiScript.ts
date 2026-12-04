@@ -21,13 +21,11 @@ import {
 } from './apiValidate';
 
 /**
- * 前置 / 后置脚本执行（主进程 node:vm 沙箱）。
- *
- * 为什么在主进程跑：渲染层受 CSP 禁止 eval / new Function（AGENTS.md §5.3），脚本能力只能在主进程沙箱内提供。
- * 脚本面向 Postman 的常用子集：`pm.variables.get/set/unset`、`pm.request`（仅 pre 可改）、
- * `pm.response`（仅 post 只读）、`console.log`。够用即止，不做完整 Postman 沙箱。
- *
- * 安全边界（对齐 §5.2 / §5.3）：
+ * 职责：前置 / 后置脚本执行（主进程 node:vm 沙箱）。
+ * 约束：渲染层受 CSP 禁止 eval / new Function，脚本能力只能在主进程沙箱内提供；
+ *       面向 Postman 常用子集：`pm.variables.get/set/unset`、`pm.request`（仅 pre 可改）、
+ *       `pm.response`（仅 post 只读）、`console.log`。够用即止，不做完整 Postman 沙箱。
+ * 安全边界：
  * - `vm.createContext` 只注入 `console` / `pm`，**不暴露** require / process / module / global / fetch；
  * - `codeGeneration: { strings:false, wasm:false }` 关掉沙箱内的 eval 与 Function 构造器
  *   （封死 `this.constructor.constructor('return process')()` 这类逃逸）；
@@ -66,7 +64,7 @@ const BODY_TYPE_SET = new Set<string>(['none', 'json', 'text', 'form']);
 /* ===================== 纯函数：校验与格式化 ===================== */
 
 /**
- * 校验脚本执行入参（§5.2 五项：类型 / 长度上限 / 数值范围 / 白名单 / 结构）。
+ * 校验脚本执行入参（类型 / 长度上限 / 数值范围 / 白名单 / 结构）。
  * 返回 null 表示通过，否则返回可直接展示的失败原因。
  */
 export function checkApiScriptInput(data: unknown): string | null {
@@ -409,7 +407,7 @@ export function runApiScript(data: unknown): ApiScriptResult {
       {
         codeGeneration: { strings: false, wasm: false },
         // 微任务不得逃出 timeout：否则 `Promise.resolve().then(死循环)` 会在 runInContext
-        // 返回之后、主进程事件循环里空转，timeout 形同虚设（AGENTS.md §5.4 防挂起）。
+        // 返回之后、主进程事件循环里空转，timeout 形同虚设（防挂起）。
         // afterEvaluate 把微任务纳入本次求值的超时窗口内。
         microtaskMode: 'afterEvaluate'
       }

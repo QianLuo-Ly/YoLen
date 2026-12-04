@@ -164,7 +164,7 @@ export function startAutoReconnect(
 /**
  * 把已握手成功的 client 挂上生命周期监听并登记到连接表。
  * 首次连接与自动重连成功后都走这里——两者的收尾逻辑（清理 shell/sftp、回收转发、
- * 广播在线列表、推送事件）必须完全一致，各写一份必然漂移（AGENTS.md §5.6）。
+ * 广播在线列表、推送事件）必须完全一致，各写一份必然漂移。
  */
 export function attachConnection(
   connId: string,

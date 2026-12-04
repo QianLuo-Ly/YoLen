@@ -22,26 +22,20 @@ import {
 } from './importSql';
 
 /**
- * 数据导入 IPC 处理器（CSV / Excel 导入向导的写入端）。
- *
- * 职责边界：**行数据已在渲染层解析**，主进程只负责把行分批参数化写入目标表——
- * 这样既不让整个文件内容经 IPC 传递，也避免逐行 IPC 往返（§5.5）。
- *
- * 写入语义：单事务（非 ClickHouse）+ 按 batchSize 分批；任一批失败即 ROLLBACK，
- * 返回 { ok:false, inserted:0, done:<已写入批的行数> }，让用户知道数据可能部分落库。
- *
- * 事务实现按连接能力分发：mssql 实现 beginTransaction（pool.transaction() 绑定同一
- * 物理连接——pool.request() 的文本 BEGIN/COMMIT 会各落各的连接，事务语义失效）；
- * 其余单连接方言沿用 importTransaction 的控制语句走 conn.query。
- * 导入期间 importingConnections 挡住同连接 DB_QUERY（见 util.ts 注释），
- * 并对第二个导入直接拒绝（见 handler 内互斥注释）。
+ * 职责：数据导入 IPC 处理器（CSV / Excel 导入向导的写入端）。
+ * 约束：行数据已在渲染层解析，主进程只负责分批参数化写入——不传整个文件内容，
+ *       也不逐行 IPC 往返。单事务（非 ClickHouse）+ 按 batchSize 分批，任一批失败即
+ *       ROLLBACK，返回 { ok:false, inserted:0, done:<已写入批的行数> }。
+ *       mssql 必须用 pool.transaction()（绑定同一物理连接）——pool.request() 的文本
+ *       BEGIN/COMMIT 会各落各的连接，事务语义失效。
+ *       importingConnections 挡住同连接 DB_QUERY，并对第二个导入直接拒绝。
  */
 export function registerDbImportHandlers(): void {
   ipcMain.handle(
     IpcChannels.DB_IMPORT_ROWS,
     async (event, request: DbImportRequest): Promise<DbImportResult> => {
       if (!isTrustedSender(event)) return { ok: false, inserted: 0, error: '拒绝访问：来源不可信' };
-      // §5.2 五项校验（类型 / 长度 / 范围 / 白名单 / 结构）
+      // 五项校验（类型 / 长度 / 范围 / 白名单 / 结构）
       const invalid = checkImportRequest(request);
       if (invalid) return { ok: false, inserted: 0, error: invalid };
 

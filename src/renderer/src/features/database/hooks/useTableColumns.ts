@@ -130,7 +130,7 @@ export function useTableColumns({
     /**
      * 落盘推迟到鼠标松开 / 中途卸载：
      * 此前实现每次 mousemove 都 persistLocal，拖动一秒会触发 60~100 次写盘
-     * （AGENTS.md §5.5 要求编辑持久化防抖）。
+     * （要求编辑持久化防抖）。
      */
     const persistWidth = () => {
       if (!widthKey || latestW == null) return;

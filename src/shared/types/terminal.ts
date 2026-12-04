@@ -43,6 +43,8 @@ export interface SshConnectionConfig {
    * 显式设为 false 用于「我要自己判断何时重连」的运维场景（如正在排查服务端故障）。
    */
   autoReconnect?: boolean;
+  /** 所属侧栏分组 id（未设置 = 「未分组」；旧配置无该字段，按未分组展示） */
+  groupId?: string;
 }
 
 /** 已知主机公钥记录（按 host:port 索引；值是 SHA256 指纹，形如 SHA256:xxxx） */

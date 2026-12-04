@@ -7,6 +7,7 @@ import { createHash, randomBytes } from 'crypto';
 import { tmpdir } from 'os';
 import { pathToFileURL } from 'url';
 import { lazyRequire } from '../lazyRequire';
+import { loadSemver } from '../semver';
 import { proxyFetch } from '../proxy';
 import { readStoreValue } from '../ipc/handlers/store';
 import { messageOf, mapWithLimit } from '@shared/utils';
@@ -14,23 +15,14 @@ import { SettingKeys } from '@shared/types/settings';
 import type { DriverSpec } from './registry';
 import { OFFICIAL_REGISTRY, registryUrlOf } from '@shared/driverRegistry';
 
-/** 延迟加载 semver（驱动版本比对首次用到时才 require，不随主进程启动加载） */
-function loadSemver(): typeof import('semver') {
-  return lazyRequire<typeof import('semver')>('semver');
-}
 
 /**
- * 驱动官方下载/安装器。
- *
- * 原则：只从官方 npm registry（或用户选择的可信镜像）获取官方包，YoLen 不维护任何驱动文件下载源。
- * 用户点击「下载驱动」→ 递归安装官方包及其 dependencies 到 userData/drivers/node_modules/，
- * 运行时通过 createRequire / dynamic import 直接加载官方包。
- *
+ * 职责：驱动官方下载 / 安装器。递归安装官方包及其 dependencies 到
+ *       userData/drivers/node_modules/，运行时经 createRequire / dynamic import 加载。
+ * 约束：只从官方 npm registry（或用户选定的可信镜像）取包，YoLen 不维护任何驱动下载源；
+ *       出网统一经 proxyFetch——设置页的 HTTP 代理是内网环境下载驱动的唯一通道。
  * 源优先级：环境变量 YOLEN_NPM_REGISTRY > 设置项 drivers.registry（官方源 / 国内镜像）> 官方源。
- * 国内网络直连 registry.npmjs.org 普遍超时，设置页可一键切镜像（见 registrySource.ts）。
- *
- * 出网统一经 proxyFetch（main/proxy.ts）：设置页配置的 HTTP 代理对内网环境是下载驱动的
- * 唯一通道，直连会导致「下载驱动」永远超时。
+ *       国内直连 registry.npmjs.org 普遍超时，设置页可一键切镜像（见 registrySource.ts）。
  */
 const ENV_REGISTRY = process.env.YOLEN_NPM_REGISTRY;
 

@@ -28,10 +28,13 @@ export type SettingKey = (typeof SettingKeys)[keyof typeof SettingKeys];
  */
 export const STORE_ALLOWED_KEYS = [
   'db.connections',
+  'db.groups',
   'db.treeCache',
   'db.sqlHistory',
   'mq.connections',
+  'mq.groups',
   'ssh.connections',
+  'ssh.groups',
   'ssh.knownHosts',
   'api.requests',
   'api.history',

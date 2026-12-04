@@ -183,6 +183,12 @@ function disconnectTemp(client: StompitClient, timeoutMs = 3_000): Promise<void>
   });
 }
 
+/**
+ * 建立 ActiveMQ 连接（stompit，STOMP 1.1/1.2）。
+ * @param cfg 连接配置，密码可为 enc: 密文（主进程内解密）
+ * @param onClose 连接被动关闭时的回调
+ * @returns 已就绪的 MqDriver
+ */
 export async function connectActiveMq(
   cfg: MqConnectionConfig,
   onClose?: () => void

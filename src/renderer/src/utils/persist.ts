@@ -1,14 +1,12 @@
 /**
- * 通用持久化双写工具：
- * localStorage 负责当前 origin 的快速读写；主进程 userData 文件（经 IPC store:save）
- * 负责跨 origin 备份。启动时同步恢复，解决 dev 端口切换 / 打包后 origin 变化导致的
- * 配置"丢失"（localStorage 按 origin 隔离，端口一变就读不到）。
- *
+ * 职责：通用持久化双写——localStorage 负责当前 origin 的快速读写，主进程 userData 文件
+ *       （经 IPC store:save）负责跨 origin 备份。解决 dev 端口切换 / 打包后 origin 变化
+ *       导致的配置「丢失」（localStorage 按 origin 隔离）。
  * 启动策略（首帧不等数据）：
- * - syncCriticalFromDisk()：首帧前同步「防闪烁」关键键（主题/强调色/设置/侧栏宽度）——
- *   首帧渲染直接读取这些值，同步后再挂载避免主题闪烁/布局跳动；
- * - syncRestFromDisk()：首帧后后台同步其余键（连接/历史/缓存等），完成后由调用方
- *   广播 STORE_SYNCED_EVENT，各 store 失效内存缓存并刷新（防空列表被永久缓存）。
+ * - syncCriticalFromDisk()：首帧前同步「防闪烁」关键键（主题 / 强调色 / 设置 / 侧栏宽度），
+ *   同步后再挂载，避免主题闪烁与布局跳动；
+ * - syncRestFromDisk()：首帧后后台同步其余键（连接 / 历史 / 缓存），完成后广播
+ *   STORE_SYNCED_EVENT，各 store 失效内存缓存并刷新（防空列表被永久缓存）。
  */
 
 import { STORE_ALLOWED_KEY_PREFIXES } from '@shared/types/settings';
@@ -20,10 +18,13 @@ import { STORE_ALLOWED_KEY_PREFIXES } from '@shared/types/settings';
  */
 const FILE_KEYS: Record<string, string> = {
   'yolen.db.connections': 'db.connections',
+  'yolen.db.groups': 'db.groups',
   'yolen.db.treeCache': 'db.treeCache',
   'yolen.sql.history': 'db.sqlHistory',
   'yolen.mq.connections': 'mq.connections',
+  'yolen.mq.groups': 'mq.groups',
   'yolen.ssh.connections': 'ssh.connections',
+  'yolen.ssh.groups': 'ssh.groups',
   'yolen.api.requests': 'api.requests',
   'yolen.api.history': 'api.history',
   'yolen.api.environments': 'api.environments',

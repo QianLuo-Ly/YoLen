@@ -44,7 +44,7 @@ import {
   checkTailCount
 } from './validate';
 
-/** 全局守卫（trust.ts）已统一校验「调用方可信」，handler 内保留 isTrustedSender 双保险（§5.2） */
+/** 全局守卫（trust.ts）已统一校验「调用方可信」，handler 内保留 isTrustedSender 双保险*/
 function requireTrusted(event: IpcMainInvokeEvent): void {
   if (!isTrustedSender(event)) throw new Error('IPC 调用来源不可信');
 }
@@ -552,7 +552,7 @@ export function registerMqHandlers(): void {
       offset?: number
     ): Promise<MqResetOffsetsResult> => {
       requireTrusted(event);
-      // §5.2 五项校验：id / groupId / topic（类型+长度+字符集）/ mode 白名单 / offset 非负整数
+      // 五项校验：id / groupId / topic（类型+长度+字符集）/ mode 白名单 / offset 非负整数
       const err =
         checkId(id) ??
         checkConsumerGroupId(groupId) ??

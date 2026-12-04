@@ -167,8 +167,6 @@ export interface ApiRequestItem extends ApiRequestData {
   id: string;
   name: string;
   kind: ApiItemKind;
-  /** 是否收藏（置顶显示） */
-  favorite?: boolean;
   /** 所属集合 id（未设置 = 未分组） */
   collectionId?: string;
   /** 断言列表（发送后自动校验） */

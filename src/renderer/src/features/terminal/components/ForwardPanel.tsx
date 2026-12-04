@@ -22,12 +22,12 @@ interface Props {
   connId: string;
 }
 
-/** 每连接最多保留的转发规则条数（防持久化无界增长，AGENTS §5.5） */
+/** 每连接最多保留的转发规则条数（防持久化无界增长） */
 const MAX_FORWARD_RULES = 1000;
 /**
  * 规则持久化键前缀（按 connId 隔离）。
  * 前缀 `ssh.forwards.` 已在 shared/types/settings.ts 的 STORE_ALLOWED_KEY_PREFIXES 登记
- * （单一事实源，AGENTS §5.6）——persist.ts 的 file-key 映射由该常量派生，登记后
+ * （单一事实源）——persist.ts 的 file-key 映射由该常量派生，登记后
  * persistLocal 才会把 `yolen.ssh.forwards.<connId>` 双写到主进程 userData 文件
  * `store/ssh.forwards.<connId>.json`；未登记前缀则仅写 localStorage（换端口/打包后 origin
  * 变化即读不到，规则丢失）。勿改键名，改键名会与已落盘数据脱节。

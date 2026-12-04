@@ -90,28 +90,62 @@
   flex: 0 0 auto;
 }
 
-/* 表名标题行（薄版，最顶）：不参与拉伸 */
-.module-page--full > .table-view-header {
+/* 标签栏内的连接徽章（leading）：只占第一行开头，折行后它留下的左侧空间照常排标签，
+   宽度随内容，过长时让位给标签（表注释自带省略号） */
+.tab-bar > .table-view-header {
   flex: 0 0 auto;
+  min-width: 0;
+  max-width: 40%;
+  /* 抵掉标签栏的 12px 左内边距：徽章原先直接挂在页面容器下（左边距 14px），
+     并入标签栏后要保持原位，不能跟着标签栏一起右移 */
+  margin-left: -12px;
+  margin-right: 2px;
+  padding-right: 0;
+  background: transparent;
 }
 
-/* 顶部标签栏（无边框，融入面板） */
+/* 连接名与首个标签之间的浅竖线（随 flex 行居中，与首行标签同高） */
+.tab-header-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 16px;
+  /* --border 在深色底上几乎等于背景色，取次要文字色淡化后才有存在感 */
+  background: color-mix(in srgb, var(--fg-dim) 42%, transparent);
+}
+
+/* 顶部标签栏（无边框，融入面板）：单行放不下自动折行，最多三行 */
 .tab-bar {
+  /* 单行标签高度（.tab-item 固定高度），三行上限按此累计，改标签高度只改这一处 */
+  --tab-row-h: 32px;
+  /* 首行被 leading（连接徽章，min-height 46px）撑高时的行高 */
+  --tab-lead-h: 46px;
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-wrap: wrap;
   /* 与顶部标题栏、下方内容区各留一点间距 */
   padding: 6px 12px 8px;
   background: transparent;
-  overflow-x: auto;
+  /* 三行封顶：32*3 + 行间距 4*2 + 上下内边距 14。再多时栏内纵向滚动兜底——
+     正常走不到：TabBar 测到超行会先回调淘汰最早打开的标签 */
+  max-height: calc(var(--tab-row-h) * 3 + 4px * 2 + 14px);
+  overflow-x: hidden;
+  overflow-y: auto;
   min-height: 0;
+}
+
+/* 首行带徽章时行高更高，三行上限相应上浮（46 + 32*2 + 行间距 + 内边距） */
+.tab-bar--leading {
+  max-height: calc(var(--tab-lead-h) + var(--tab-row-h) * 2 + 4px * 2 + 14px);
 }
 
 .tab-item {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 7px 14px;
+  /* 固定行高：折行上限按此计算，且多行时各行标签等高 */
+  height: var(--tab-row-h, 32px);
+  padding: 0 14px;
   border-radius: var(--radius-full);
   background: transparent;
   border: none;

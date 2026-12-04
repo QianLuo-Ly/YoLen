@@ -1,7 +1,7 @@
 import type { ConfigConflictStrategy } from '@shared/types/config-transfer';
 
 /**
- * 导入冲突合并（纯函数，全部 provider 共用，见 AGENTS.md §5.6 单一事实源）。
+ * 导入冲突合并（纯函数，全部 provider 共用 单一事实源）。
  *
  * 三种策略语义（对齐 config-transfer.ts 的 ConfigConflictStrategy）：
  * - skip：目标已存在同 id 条目时保留旧值（只导入不冲突的条目）；

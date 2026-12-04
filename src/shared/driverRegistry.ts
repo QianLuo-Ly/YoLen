@@ -1,12 +1,9 @@
 /**
- * 驱动下载源解析（纯函数，无 electron 依赖，可直接单测）。
- *
- * 背景：官方源 registry.npmjs.org 在国内网络下普遍直连超时（实测 8s 以上失败），
- * 全部驱动一排红「无法连接 npm 源」。设置页允许一键切换到国内镜像（npmmirror，
- * packument 与 tarball 格式与官方完全一致），也可用完整 https URL 指定内网自建源。
- *
- * 只接受 https：明文源可被中间人替换驱动包（安装器另有 tarball 的 sha512 校验兜底，
- * 但元数据被篡改足以让「版本号/下载地址」先失真）。
+ * 职责：驱动下载源解析（纯函数，无 electron 依赖，可直接单测）。
+ * 约束：只接受 https——明文源可被中间人替换驱动包（tarball 有 sha512 校验兜底，
+ *       但元数据被篡改足以让版本号 / 下载地址先失真）。
+ * 源：官方 registry.npmjs.org 国内普遍直连超时（实测 8s+），设置页可一键切 npmmirror
+ *     （packument 与 tarball 格式与官方一致），也可用完整 https URL 指定内网自建源。
  */
 
 /** npm 官方源 */

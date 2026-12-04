@@ -7,13 +7,11 @@ import type {
 } from '@shared/types';
 
 /**
- * HTTP 请求发送前的参数校验（纯函数，无 electron 依赖，可单测）。
- * 与 sshValidate.ts / db/validate.ts / mq/validate.ts 同模式：handler 内按 AGENTS.md §5.2
- * 五项校验（类型 / 长度上限 / 数值范围 / 白名单 / 结构），约定返回错误信息字符串，合法返回 null。
- *
- * 背景：API_SEND_REQUEST 是渲染层唯一能驱动主进程发起任意出网请求的通道，
- * 此前 url / params / headers / body 全无类型与长度约束（同目录 websocket / sse / db / mq 均有），
- * 被攻陷的渲染层可一次 invoke 灌入超大 body 或海量请求头，主进程整体缓冲后内存压力陡增。
+ * 职责：HTTP 请求发送前的参数校验（纯函数，无 electron 依赖，可单测）。
+ * 约束：五项校验（类型 / 长度上限 / 数值范围 / 白名单 / 结构），与 ssh / db / mq 的
+ *       validate.ts 同模式；返回错误信息字符串，合法返回 null。
+ *       API_SEND_REQUEST 是渲染层唯一能驱动主进程发起任意出网请求的通道，必须设上限——
+ *       被攻陷的渲染层可一次 invoke 灌入超大 body 或海量请求头。
  */
 
 /** 请求 URL 长度上限（与 sse.ts / websocket.ts 的 URL 上限保持一致） */
@@ -27,7 +25,7 @@ export const MAX_PAIR_VALUE_LEN = 64 * 1024;
 /** 请求体长度上限（字符数，与 api.ts 的响应体 MAX_BODY_BYTES 同量级；独立声明避免依赖 electron 模块） */
 export const MAX_REQUEST_BODY_LEN = 10 * 1024 * 1024;
 
-/** 方法 / 请求体类型 / 认证方式白名单（§5.2 #4：枚举参数必须白名单校验）
+/** 方法 / 请求体类型 / 认证方式白名单（枚举参数必须白名单校验）
  *  `satisfies` 保证与 shared/types 的联合类型保持同步：新增枚举值而漏在此登记时编译报错 */
 const METHOD_SET = new Set<string>([
   'GET',

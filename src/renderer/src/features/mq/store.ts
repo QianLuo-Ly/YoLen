@@ -1,5 +1,6 @@
 import type { MqConnectionConfig } from '@shared/types';
 import { createConnectionStore, resolveSelectedConnection } from '@/utils/connectionStore';
+import { createConnectionGroupStore } from '@/utils/connectionGroups';
 
 const STORAGE_KEY = 'yolen.mq.connections';
 /** 配置变更事件（侧栏刷新联动） */
@@ -150,3 +151,12 @@ export function subscribeMqState(listener: (change: MqStateChange) => void): () 
 export function createConnectionId(): string {
   return store.createId('mq');
 }
+
+/* ================= 侧栏分组（连接按分组展示；未设置 groupId = 未分组） ================= */
+
+/** 消息队列连接的分组 store（侧栏构建、右键弹窗与配置迁移共用） */
+export const mqGroups = createConnectionGroupStore<MqConnectionConfig>({
+  storageKey: 'yolen.mq.groups',
+  changeEvent: 'yolen:mq-groups-changed',
+  connections: { loadAll: loadConnections, save: saveConnection }
+});

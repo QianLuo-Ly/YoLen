@@ -215,15 +215,6 @@ export function ListSelectIcon(props: IconProps) {
   );
 }
 
-/** 收藏（星标） */
-export function StarIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M8 2l1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.6 4.3 13.3l.8-4.1L2 6.3l4.2-.5z" />
-    </Svg>
-  );
-}
-
 /** 历史（时钟） */
 export function ClockIcon(props: IconProps) {
   return (

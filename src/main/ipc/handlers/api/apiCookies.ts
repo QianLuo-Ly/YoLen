@@ -5,26 +5,19 @@ import { IpcChannels, type ApiCookie } from '@shared/types';
 import { ENC_PREFIX, messageOf } from '@shared/utils';
 import { isTrustedSender } from '../../security/trust';
 import { SECRET_MAX_CHARS } from '../../secret';
+import { createSerialQueue } from '../../serialQueue';
 
 /**
- * Cookie jar（主进程维护，按域名存储，发送请求时自动回填）。
- *
- * 为什么需要它：API 客户端此前只能手填 Cookie 头，登录接口拿到 `Set-Cookie` 后无法自动带到后续请求，
- * 手动复制整串 Cookie 既易错又会在跨域重定向时把凭据泄漏出去。这里在**主进程**维护一份
- * 域隔离的 cookie 表，配合既有的「跨域跳转剥离凭据头」逻辑（api.ts 的 stripCredentialHeaders）：
- * - 同源请求：回填该域 cookie；
- * - 跨域重定向：先剥离手动 Cookie（既有的安全行为），再按新目标域回填其自身 cookie
- *   （等价浏览器行为——域 A 的 cookie 不会跑到域 B，但域 B 已有的 cookie 可以带上）。
- *
- * cookie 值属于凭据：列表接口回渲染层时**一律脱敏**（只留前 4 位 + `***`），不回显明文（AGENTS.md §5.3）；
- * 落盘前经 safeStorage 加密为 `enc:` 密文（与连接凭据同语义），安全存储不可用时告警后明文落盘、不静默。
- *
- * 存储：落在 userData 下的独立 JSON 文件（与 ssh known_hosts 同思路）。
- * 之所以不走通用键值存储：`store:*` 的 key 白名单在 shared 层（本任务范围内不可改），
- * 且 cookie 是「整体一份表」，独立文件更贴合其原子替换语义。
- *
- * 解析 / 匹配逻辑全部为纯函数（本文件上半部，无 electron 依赖），由 apiCookies.test.ts 覆盖：
- * cookie 解析一旦漂移会让所有登录态静默失效，必须有单测兜底。
+ * 职责：Cookie jar（主进程维护，按域名存储，发送请求时自动回填）。
+ * 约束：
+ * - 同源回填该域 cookie；跨域重定向先剥离手动 Cookie，再按新目标域回填其自身 cookie
+ *   （等价浏览器行为：域 A 的 cookie 不会跑到域 B）。
+ * - cookie 值是凭据：列表接口一律脱敏（前 4 位 + `***`），落盘前经 safeStorage 加密为
+ *   `enc:` 密文；安全存储不可用时告警后明文落盘，不静默。
+ * - 解析 / 匹配为纯函数（本文件上半部无 electron 依赖），由 apiCookies.test.ts 覆盖——
+ *   解析一旦漂移会让所有登录态静默失效。
+ * 限制：不走 `store:*` 键值存储（key 白名单在 shared 层，且 cookie 是「整体一份表」），
+ *       改落 userData 下的独立 JSON 文件，贴合原子替换语义。
  */
 
 /** 存储文件（userData 下） */
@@ -379,7 +372,7 @@ function cookieFile(): string {
   return join(app.getPath('userData'), STORE_FILE);
 }
 
-/* ===== cookie 值加解密（safeStorage；§5.3 凭据禁明文持久化）===== */
+/* ===== cookie 值加解密（safeStorage；凭据禁明文持久化）===== */
 
 /** safeStorage 不可用时的明文落盘告警（每进程一次，与连接凭据的降级策略一致：告警而非静默） */
 let plaintextWarned = false;
@@ -477,12 +470,8 @@ export async function saveCookieStore(cookies: StoredCookie[]): Promise<void> {
  * 读-改-写串行队列：并发请求各自「读表 → 合并 Set-Cookie → 写盘」会互相覆盖，
  * 导致先到的 cookie 丢失。串行化保证写入顺序（发送流程内部已用内存 jar，此处兜底其它入口）。
  */
-let mutateChain: Promise<unknown> = Promise.resolve();
-function enqueueMutate<T>(task: () => Promise<T>): Promise<T> {
-  const next = mutateChain.then(task, task);
-  mutateChain = next.catch(() => undefined);
-  return next;
-}
+const mutateQueue = createSerialQueue();
+const enqueueMutate = mutateQueue.run;
 
 /** 应用一批 Set-Cookie 到持久化表（供 handler / 测试入口使用） */
 export async function storeSetCookieHeaders(
@@ -544,7 +533,7 @@ export async function clearStoredCookies(domain?: string): Promise<void> {
 
 /* ===================== IPC handler ===================== */
 
-/** 域名参数校验：非空、长度、字符集（§5.2 #1/#2/#5） */
+/** 域名参数校验：非空、长度、字符集（#1/#2/#5） */
 function isValidDomain(value: string): boolean {
   return value.length > 0 && value.length <= 253 && /^[a-z0-9.-]+$/i.test(value);
 }

@@ -1,8 +1,7 @@
 /**
- * SSH/SFTP IPC 参数校验（纯函数，无 electron/ssh2 依赖，可单测）。
- * 与 db 模块 validate.ts 同模式：handler 内按 AGENTS.md §5.2 五项校验
- * （类型 / 长度上限 / 数值范围 / 白名单 / 结构），本文件收敛 connId、远程路径
- * 以及连接配置（目标主机 / 跳板机 / 主机公钥策略）三类入参校验。
+ * 职责：SSH/SFTP IPC 参数校验（纯函数，无 electron/ssh2 依赖，可单测）。
+ * 约束：五项校验（类型 / 长度上限 / 数值范围 / 白名单 / 结构），与 db 模块 validate.ts
+ *       同模式；覆盖 connId、远程路径、连接配置（目标主机 / 跳板机 / 主机公钥策略）。
  */
 
 import type { SshConnectionConfig } from '@shared/types';
@@ -13,7 +12,7 @@ export const MAX_CONN_ID_LEN = 128;
 export const MAX_REMOTE_PATH_LEN = 4096;
 /** 连接配置字符串字段长度上限（id/name/host/user） */
 export const MAX_FIELD_LEN = 512;
-/** 密码/私钥口令长度上限（含 enc: 密文形态；AGENTS.md §5.2：凭据密文 1.4MB） */
+/** 密码/私钥口令长度上限（含 enc: 密文形态；凭据密文上限 1.4MB） */
 export const MAX_SECRET_LEN = Math.round(1.4 * 1024 * 1024);
 /** 私钥内容长度上限（OpenSSH 私钥通常 <8KB，留足多密钥/注释余量） */
 export const MAX_PRIVATE_KEY_LEN = 64 * 1024;

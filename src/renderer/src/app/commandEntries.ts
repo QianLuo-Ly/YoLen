@@ -1,16 +1,9 @@
 import type { ModuleKey } from '@shared/types';
 import { MODULES } from '@/features';
 import { getTreeCache, loadConnections } from '@/features/database/store';
-import { parseTableEntries } from '@/features/database/dbTree';
-import { LEAF_OPEN_EVENT, encodeIdPart, type TableTab } from '@/features/types';
+import { parseTableEntries, tableNodeId } from '@/features/database/dbTree';
+import { LEAF_OPEN_EVENT, type TableTab } from '@/features/types';
 import type { CommandEntry } from './CommandPalette';
-
-/** 表节点 id：与侧栏叶子节点同一格式（各名称段编码后以 | 连接） */
-function tableNodeId(connId: string, database: string, schema: string, table: string): string {
-  return ['table', connId, encodeIdPart(database), encodeIdPart(schema), encodeIdPart(table)].join(
-    '|'
-  );
-}
 
 export interface CommandEntryContext {
   /** 当前激活模块（数据表条目判断「已在数据库模块则不再重置侧栏选中项」） */
@@ -53,6 +46,9 @@ export function buildCommandEntries(ctx: CommandEntryContext): CommandEntry[] {
   for (const module of MODULES) {
     const items = module.getDynamicItems?.() ?? module.items;
     for (const item of items) {
+      // 容器节点（连接分组 / API 集合）不可打开，跳过去只会选中一个无内容的节点
+      // （终端还会拿它的 id 去开会话），不列入搜索结果
+      if (item.selectable === false) continue;
       entries.push({
         id: `item:${module.key}:${item.id}`,
         label: item.name,

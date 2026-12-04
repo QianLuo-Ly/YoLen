@@ -22,7 +22,22 @@ import { useModuleItems } from './hooks/useModuleItems';
 import { useTableTabs } from './hooks/useTableTabs';
 import { useSshTabs } from './hooks/useSshTabs';
 import type { ModuleKey, ModuleItem } from '@shared/types';
+import type { ModuleMeta } from './features/types';
 import appIcon from '@/assets/icon.png';
+
+/**
+ * 模块首个「可打开」条目 id。
+ *
+ * 树形侧栏（连接分组）的顶层首项是分组容器（selectable:false），不能当选中项——
+ * 选中它会让分组行出现选中高亮，终端还会拿分组 id 去开会话标签（开出一个
+ * 「连接配置不存在」的空会话）。因此模块一旦声明了 firstSelectableId 就以它为准，
+ * **即使返回 null（有分组但没有连接）也不能回退到首项**。
+ */
+function firstItemIdOf(mod: ModuleMeta | undefined): string | null {
+  if (!mod) return null;
+  if (mod.firstSelectableId) return mod.firstSelectableId();
+  return mod.getDynamicItems?.()?.[0]?.id ?? mod.items[0]?.id ?? null;
+}
 
 export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleKey>('terminal');
@@ -244,7 +259,7 @@ export default function App() {
     // 切换模块时保留已打开的表标签（切回数据库模块时数据视图还在）
     // 切换模块时，默认选中该模块的第一个条目
     const mod = MODULES.find((m) => m.key === key);
-    const firstId = mod?.getDynamicItems?.()?.[0]?.id ?? mod?.items[0]?.id ?? null;
+    const firstId = firstItemIdOf(mod);
     // 终端：无已打开会话时自动打开第一个连接标签（与旧版「进入即显示首个连接」体验对齐）
     if (key === 'terminal' && sshTabsRef.current.length === 0 && firstId) {
       openSshTab(firstId);
@@ -272,7 +287,7 @@ export default function App() {
       return;
     }
     const mod = MODULES.find((m) => m.key === key);
-    const firstId = mod?.getDynamicItems?.()?.[0]?.id ?? mod?.items[0]?.id ?? null;
+    const firstId = firstItemIdOf(mod);
     // 终端：无已打开会话时自动打开首个连接（与侧栏切换行为一致）
     if (key === 'terminal' && sshTabsRef.current.length === 0 && firstId) openSshTab(firstId);
     setSelectedId(firstId);
@@ -324,6 +339,7 @@ export default function App() {
           module={active}
           items={activeItems}
           selectedId={selectedId}
+          width={sidebarWidth}
           onSelect={handleItemSelect}
           onNew={handleNew}
         />

@@ -2,13 +2,11 @@ import { safeStorage } from 'electron';
 import { ENC_PREFIX } from '@shared/utils';
 
 /**
- * 凭据密文解密（主进程内）。
- *
- * 此前 db / mq / ssh 各写一份，且三份已经漂移：只有 mq 版做了密文长度上限，
- * db / ssh 版对超大输入会整体解密进内存。收敛到此处后三处行为一致。
- * 渲染层永远只传 `enc:` 密文，明文只在主进程内出现（不复用 db/index.ts 的
- * DECRYPT_SECRET 通道：那条通道服务于「渲染层自己加密的数据」，带 key 白名单，
- * 与这里的「连接配置里的凭据」语义不同）。
+ * 职责：凭据密文解密（主进程内）。渲染层永远只传 enc: 密文，明文只在主进程出现。
+ * 约束：三端共用同一份实现（db / mq / ssh），含密文长度上限——分散实现会漂移
+ *       （曾只有 mq 版做上限，db / ssh 版对超大输入整体解密进内存）。
+ * 边界：不复用 db/index.ts 的 DECRYPT_SECRET 通道——那条服务于「渲染层自己加密的数据」，
+ *       带 key 白名单，与「连接配置里的凭据」语义不同。
  */
 
 /** 密文长度上限（与 db/index.ts DECRYPT_SECRET 的 1.4MB 对齐，对应 ~1MB 明文 base64） */

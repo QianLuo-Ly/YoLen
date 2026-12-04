@@ -32,7 +32,7 @@ import {
 /**
  * 数据库执行类 IPC 处理器：SQL 查询与 MongoDB/Elasticsearch 文档写操作。
  * 元数据类（列表/字段/DDL 等）在 db/meta.ts，连接生命周期在 db/index.ts。
- * 全部入参过 §5.2 五项校验（类型/长度/范围/白名单/结构），失败返回结构化错误不抛错。
+ * 全部入参过五项校验（类型/长度/范围/白名单/结构），失败返回结构化错误不抛错。
  */
 
 /** MongoDB 写操作白名单（未知值直接拒绝，避免误入删除分支） */
@@ -126,7 +126,7 @@ export function registerDbOpsHandlers(): void {
           error: '拒绝访问：来源不可信'
         };
       }
-      // SQL 5MB / context 1MB / offset 范围 / sessionId 长度 / options 结构（§5.2 类型 + 长度 + 范围 + 结构）
+      // SQL 5MB / context 1MB / offset 范围 / sessionId 长度 / options 结构（类型 + 长度 + 范围 + 结构）
       const optionsInvalid =
         options !== undefined &&
         options !== null &&

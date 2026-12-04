@@ -6,19 +6,12 @@ import { messageOf } from '@shared/utils';
 import { STORE_ALLOWED_KEYS, STORE_ALLOWED_KEY_PREFIXES } from '@shared/types/settings';
 
 /**
- * 通用键值存储：**一键一文件**，落在 userData/store/<key>.json。
- * 与渲染层 localStorage 双写配合，解决 dev 端口切换 / 打包后 origin
- * 变化导致的 localStorage 数据"丢失"问题（localStorage 按 origin 隔离）。
- *
- * 为什么不再用单个 yolen-store.json（旧实现，已迁移）：
- * 1. **写放大**：改一个键要 read-modify-write + 重写整个文件；列宽这类高频键会把它变成
- *    「每写一个键都重写全部配置」。分键后每次写入只碰一个几十字节的文件。
- * 2. **损坏半径**：单文件下任意字节损坏会让整份配置（连接/历史/设置）一起读不出来。
- * 3. **原子性**：单文件直接 writeFile —— 断电/崩溃卡在写的中途就是截断的文件；
- *    本模块改为「写临时文件 → fsync → rename」原子替换（同目录 rename 同一文件系统内原子）。
- * 4. **静默清空**：旧实现在解析失败时回退成空对象，用户的下一次任意写入就会把整个文件
- *    覆写成「只剩这一个键」，造成整份配置丢失且无任何报错。现在损坏文件会被备份保留，
- *    且只影响该键，下一次写入自然修复。
+ * 职责：通用键值存储，**一键一文件**，落 userData/store/<key>.json。
+ *       与渲染层 localStorage 双写，解决 dev 端口切换 / 打包后 origin 变化导致的
+ *       localStorage「丢失」（localStorage 按 origin 隔离）。
+ * 约束：不用单个大文件——分键同时解决四个问题：改一个键只碰几十字节（写放大）、
+ *       单键损坏不影响其余（损坏半径）、写入走「临时文件 → fsync → rename」原子替换、
+ *       解析失败保留备份而非回退空对象（旧实现的回退会让下次写入覆写整份配置）。
  */
 const STORE_DIR = 'store';
 /** 旧版单文件存储（迁移来源；迁移后原地保留为 .bak 供回退） */
@@ -78,7 +71,7 @@ function isAllowedKey(key: string): boolean {
   return STORE_ALLOWED_KEY_PREFIXES.some((prefix: string) => key.startsWith(prefix));
 }
 
-/** key 形状校验：非空字符串且不超长（§5.2 #1/#2） */
+/** key 形状校验：非空字符串且不超长（#1/#2） */
 function isValidKey(key: unknown): key is string {
   return typeof key === 'string' && key.trim() !== '' && key.length <= MAX_KEY_LEN;
 }

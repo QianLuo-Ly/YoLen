@@ -1,7 +1,14 @@
 import { lazy, Suspense } from 'react';
 import type { ModuleMeta } from '../types';
 import type { SshConnectionConfig } from '@shared/types';
-import { TerminalIcon } from '@/components/icons';
+import { FolderIcon, TerminalIcon } from '@/components/icons';
+import { ConnectionGroupDialog, SidebarGroupAction } from '@/components/ui/ConnectionGroups';
+import {
+  GROUP_DIALOG_KEYS,
+  MOVE_TO_GROUP_MENU,
+  groupMenuItems,
+  isGroupNodeId
+} from '@/utils/connectionGroups';
 import { formatConnAddress } from '@/utils/connectionString';
 import {
   deleteSshConnection,
@@ -10,6 +17,7 @@ import {
   loadSshConnections as loadSshConnectionsFromStore,
   refreshSshConnectedIds,
   replaceSshConnectedIds,
+  sshGroups,
   subscribeSshConnections,
   subscribeSshState
 } from './store';
@@ -34,8 +42,13 @@ export const terminalModule: ModuleMeta = {
   description: 'SSH 远程终端（xterm.js + ssh2，支持 SFTP 文件传输、多会话标签）',
   icon: <TerminalIcon />,
   items: [],
+  /** 分组节点默认展开：连接列表与改造前一样一眼可见（新分组创建后仍收起，与 API 调试一致） */
+  defaultExpandedIds: () => sshGroups.nodeIds(),
+  // 顶栏首个节点是分组容器，默认选中要落到第一个连接（否则终端会拿分组 id 去开会话）
+  firstSelectableId: () => sshGroups.firstConnectionId(),
   getDynamicItems: () => {
-    return loadSshConnectionsFromStore().map((c) => ({
+    // 侧栏按「分组 → 连接」展示：旧配置无 groupId，统一落在「未分组」
+    return sshGroups.buildTree((c) => ({
       id: c.id,
       name: c.name,
       // 状态点反映「实际已建立」的连接池（多连接可同时在线），不再受「当前连接」单点语义限制
@@ -45,9 +58,10 @@ export const terminalModule: ModuleMeta = {
     }));
   },
   subscribeItems: (listener) => {
-    // 连接配置变更 + 连接池状态变更都触发侧栏刷新（状态点多连接联动）
+    // 连接配置变更 + 连接池状态变更 + 分组增删改都触发侧栏刷新（状态点多连接联动）
     const unsubConfig = subscribeSshConnections(listener);
     const unsubState = subscribeSshState(listener);
+    const unsubGroups = sshGroups.subscribe(listener);
     // 主进程连接池推送（连接建立/断开/服务端掉线）→ 同步本地镜像 → subscribeSshState 触发刷新
     const unsubPush = window.yolen.onSshConnectedChanged((ids) => {
       replaceSshConnectedIds(ids);
@@ -55,17 +69,24 @@ export const terminalModule: ModuleMeta = {
     return () => {
       unsubConfig();
       unsubState();
+      unsubGroups();
       unsubPush();
     };
   },
   NewDialog: NewSshConnectionModal,
-  // 侧栏连接条目图标：终端 logo（SSH 无品牌图形，用模块图标替代状态点）
-  renderItemIcon: () => <TerminalIcon size={16} />,
-  // 右键菜单：编辑 / 断开 / 删除连接
+  newLabel: '新建连接',
+  // 侧栏头部操作：新建分组（与「新建连接」贴靠）
+  renderHeaderAction: () => <SidebarGroupAction groups={sshGroups} />,
+  // 侧栏连接条目图标：终端 logo（SSH 无品牌图形，用模块图标替代状态点）；分组 → 文件夹
+  renderItemIcon: (item) =>
+    isGroupNodeId(item.id) ? <FolderIcon size={15} /> : <TerminalIcon size={16} />,
+  // 右键菜单：分组 = 重命名/删除；连接 = 编辑 / 移入分组 / 断开 / 删除
   contextMenuItems: (item) => {
+    if (isGroupNodeId(item.id)) return groupMenuItems(item.id);
     if (!loadSshConnection(item.id)) return null;
     return [
       { label: '编辑连接', kind: 'dialog' },
+      MOVE_TO_GROUP_MENU,
       {
         label: '断开连接',
         onSelect: () => {
@@ -83,7 +104,18 @@ export const terminalModule: ModuleMeta = {
     ];
   },
   // 右键「编辑连接」弹窗（预填连接配置；懒加载组件挂起时静默等待，不闪空白弹窗）
-  renderContextDialog: (item, onClose) => {
+  renderContextDialog: (item, onClose, dialogKey) => {
+    // 分组相关（重命名/删除分组、移动到分组）由共用组件处理
+    if (dialogKey && GROUP_DIALOG_KEYS.has(dialogKey)) {
+      return (
+        <ConnectionGroupDialog
+          groups={sshGroups}
+          item={item}
+          dialogKey={dialogKey}
+          onClose={onClose}
+        />
+      );
+    }
     const connection = loadSshConnection(item.id);
     return connection ? (
       <Suspense fallback={null}>

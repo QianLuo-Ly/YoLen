@@ -1,21 +1,17 @@
 import type { SshKnownHosts } from '@shared/types';
 import { messageOf } from '@shared/utils';
 import { hostKeyId, sanitizeKnownHosts } from '../../security/sshFingerprint';
+import { createSerialQueue } from '../../serialQueue';
 import { readStoreValue, writeStoreValue } from '../store';
 
 /**
- * 已知主机公钥记录（known_hosts）。
- *
- * 为什么需要它：ssh2 默认**不校验**主机公钥，任何能劫持 TCP 的中间人都能冒充目标服务器，
- * 用户的密码与私钥口令会被直接投递给攻击者。安全基线要求至少做到 TOFU
- * （首次使用即信任）：首次连接记录指纹，之后必须一致，不一致即拒绝并提示人工确认。
- *
- * 存储：复用主进程键值存储（userData/store/ssh.knownHosts.json），
- * 因而自动获得原子写、损坏备份、白名单校验与单键串行写入；
- * 指纹本身不是秘密（公钥的哈希），故不加密——真正需要保护的是私钥，那部分走 safeStorage。
- *
- * 纯函数（主机标识 / 指纹算法 / 记录形状清洗）在 ../sshFingerprint.ts：本文件依赖 store → electron，
- * 逻辑留在这里就无法被单测覆盖，而指纹算法一旦漂移会让所有既有主机集体连不上。
+ * 职责：已知主机公钥记录（known_hosts，存 userData/store/ssh.knownHosts.json）。
+ * 约束：ssh2 默认**不校验**主机公钥，中间人可冒充目标服务器、直接拿到密码与私钥口令。
+ *       必须至少做到 TOFU（首次连接记指纹，之后不一致即拒绝并提示人工确认）。
+ *       复用主进程键值存储，自动获得原子写、损坏备份、白名单校验；指纹是公钥哈希、
+ *       非秘密故不加密（真正要保护的是私钥，走 safeStorage）。
+ * 约束：主机标识 / 指纹算法 / 记录清洗等纯函数在 ../sshFingerprint.ts——本文件依赖
+ *       store → electron，逻辑留在这里无法单测，而指纹漂移会让所有既有主机集体连不上。
  */
 
 /** 存储键（已在 shared/types/settings.ts 的 STORE_ALLOWED_KEYS 登记） */
@@ -46,13 +42,8 @@ export async function loadKnownHosts(): Promise<SshKnownHosts> {
  * 导致先记录的那台机器指纹丢失（下次连接又被当首次信任）。
  * 存储层的单键串行只保证写入顺序，覆盖不了这个读-改-写的整体竞态。
  */
-let mutateChain: Promise<unknown> = Promise.resolve();
-
-function enqueueMutate<T>(task: () => Promise<T>): Promise<T> {
-  const next = mutateChain.then(task, task);
-  mutateChain = next.catch(() => undefined);
-  return next;
-}
+const mutateQueue = createSerialQueue();
+const enqueueMutate = mutateQueue.run;
 
 /** 记录（或更新）某主机的公钥指纹 */
 export async function rememberHostKey(

@@ -17,6 +17,11 @@ const ATYP_IPV4 = 0x01;
 const ATYP_DOMAIN = 0x03;
 const ATYP_IPV6 = 0x04;
 
+/** 握手阶段累计字节上限：问候 + 请求最长约 300 字节，留足余量后仍超即为畸形客户端 */
+const HANDSHAKE_MAX = 4096;
+/** 隧道建立前允许缓存的业务数据上限：超出说明对端在建连期灌数据，直接断开而非无限吃内存 */
+const PENDING_MAX = 1_048_576;
+
 /** 响应码 */
 export const SOCKS5_SUCCEEDED = 0x00;
 export const SOCKS5_GENERAL_FAILURE = 0x01;
@@ -135,6 +140,9 @@ export async function startSocks5Server(options: Socks5ServerOptions): Promise<P
     let disposed = false;
     let stage: 'greeting' | 'request' | 'piping' = 'greeting';
     let buffer = Buffer.alloc(0);
+    /** 隧道建立前收到的业务数据（保持到达顺序，就绪后按序写入远端） */
+    const pending: Buffer[] = [];
+    let pendingBytes = 0;
 
     // 握手空闲超时：只连接不发完整握手的半开连接（失控的本机进程）不能无限占用句柄
     const idleTimer = setTimeout(() => dispose(), 30_000);
@@ -161,11 +169,30 @@ export async function startSocks5Server(options: Socks5ServerOptions): Promise<P
     socket.on('close', dispose);
 
     const onData = (chunk: Buffer) => {
+      // 隧道建立中（openStream 尚未返回）：此窗口内的数据必须先缓存。
+      // 不能在这里摘掉 data 监听——摘掉后 socket 仍处于 flowing 模式，分片会被直接丢弃。
+      if (stage === 'piping') {
+        if (pendingBytes + chunk.length > PENDING_MAX) {
+          dispose();
+          return;
+        }
+        pending.push(chunk);
+        pendingBytes += chunk.length;
+        return;
+      }
+
       buffer = Buffer.concat([buffer, chunk]);
 
       if (stage === 'greeting') {
         const greeting = parseSocks5Greeting(buffer);
-        if (!greeting) return;
+        if (!greeting) {
+          // 只有「还没凑出完整问候」时才算累积：合法客户端会把问候+请求+数据一起写来，
+          // 那种情况 buffer 本来就大，不能按累积上限拒绝
+          if (buffer.length > HANDSHAKE_MAX) {
+            rejectWith(buildSocks5Reply(SOCKS5_GENERAL_FAILURE));
+          }
+          return;
+        }
         if (!greeting.methods.includes(AUTH_NONE)) {
           // 客户端不接受「无认证」：明确拒绝，不降级到其他方式
           rejectWith(Buffer.from([SOCKS_VERSION, 0xff]));
@@ -179,7 +206,12 @@ export async function startSocks5Server(options: Socks5ServerOptions): Promise<P
       if (stage !== 'request') return;
 
       const parsed = parseSocks5Request(buffer);
-      if (parsed.status === 'incomplete') return;
+      if (parsed.status === 'incomplete') {
+        if (buffer.length > HANDSHAKE_MAX) {
+          rejectWith(buildSocks5Reply(SOCKS5_GENERAL_FAILURE));
+        }
+        return;
+      }
       if (parsed.status === 'invalid') {
         rejectWith(buildSocks5Reply(parsed.replyCode));
         return;
@@ -189,8 +221,11 @@ export async function startSocks5Server(options: Socks5ServerOptions): Promise<P
       const leftover = buffer.subarray(parsed.consumed);
       buffer = Buffer.alloc(0);
       stage = 'piping';
-      socket.off('data', onData);
-      clearTimeout(idleTimer); // 进入转发阶段：空闲超时不再适用（转发本身允许长时间空闲）
+      if (leftover.length > 0) {
+        pending.push(leftover);
+        pendingBytes = leftover.length;
+      }
+      // 空闲超时保留到隧道就绪：握手/建隧道阶段仍受 30s 兜底，建成后才交给长连接语义
 
       void openStream(parsed.target.host, parsed.target.port)
         .then((stream) => {
@@ -201,8 +236,13 @@ export async function startSocks5Server(options: Socks5ServerOptions): Promise<P
             stream.destroy();
             return;
           }
+          // 隧道就绪：先摘监听再按序冲刷缓存，最后交给 pipe（顺序不能反，否则丢数据）
+          socket.off('data', onData);
+          clearTimeout(idleTimer);
           socket.write(buildSocks5Reply(SOCKS5_SUCCEEDED));
-          if (leftover.length > 0) stream.write(leftover);
+          for (const chunk of pending) stream.write(chunk);
+          pending.length = 0;
+          pendingBytes = 0;
           stream.on('error', dispose);
           stream.on('close', dispose);
           socket.pipe(stream).pipe(socket);

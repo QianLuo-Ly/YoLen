@@ -39,7 +39,7 @@ function postInput(code: string, over: Partial<ApiScriptInput> = {}): ApiScriptI
   };
 }
 
-describe('checkApiScriptInput（§5.2 校验）', () => {
+describe('checkApiScriptInput（校验）', () => {
   it('合法 pre / post 入参通过', () => {
     expect(checkApiScriptInput(preInput(''))).toBeNull();
     expect(checkApiScriptInput(postInput(''))).toBeNull();

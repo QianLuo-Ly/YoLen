@@ -8,7 +8,7 @@ import { proxyFetch } from '../../../proxy';
 /** 活跃的 SSE 连接（connectionId → 控制句柄） */
 const connections = new Map<string, { controller: AbortController; target: WebContents }>();
 
-/** 单连接累计输出上限（AGENTS.md §5.1：SSE 单连接输出 1MB），超出即中止并通知（防内存无界增长） */
+/** 单连接累计输出上限（SSE 单连接输出 1MB），超出即中止并通知（防内存无界增长） */
 const MAX_SSE_OUTPUT_BYTES = 1024 * 1024;
 /** connectionId 长度上限（形如 sse_<uuid>，≤64；留足余量） */
 const MAX_CONN_ID_LEN = 128;
@@ -197,7 +197,7 @@ export function registerSseHandlers(): void {
         }
         return { ok: false, error: message };
       };
-      // 参数校验：可信来源 + url/headers/connectionId 类型与长度（AGENTS.md §5.2）
+      // 参数校验：可信来源 + url/headers/connectionId 类型与长度
       if (!isTrustedSender(event)) return fail('拒绝访问：来源不可信');
       if (
         typeof url !== 'string' ||

@@ -164,6 +164,11 @@ export interface ModuleMeta extends ModuleDefinition {
    */
   NewDialog?: ComponentType<{ onClose: (id?: string) => void }>;
   /**
+   * 可选：侧栏头部新建按钮的文字（缺省「新建{label}」）。
+   * 连接类模块统一用「新建连接」，API 调试用「新建请求」。
+   */
+  newLabel?: string;
+  /**
    * 可选：侧栏头部下方的自定义区块（如数据库模块的驱动安装状态）。
    */
   renderSidebarExtra?: () => ReactNode;
@@ -212,4 +217,10 @@ export interface ModuleMeta extends ModuleDefinition {
    * 返回 null/空数组则全部收起。
    */
   defaultExpandedIds?: () => string[];
+  /**
+   * 可选：进入模块时默认选中的条目 id。
+   * 用于树形侧栏——顶层第一个节点可能是分组容器（selectable:false），不能直接当选中项，
+   * 需由模块给出「第一个真正可打开的条目」。不定义时回退为 getDynamicItems()[0]。
+   */
+  firstSelectableId?: () => string | null;
 }

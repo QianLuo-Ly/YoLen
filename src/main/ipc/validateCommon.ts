@@ -9,7 +9,7 @@
  * 约定与调用方一致：返回错误信息字符串，合法返回 null；handler 层据此返回 { ok:false, error }。
  */
 
-/** 标识符类上限（连接名 / 库名 / 表名 / 目的地名，对齐 §5.2 模板 253） */
+/** 标识符类上限（连接名 / 库名 / 表名 / 目的地名，上限 253） */
 export const IDENTIFIER_MAX = 253;
 /** 连接 id 上限 */
 export const ID_MAX = 253;
