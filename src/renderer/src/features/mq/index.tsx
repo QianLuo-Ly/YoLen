@@ -28,6 +28,17 @@ import {
 
 // 重组件懒加载：收发面板与新建连接弹窗仅在用到时下载代码
 const MqPanel = lazy(() => import('./components/MqPanel').then((m) => ({ default: m.MqPanel })));
+
+/** 按连接 id 渲染收发面板（renderItem 与 renderSelected 共用；id 无效时返回 null） */
+function renderPanel(id: string) {
+  const conn = loadConnection(id);
+  if (!conn) return null;
+  return (
+    <ViewSuspense>
+      <MqPanel key={conn.id} connection={conn} />
+    </ViewSuspense>
+  );
+}
 const NewConnectionModal = lazy(() =>
   import('./components/NewConnectionModal').then((m) => ({ default: m.NewConnectionModal }))
 );
@@ -107,16 +118,9 @@ export const mqModule: ModuleMeta = {
     return null;
   },
   // 选中连接实例 → 渲染消息收发面板
-  renderItem: (item) => {
-    if (!item) return null;
-    const conn = loadConnection(item.id);
-    if (!conn) return null;
-    return (
-      <ViewSuspense>
-        <MqPanel key={conn.id} connection={conn} />
-      </ViewSuspense>
-    );
-  },
+  renderItem: (item) => (item ? renderPanel(item.id) : null),
+  // 树形叶子节点（分组下的连接）选中后渲染：分组后连接不在顶层 items，需经 renderSelected 打开
+  renderSelected: (id: string) => renderPanel(id),
   // 右键菜单：分组 = 重命名/删除；连接 = 移动到分组 / 断开 / 删除
   contextMenuItems: (item) => {
     if (isGroupNodeId(item.id)) return groupMenuItems(item.id);

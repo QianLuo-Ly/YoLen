@@ -405,6 +405,8 @@
 
 .mq-msg {
   position: relative;
+  /* 不参与纵向压缩：消息多时按内容高度排列、由列表滚动，否则每条被压成一行只露出首字符 */
+  flex-shrink: 0;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-card);
