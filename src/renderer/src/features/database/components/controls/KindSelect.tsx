@@ -11,21 +11,13 @@ interface Props {
 const KIND_GROUP_ORDER = ['关系型', '非关系型', '分析型', '时序型'] as const;
 
 /**
- * Beta 徽标（类型选择卡片上显示）：支持尚未达到「正式」标准的类型。
- * 判定基准 = 常见部署形态能否正常用：
- * - mongodb：TLS 完全缺失（连接 URI 写死 mongodb:// 无 ssl 参数），
- *   Atlas / 云托管实例（强制 TLS）直接连不上，仅本地无认证可裸连；
- * - es：TLS 无表单支持（需在 host 手打 https:// 前缀才走加密），
- *   且空用户名场景存在丢失凭据的已知缺陷；
- * - influxdb：数据只读预览（时序点不可编辑）、无 Bucket 管理、Flux 控制台无补全。
- *
- * 擦边但不挂的类型：redis（缺 TLS 但其余功能完整、取消属硬限制）、
- * oracle（缺 mTLS 证书通道，基本 TLS 可用）。补齐后从此处移除即可。
+ * Beta 徽标（类型选择卡片）：标注新接入、仅验证过基础部署形态的类型。
+ * 约束：摘标前需完成连接 / 元数据 / 读写 / 取消的真实例验证。
+ * 限制：仅反映验证覆盖度，不等同于功能完整度清单。
  */
 const BETA_KINDS: Partial<Record<DbKind, string>> = {
-  mongodb: 'Beta',
-  es: 'Beta',
-  influxdb: 'Beta'
+  tidb: 'Beta',
+  oceanbase: 'Beta'
 };
 
 /**
@@ -39,6 +31,9 @@ const KIND_GROUP_LABEL: Record<DbKind, (typeof KIND_GROUP_ORDER)[number]> = {
   oracle: '关系型',
   mssql: '关系型',
   sqlite: '关系型',
+  // TiDB（HTAP）/ OceanBase（OLTP）主用途仍是事务型，与 Doris/ClickHouse 的纯分析定位不同
+  tidb: '关系型',
+  oceanbase: '关系型',
   doris: '分析型',
   clickhouse: '分析型',
   redis: '非关系型',
@@ -70,9 +65,11 @@ export function KindSelect({ value, onChange }: Props) {
       value={value}
       groups={GROUPS}
       renderIcon={(kind, size) => <DbBrandIcon kind={kind} size={size} />}
-      // 内容自然高度 ≈ 5 行卡片(175px) + 4 组头(88px) + 组间距/内边距(38px) ≈ 300px；
-      // 上限 320 = 内容全展开无滚动条，且不触及下方表单区（面板为悬浮层不占布局）
-      menuMaxHeight={320}
+      // 无头浏览器实测内容自然高度 336px（6 行卡片 + 4 组头 + 组间距/内边距）；
+      // 上限 360 留 24px 余量应对字体渲染差异，保证全展开无滚动条。
+      // 关系型增至 8 项后为 3 行，TiDB / OceanBase 落在第 3 行，320 时需滚动才看得见。
+      // 面板为悬浮层不占布局空间，不会推挤下方表单
+      menuMaxHeight={360}
       onChange={onChange}
     />
   );

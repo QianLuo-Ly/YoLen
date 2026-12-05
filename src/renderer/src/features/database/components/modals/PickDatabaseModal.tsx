@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react';
-import { DORIS_SYSTEM_DBS, MONGO_SYSTEM_DBS, MYSQL_SYSTEM_DBS, PG_SYSTEM_DBS } from '@shared/types';
+import {
+  DORIS_SYSTEM_DBS,
+  MONGO_SYSTEM_DBS,
+  MYSQL_SYSTEM_DBS,
+  OCEANBASE_SYSTEM_DBS,
+  PG_SYSTEM_DBS,
+  TIDB_SYSTEM_DBS
+} from '@shared/types';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { MultiSelectListModal } from '@/components/ui/MultiSelectListModal';
 import { isDbConnectedLocal, ensureConnected, loadConnection, saveConnection } from '../../store';
@@ -9,6 +16,8 @@ import { messageOf } from '@shared/utils';
 const SYSTEM_DBS = new Set<string>([
   ...MYSQL_SYSTEM_DBS,
   ...DORIS_SYSTEM_DBS,
+  ...TIDB_SYSTEM_DBS,
+  ...OCEANBASE_SYSTEM_DBS,
   ...PG_SYSTEM_DBS,
   ...MONGO_SYSTEM_DBS
 ]);

@@ -35,6 +35,8 @@ const ADAPTERS: Record<DbKind, DbMetaAdapter> = {
   mysql: mysqlFamilyAdapter,
   mariadb: mysqlFamilyAdapter,
   doris: mysqlFamilyAdapter,
+  tidb: mysqlFamilyAdapter,
+  oceanbase: mysqlFamilyAdapter,
   postgres: postgresAdapter,
   oracle: oracleAdapter,
   mssql: mssqlAdapter,

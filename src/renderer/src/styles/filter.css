@@ -111,7 +111,7 @@
   vertical-align: middle;
 }
 
-/* 类型下拉中的"开发中"徽标 */
+/* 类型下拉中的 Beta 徽标 */
 .kind-select-badge {
   display: inline-block;
   margin-left: 6px;

@@ -30,6 +30,35 @@ export function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
+/**
+ * 解码本地表格文件字节：UTF-8（含 BOM）→ UTF-16（BOM 判字节序）→ GB18030（GBK 超集）。
+ * Excel 在中文 Windows 上「CSV（逗号分隔）」默认存 ANSI/GBK，「Unicode 文本」存 UTF-16LE；
+ * 直接 `file.text()` 只按 UTF-8 解，这两种文件都会整列乱码。
+ * 限制：非 UTF-8 一律按 GB18030 解，Latin-1 等其它单字节编码文件仍会乱码。
+ * @param bytes 文件原始字节，未经过任何字符串转换
+ * @returns 解码文本；环境缺少 GB18030 解码器时抛可操作的另存为提示
+ */
+export function decodeTableText(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(bytes);
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(bytes);
+  }
+  // fatal：合法 UTF-8 直接返回（TextDecoder 自动剥离 BOM）；非法字节序列抛 TypeError
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(bytes);
+    } catch {
+      throw new Error(
+        '文件不是 UTF-8 编码，且当前环境无法按 GB18030 解码；请用 Excel「另存为 → CSV UTF-8」后重试'
+      );
+    }
+  }
+}
+
 /** 单元格归一为字符串（null/undefined → 空串；Date → ISO；对象 → JSON） */
 export function normalizeCell(value: unknown): string {
   if (value === null || value === undefined) return '';
@@ -70,7 +99,7 @@ export async function parseTableFile(file: File): Promise<ParsedTable> {
   if (sizeError) throw new Error(sizeError);
   const name = file.name.toLowerCase();
   if (name.endsWith('.csv') || name.endsWith('.tsv') || name.endsWith('.txt')) {
-    return parseCsvText(await file.text());
+    return parseCsvText(decodeTableText(new Uint8Array(await file.arrayBuffer())));
   }
   if (name.endsWith('.xlsx')) {
     // read-excel-file 仅支持 .xlsx（不支持旧版 .xls 二进制格式）

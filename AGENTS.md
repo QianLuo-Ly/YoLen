@@ -35,7 +35,7 @@ src/
     ├── providers/ hooks/ utils/   # ThemeProvider · 通用 hooks · toast/format/persist/connectionStore
     ├── features/    #   业务模块，一模块一目录（注册见 features/index.ts 的 MODULES）
     │   ├── terminal/    #   SSH 终端 + SFTP + 端口转发 + parseLog 日志联动
-    │   ├── database/    #   12 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES/时序测量 视图
+    │   ├── database/    #   14 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES/时序测量 视图
     │   ├── api-client/  #   HTTP/WS/SSE/Socket.IO/GraphQL + 压测 + 代码生成
     │   ├── mq/          #   RabbitMQ / Kafka / ActiveMQ / RocketMQ（Pulsar 占位未实现）
     │   ├── k8s/         #   ⚠️ 功能完整（Pod/Deployment/Service/日志），未在 MODULES 登记、界面隐藏
@@ -354,7 +354,7 @@ export function doSomething(a: string, b?: number): Foo
 
 > 只列「改代码前必须知道的分层」。**db 模块是模板，新模块对齐这个模式。**
 
-### db/（12 类型）
+### db/（14 类型）
 
 | 层 | 文件 | 职责 |
 |---|---|---|

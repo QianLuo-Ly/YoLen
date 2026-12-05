@@ -18,6 +18,8 @@ import influxDbDarkLogo from '@/assets/brand/db/influxDB_dark.svg';
 import sqliteLogo from '@/assets/brand/db/sqlite.svg';
 import sqliteDarkLogo from '@/assets/brand/db/sqlite_dark.svg';
 import oracleLogo from '@/assets/brand/db/oracle.svg';
+import tidbLogo from '@/assets/brand/db/tidb.svg';
+import oceanbaseLogo from '@/assets/brand/db/oceanbase.svg';
 
 /**
  * 数据库品牌图标（DataGrip providers 图标集，正式采用）
@@ -32,6 +34,8 @@ const LOGOS: Record<DbKind, string> = {
   mysql: mysqlLogo,
   mariadb: mariadbLogo,
   doris: dorisLogo,
+  tidb: tidbLogo,
+  oceanbase: oceanbaseLogo,
   postgres: postgresqlLogo,
   oracle: oracleLogo,
   redis: redisLogo,

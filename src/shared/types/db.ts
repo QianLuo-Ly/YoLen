@@ -5,6 +5,8 @@ export type DbKind =
   | 'mysql'
   | 'mariadb'
   | 'doris'
+  | 'tidb'
+  | 'oceanbase'
   | 'postgres'
   | 'oracle'
   | 'redis'
@@ -32,6 +34,9 @@ export const CANCELABLE_DB_KINDS = new Set<DbKind>([
   'mysql',
   'mariadb',
   'doris',
+  // TiDB / OceanBase 走 MySQL 协议链路，同样支持 KILL QUERY 语句级中断
+  'tidb',
+  'oceanbase',
   'postgres',
   'oracle',
   'mongodb',
@@ -106,6 +111,31 @@ export const DB_KINDS: DbKindMeta[] = [
     userPlaceholder: 'root',
     namePlaceholder: 'Doris 连接',
     description: '端口 9030'
+  },
+  {
+    kind: 'tidb',
+    // TiDB 兼容 MySQL 协议（默认 4000 端口），后端复用 mysql2 驱动与 mysql 链路，仅 UI 品牌区分
+    label: 'TiDB',
+    defaultPort: 4000,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'root',
+    namePlaceholder: 'TiDB 连接',
+    description: '端口 4000'
+  },
+  {
+    kind: 'oceanbase',
+    // OceanBase MySQL 模式（默认 2881 端口）；Oracle 模式协议不兼容，不在支持范围。
+    // 默认租户用 root 即可（实测 root / root@sys 等价）；多租户集群连业务租户才需 @tenant 后缀
+    label: 'OceanBase',
+    defaultPort: 2881,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'root',
+    namePlaceholder: 'OceanBase 连接',
+    description: '端口 2881'
   },
   {
     kind: 'postgres',
@@ -227,15 +257,24 @@ export function dbKindMeta(kind: DbKind): DbKindMeta {
 
 /**
  * MySQL 协议族（协议兼容，后端共用 mysql2 驱动与 mysql 链路，仅 UI 品牌区分）：
- * MariaDB 协议与 MySQL 兼容、Doris 走 MySQL 协议（FE query 端口 9030）。
+ * MariaDB 协议与 MySQL 兼容、Doris 走 MySQL 协议（FE query 端口 9030）、
+ * TiDB 兼容 MySQL 协议（4000）、OceanBase MySQL 模式（2881）。
  * 建连 / 元数据查询 / SQL 方言等「协议族共分支」判断的单一事实源，
  * 新增协议兼容类型时只需维护此集合，避免各处 kind 列表漂移。
  * 声明为类型守卫：分支内将 kind 收窄为协议族成员，配合 assertNever 实现编译期穷尽性检查。
  */
-export const MYSQL_FAMILY_KINDS = new Set<DbKind>(['mysql', 'mariadb', 'doris']);
+export const MYSQL_FAMILY_KINDS = new Set<DbKind>([
+  'mysql',
+  'mariadb',
+  'doris',
+  'tidb',
+  'oceanbase'
+]);
 
 /** 是否为 MySQL 协议族（类型守卫，见 MYSQL_FAMILY_KINDS） */
-export function isMysqlFamily(kind: DbKind): kind is 'mysql' | 'mariadb' | 'doris' {
+export function isMysqlFamily(
+  kind: DbKind
+): kind is 'mysql' | 'mariadb' | 'doris' | 'tidb' | 'oceanbase' {
   return MYSQL_FAMILY_KINDS.has(kind);
 }
 
@@ -265,6 +304,40 @@ export const MYSQL_SYSTEM_DBS = [
 
 /** Doris 系统数据库（主进程 listDatabases 过滤：SHOW DATABASES 含信息库与内部元数据库，非用户库） */
 export const DORIS_SYSTEM_DBS = ['information_schema', 'mysql', '__internal_schema'] as const;
+
+/**
+ * TiDB 系统数据库（主进程 listDatabases 过滤）：
+ * 除 MySQL 内置库外，TiDB 还会列出 `METRICS_SCHEMA`（部分版本另有 `INSPECTION_SCHEMA`）；
+ * SHOW DATABASES 返回名为大写，匹配时统一小写归一。
+ */
+export const TIDB_SYSTEM_DBS = [
+  'information_schema',
+  'mysql',
+  'performance_schema',
+  'metrics_schema',
+  'inspection_schema'
+] as const;
+
+/**
+ * OceanBase MySQL 模式系统数据库（主进程 listDatabases 过滤）：
+ * 多出 `oceanbase`（系统视图/内部表，如 oceanbase.__all_tenant）与 `__recyclebin`（回收站）。
+ * `sys` 在 sys 租户下是 Oracle 模式内置 schema（非用户库），一并过滤。
+ */
+export const OCEANBASE_SYSTEM_DBS = [
+  'information_schema',
+  'mysql',
+  'performance_schema',
+  'oceanbase',
+  '__recyclebin',
+  // 以下为 sys 租户（root@sys）自带的 Oracle 模式内置 schema，实测 OB CE 4.4 存在；
+  // 普通业务租户不出现，但开发者常先用 root@sys 建连，不过滤则库里全是噪音。
+  // 代价：用户自建同名库会被隐藏（'sys' 与 MySQL 侧口径一致，均视为系统库）
+  'sys',
+  'lbacsys',
+  'oraauditor',
+  'ocs',
+  'sys_external_tbs'
+] as const;
 
 /**
  * PostgreSQL 系统数据库（渲染层选库弹窗置底展示用；主进程用 pg_database.datistemplate=false
@@ -510,6 +583,8 @@ export const DB_TLS_CERT_KINDS: ReadonlySet<DbKind> = new Set<DbKind>([
   'mysql',
   'mariadb',
   'doris',
+  'tidb',
+  'oceanbase',
   'postgres',
   'mssql',
   'clickhouse',
@@ -552,6 +627,39 @@ export const DB_KIND_CAPABILITIES: Record<DbKind, DbKindCapabilities> = {
     connStrSsl: false
   },
   doris: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: true,
+    canCreateDatabase: true,
+    canCreateTable: true,
+    canDropDatabase: true,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '表',
+    databaseField: 'database',
+    supportsSsl: true,
+    connStrSsl: false
+  },
+  // TiDB / OceanBase（MySQL 模式）与 MySQL 协议兼容，能力与 mysql 完全一致（与 isMysqlFamily 同语义）
+  tidb: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: true,
+    canCreateDatabase: true,
+    canCreateTable: true,
+    canDropDatabase: true,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '数据库',
+    tableNodeName: '表',
+    databaseField: 'database',
+    supportsSsl: true,
+    connStrSsl: false
+  },
+  oceanbase: {
     family: 'relational',
     nodeKind: 'database',
     hasSchemas: false,

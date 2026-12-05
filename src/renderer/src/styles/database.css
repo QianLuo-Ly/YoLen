@@ -276,6 +276,12 @@
   grid-column: 1 / -1;
 }
 
+/* 类型下拉与表单之间的留白：两者均无外边距，不留则「连接串导入」标签
+   紧贴下拉框底边。12px 与 modal-form 内部字段间距一致，保持视觉分组节奏。 */
+.db-conn-modal .modal-form {
+  margin-top: 12px;
+}
+
 /* 成对行下方的整行说明：比默认 settings-hint 的上边距更贴近字段 */
 .db-conn-modal .modal-form > .settings-hint {
   margin-top: -4px;

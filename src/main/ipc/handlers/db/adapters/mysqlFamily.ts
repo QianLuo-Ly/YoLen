@@ -1,27 +1,45 @@
 import { quoteIdent } from '@shared/utils';
-import { DORIS_SYSTEM_DBS, MYSQL_SYSTEM_DBS } from '@shared/types';
+import {
+  DORIS_SYSTEM_DBS,
+  MYSQL_SYSTEM_DBS,
+  OCEANBASE_SYSTEM_DBS,
+  TIDB_SYSTEM_DBS,
+  type DbKind
+} from '@shared/types';
 import type { DbMetaAdapter } from './base';
 import { normalizeFieldRows } from './dialect';
 
 /**
- * MySQL 协议族适配器（mysql / mariadb / doris）：
- * 三者协议兼容、共用 mysql2 驱动，元数据语义一致；仅系统库过滤（Doris 另有内部元数据库）
+ * MySQL 协议族适配器（mysql / mariadb / doris / tidb / oceanbase）：
+ * 五者协议兼容、共用 mysql2 驱动，元数据语义一致；仅系统库集合（各家内置库不同）
  * 与 Unique Key 主键标记（Doris Key=UNI）不同。
  * 本文件与 adapters/ 其余文件均不依赖 electron（纯逻辑 + 连接对象调用），可被 vitest 直接单测。
  */
 
-/** Doris 系统库小写集合（listDatabases 过滤用；模块级复用，避免每请求重建 Set） */
-const DORIS_SYS_DBS_LOWER = new Set(DORIS_SYSTEM_DBS.map((d) => d.toLowerCase()));
+/** 系统库名匹配一律小写归一（MySQL 侧恒小写，Doris/TiDB 的 SHOW DATABASES 返回大写变体） */
+const lower = (names: readonly string[]): ReadonlySet<string> =>
+  new Set(names.map((n) => n.toLowerCase()));
 
 /** MySQL / MariaDB 系统库集合（shared 单一事实源；系统库名恒为小写，匹配时对名称做小写归一） */
-const MYSQL_SYS_LOWER = new Set<string>(MYSQL_SYSTEM_DBS);
+const MYSQL_SYS_LOWER = lower(MYSQL_SYSTEM_DBS);
+
+/**
+ * kind → 系统库集合（过滤用；模块级复用，避免每请求重建 Set）。
+ * 未列出的协议族成员回落 MySQL 四件套——MariaDB 与 MySQL 系统库一致，无需单列。
+ */
+const SYSTEM_DBS: Partial<Record<DbKind, ReadonlySet<string>>> = {
+  doris: lower(DORIS_SYSTEM_DBS),
+  tidb: lower(TIDB_SYSTEM_DBS),
+  oceanbase: lower(OCEANBASE_SYSTEM_DBS)
+};
 
 export const mysqlFamilyAdapter: DbMetaAdapter = {
   async listDatabases(conn) {
     const res = await conn.query('SHOW DATABASES');
-    // 过滤系统库（mysql 系：information_schema/mysql/performance_schema/sys；
-    // Doris 另有 __internal_schema 内部元数据库）；大小写不敏感匹配（系统库名恒为小写）
-    const sysDbs = conn.kind === 'doris' ? DORIS_SYS_DBS_LOWER : MYSQL_SYS_LOWER;
+    // 过滤系统库（MySQL 系：information_schema/mysql/performance_schema/sys；
+    // Doris 另有 __internal_schema；TiDB 额外 METRICS_SCHEMA/INSPECTION_SCHEMA；
+    // OceanBase 额外 oceanbase/__recyclebin）；大小写不敏感匹配
+    const sysDbs = SYSTEM_DBS[conn.kind] ?? MYSQL_SYS_LOWER;
     return res.rows
       .map((r) => String(Object.values(r)[0]))
       .filter((name) => !sysDbs.has(name.toLowerCase()));

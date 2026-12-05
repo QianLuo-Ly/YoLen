@@ -1,0 +1,31 @@
+<!-- OceanBase logo (official vector)
+     来源：https://github.com/oceanbase/oceanbase → images/logo.svg（master）
+     处理：仅保留海浪图形 mark（官方文件的 wordmark 分组已移除），viewBox 裁到字形边界；
+           设计工具导出的 .cls-* 类名改为内联 fill，避免与全局 CSS 撞名。
+     官方渐变：#0096fe → #c49ffe（三块图形各自一条线性渐变，与源文件一致） -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 84.51 81.76">
+  <defs>
+    <linearGradient id="ob-grad-b" x1=".77" y1="34.3" x2="69.31" y2="-23.21" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0096fe"/>
+      <stop offset=".11" stop-color="#0896fe"/>
+      <stop offset=".27" stop-color="#2197fe"/>
+      <stop offset=".48" stop-color="#4999fe"/>
+      <stop offset=".72" stop-color="#809bfe"/>
+      <stop offset=".99" stop-color="#c49ffe"/>
+    </linearGradient>
+    <linearGradient id="ob-grad-a" x1="42.77" y1="81.84" x2="83.74" y2="47.46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0096fe"/>
+      <stop offset=".11" stop-color="#0896fe"/>
+      <stop offset=".27" stop-color="#2197fe"/>
+      <stop offset=".49" stop-color="#4999fe"/>
+      <stop offset=".73" stop-color="#809bfe"/>
+      <stop offset="1" stop-color="#c49ffe"/>
+    </linearGradient>
+    <linearGradient id="ob-grad-a-2" x1="4.68" y1="72.41" x2="79.84" y2="9.35" xlink:href="#ob-grad-a"/>
+  </defs>
+  <g>
+    <path fill="url(#ob-grad-b)" d="M42.26.85v16.87c0,.47-.24.9-.64,1.15-12.03,7.48-25.56,12.78-40.03,15.35-.83.15-1.59-.49-1.59-1.33v-16.17c0-.65.46-1.2,1.1-1.33C15.4,12.56,28.85,7.32,40.98.12c.56-.33,1.27.07,1.27.73Z"/>
+    <path fill="url(#ob-grad-a)" d="M84.51,48.88v16.17c0,.65-.46,1.2-1.1,1.33-14.31,2.82-27.75,8.06-39.89,15.26-.56.33-1.27-.07-1.27-.73v-16.87c0-.47.24-.9.64-1.15,12.03-7.48,25.56-12.78,40.03-15.35.83-.15,1.59.49,1.59,1.33Z"/>
+    <path fill="url(#ob-grad-a-2)" d="M84.51,15.41v22.6c0,.66-.48,1.23-1.13,1.33-35.44,5.77-46.77,27.74-82,28.35-.76.01-1.37-.6-1.37-1.35v-22.6c0-.66.48-1.23,1.13-1.33,35.44-5.77,46.77-27.74,82-28.35.76-.01,1.38.6,1.38,1.35Z"/>
+  </g>
+</svg>

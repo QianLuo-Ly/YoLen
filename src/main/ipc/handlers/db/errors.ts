@@ -34,13 +34,18 @@ export function friendlyDbError(error: unknown, kind: DbKind): string {
     }
   }
   // security_exception / not authorized：Elasticsearch 认证失败时错误 message 即 error.type（如 security_exception）
+  // access denied：MySQL 协议族（mysql2 / TiDB / OceanBase）真实报错为
+  // "Access denied for user 'x'@'y'"，不含 "authentication failed"，漏了这个词会退化成英文原文
   if (
-    /authentication failed|auth failed|unauthorized|security_exception|not authorized|ORA-01017/i.test(
+    /authentication failed|auth failed|access denied|unauthorized|security_exception|not authorized|ORA-01017/i.test(
       msg
     )
   ) {
     if (kind === 'mongodb') {
       return '认证失败：本地 MongoDB 默认无认证，请清空用户名和密码后重试；若服务器开启了认证，请确认用户名/密码正确';
+    }
+    if (kind === 'oceanbase') {
+      return '认证失败：请检查用户名/密码；多租户集群连接业务租户时用户名需带 @tenant 后缀';
     }
     return `认证失败：请检查用户名/密码是否正确（${kind}）`;
   }
@@ -54,6 +59,17 @@ export function friendlyDbError(error: unknown, kind: DbKind): string {
   // Doris：走 MySQL 协议（FE query 端口 9030），连接被拒/超时最常见是配成 HTTP 管理端口 8030 或 BE 端口
   if (kind === 'doris' && /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|socket hang up|timed out/i.test(msg)) {
     return `${msg}（请确认使用 Doris FE 查询端口，默认 9030（MySQL 协议）；HTTP 管理端口 8030 不支持数据库连接）`;
+  }
+  // TiDB：SQL 端口 4000；2379 是 PD、10080 是 status 端口，都连不上 SQL
+  if (kind === 'tidb' && /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|socket hang up|timed out/i.test(msg)) {
+    return `${msg}（请确认使用 TiDB SQL 端口，默认 4000；2379 为 PD、10080 为状态端口，均不支持数据库连接）`;
+  }
+  // OceanBase：MySQL 模式 SQL 端口 2881；2883 是 RPC/OBProxy 端口
+  if (
+    kind === 'oceanbase' &&
+    /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|socket hang up|timed out/i.test(msg)
+  ) {
+    return `${msg}（请确认使用 OceanBase SQL 端口，默认 2881（MySQL 模式）；2883 为 RPC/OBProxy 端口。多租户集群连接业务租户时用户名需带 @tenant 后缀）`;
   }
   return msg;
 }

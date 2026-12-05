@@ -5,12 +5,12 @@
 
 ## 目录
 
-| 目录 | 用途 | 来源 |
-|---|---|---|
-| `db/` | 尚未支持的数据库品牌（DB2 / HANA / Cassandra / TiDB / Trino / ClickHouse 变体…） | DataGrip providers 图标集 |
-| `cloud/` | 云数据仓库与托管库（Redshift / BigQuery / Snowflake / DynamoDB…） | 同上 |
-| `platform/` | 生态平台（Apache / IBM / Spark / Liquibase…） | 同上 |
-| `db/preview.html` | 图标预览页（浏览器直接打开） | 自建 |
+| 目录              | 用途                                                                      | 来源                      |
+| ----------------- | ------------------------------------------------------------------------- | ------------------------- |
+| `db/`             | 尚未支持的数据库品牌（DB2 / HANA / Cassandra / Trino / ClickHouse 变体…） | DataGrip providers 图标集 |
+| `cloud/`          | 云数据仓库与托管库（Redshift / BigQuery / Snowflake / DynamoDB…）         | 同上                      |
+| `platform/`       | 生态平台（Apache / IBM / Spark / Liquibase…）                             | 同上                      |
+| `db/preview.html` | 图标预览页（浏览器直接打开）                                              | 自建                      |
 
 ## 使用方式
 
@@ -22,3 +22,6 @@
 - 这些文件**不会进构建产物**：Vite 只打包被 import 的资源，`electron-builder` 的 `files`
   白名单只含 `out/**`。
 - `preview.html` 里列的是迁移前的全量图标，部分已被移回 `src/`，预览页可能显示不全，属正常。
+- TiDB / OceanBase 已正式采用，图标位于 `src/renderer/src/assets/brand/db/`：`tidb.svg` 沿用
+  DataGrip 图标集（Apache 2.0），`oceanbase.svg` 取自 OceanBase 官方仓库 `images/logo.svg`
+  （裁掉文字部分）。

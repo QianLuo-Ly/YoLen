@@ -20,6 +20,11 @@ const SCHEME_RE: Array<[RegExp, DbKind]> = [
   [/^jdbc:mariadb:\/\//i, 'mariadb'],
   // Doris 走 MySQL 协议（FE query 端口 9030），官方亦提供 jdbc:doris:// 前缀
   [/^jdbc:doris:\/\//i, 'doris'],
+  // TiDB 官方 JDBC 即 MySQL Connector/J（多数场景粘贴的是 jdbc:mysql://）；
+  // jdbc:tidb:// 为部分工具导出的写法，同样归到 TiDB
+  [/^jdbc:tidb:\/\//i, 'tidb'],
+  // OceanBase 官方 JDBC 前缀（MySQL 模式，默认 2881）
+  [/^jdbc:oceanbase:\/\//i, 'oceanbase'],
   [/^jdbc:postgres(?:ql)?:\/\//i, 'postgres'],
   [/^rediss?:\/\//i, 'redis'],
   [/^mongodb(?:\+srv)?:\/\//i, 'mongodb'],

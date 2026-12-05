@@ -19,6 +19,8 @@ const DRIVER_FILE: Record<DbKind, string> = {
   mysql: 'connMysql.ts',
   mariadb: 'connMysql.ts',
   doris: 'connMysql.ts',
+  tidb: 'connMysql.ts',
+  oceanbase: 'connMysql.ts',
   postgres: 'connPostgres.ts',
   oracle: 'connOracle.ts',
   redis: 'connRedis.ts',
@@ -47,6 +49,8 @@ const KILL_STATEMENT_CANCEL: ReadonlySet<DbKind> = new Set<DbKind>([
   'mysql',
   'mariadb',
   'doris',
+  'tidb',
+  'oceanbase',
   'postgres',
   'oracle'
 ]);

@@ -2,6 +2,7 @@ import { dialog, BrowserWindow } from 'electron';
 import { promises as fs } from 'node:fs';
 import { assertSafeRequestUrl } from '../../security/trust';
 import { checkApiRequest } from './apiValidate';
+import { decodeResponseText } from './bodyEncoding';
 import { proxyFetch } from '../../../proxy';
 import type {
   ApiAuth,
@@ -274,7 +275,9 @@ async function readBodyStream(
   } finally {
     reader.releaseLock();
   }
-  const text = new TextDecoder().decode(chunks.length === 1 ? chunks[0] : Buffer.concat(chunks));
+  const bytes = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+  // 按响应声明的字符集解码：老系统 text/html; charset=gbk 若固定按 UTF-8 解会整页乱码
+  const text = decodeResponseText(bytes, response.headers.get('content-type'));
   return { text, sizeBytes, truncated };
 }
 

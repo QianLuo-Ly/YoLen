@@ -1,6 +1,6 @@
 {
-  "version": "1.9.9",
+  "version": "1.10.0",
   "notes": "终端 / 数据库 / 消息队列 / API 调试的侧栏支持按分组管理连接与请求；标签栏总宽度超出单行时自动折行，连接名与标签并排显示；API 调试移除请求收藏，此前收藏的请求自动归入「未分组」",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.9.9/YoLen-1.9.9-setup.exe",
-  "sha512": "n7kVXz9f7eK0Svt5AbuXrfDU0jHyVQXj5D8lsA0S7CKOFM1/ygobJUmgAilMHYM1FGVtJjGfQuumWfRoR6jRFg=="
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.0/YoLen-1.10.0-setup.exe",
+  "sha512": "UENsr605qkyRhA5FP8NqaXOdLNfZpMTxcVEsWwzAv60b7cPZDoRTwp/+GqqJQy+L3/YKbKUOHHy73i13Xwpy1Q=="
 }

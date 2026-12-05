@@ -3,6 +3,8 @@ import {
   DB_KIND_CAPABILITIES,
   DB_KINDS,
   DORIS_SYSTEM_DBS,
+  OCEANBASE_SYSTEM_DBS,
+  TIDB_SYSTEM_DBS,
   dbKindCapabilities,
   dbKindMeta,
   isMysqlFamily,
@@ -15,10 +17,36 @@ describe('isMysqlFamily', () => {
     expect(isMysqlFamily('mariadb')).toBe(true);
     expect(isMysqlFamily('doris')).toBe(true);
   });
+  // TiDB / OceanBase（MySQL 模式）协议兼容，共用 mysql2 与 mysqlFamilyAdapter：
+  // 漏登记会让它们掉进 conn.ts 的 assertNever 分支（连接直接报「不支持的类型」）
+  it('TiDB / OceanBase 同属 MySQL 协议族', () => {
+    expect(isMysqlFamily('tidb')).toBe(true);
+    expect(isMysqlFamily('oceanbase')).toBe(true);
+  });
   it('其余类型不属 MySQL 协议族', () => {
     expect(isMysqlFamily('postgres')).toBe(false);
     expect(isMysqlFamily('clickhouse')).toBe(false);
     expect(isMysqlFamily('redis')).toBe(false);
+    expect(isMysqlFamily('oracle')).toBe(false);
+  });
+});
+
+describe('TiDB / OceanBase 元数据', () => {
+  it('默认端口为各自的 MySQL 协议端口', () => {
+    expect(dbKindMeta('tidb').defaultPort).toBe(4000);
+    expect(dbKindMeta('oceanbase').defaultPort).toBe(2881);
+  });
+
+  it('系统库集合覆盖各家内置库（过滤后不应出现在侧栏）', () => {
+    expect(TIDB_SYSTEM_DBS).toContain('information_schema');
+    expect(TIDB_SYSTEM_DBS).toContain('metrics_schema');
+    expect(TIDB_SYSTEM_DBS).toContain('inspection_schema');
+    // OceanBase 的内置库与 MySQL 四件套不同：多出 oceanbase / __recyclebin；
+    // 另有 sys 租户（root@sys）自带的 Oracle 模式 schema（SYS / LBACSYS / ORAAUDITOR 等），实测 OB CE 4.4 存在
+    expect(OCEANBASE_SYSTEM_DBS).toContain('oceanbase');
+    expect(OCEANBASE_SYSTEM_DBS).toContain('__recyclebin');
+    expect(OCEANBASE_SYSTEM_DBS).toContain('sys');
+    expect(OCEANBASE_SYSTEM_DBS).toContain('lbacsys');
   });
 });
 

@@ -87,3 +87,37 @@ describe('已存在判定', () => {
     expect(isEsAlreadyExists(new Error('boom'))).toBe(false);
   });
 });
+
+describe('friendlyDbError TiDB / OceanBase 端口提示', () => {
+  it('TiDB 连接被拒 → 提示 4000 并点明 PD/状态端口', () => {
+    const msg = friendlyDbError(new Error('connect ECONNREFUSED 127.0.0.1:2379'), 'tidb');
+    expect(msg).toContain('4000');
+    expect(msg).toContain('2379');
+    expect(msg).toContain('10080');
+  });
+  it('OceanBase 连接被拒 → 提示 2881、2883 与多租户后缀', () => {
+    const msg = friendlyDbError(new Error('connect ETIMEDOUT 10.0.0.1:2883'), 'oceanbase');
+    expect(msg).toContain('2881');
+    expect(msg).toContain('2883');
+    expect(msg).toContain('@tenant');
+  });
+  it('同族其它类型不串提示', () => {
+    expect(
+      friendlyDbError(new Error('connect ECONNREFUSED 127.0.0.1:3306'), 'mysql')
+    ).not.toContain('4000');
+  });
+});
+
+describe('friendlyDbError MySQL 协议族 Access denied', () => {
+  const real =
+    "ER_ACCESS_DENIED_ERROR: Access denied for user 'root'@'172.17.0.1' (using password: YES)";
+  it('mysql / tidb 真实报错 → 中文认证提示（不再漏成英文原文）', () => {
+    expect(friendlyDbError(new Error(real), 'mysql')).toContain('认证失败');
+    expect(friendlyDbError(new Error(real), 'tidb')).toContain('认证失败');
+  });
+  it('oceanbase 真实报错 → 带多租户后缀提示', () => {
+    const msg = friendlyDbError(new Error(real), 'oceanbase');
+    expect(msg).toContain('认证失败');
+    expect(msg).toContain('@tenant');
+  });
+});

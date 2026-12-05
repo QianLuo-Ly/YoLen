@@ -325,6 +325,124 @@ describe.skipIf(!want('mysql'))('MySQL 协议族真实例', () => {
   }, 20_000);
 });
 
+describe.skipIf(!want('tidb') && !want('oceanbase'))(
+  'TiDB / OceanBase 真实例（MySQL 协议族）',
+  () => {
+    /**
+     * 两者都复用 mysql2 + connMysql + mysqlFamilyAdapter，与 mysql 的差异只有两处：
+     * 默认端口（4000 / 2881）与系统库集合（TiDB 多 METRICS/INSPECTION_SCHEMA，OceanBase 多 oceanbase/__recyclebin）。
+     * 故此处重点验证「系统库确实被过滤掉」与「KILL QUERY 取消可用」。
+     */
+    const targets = (
+      [
+        {
+          kind: 'tidb',
+          portEnv: 'E2E_TIDB_PORT',
+          port: 4000,
+          hostEnv: 'E2E_TIDB_HOST',
+          userEnv: 'E2E_TIDB_USER',
+          passEnv: 'E2E_TIDB_PASS'
+        },
+        {
+          kind: 'oceanbase',
+          portEnv: 'E2E_OB_PORT',
+          port: 2881,
+          hostEnv: 'E2E_OB_HOST',
+          userEnv: 'E2E_OB_USER',
+          passEnv: 'E2E_OB_PASS'
+        }
+      ] as const
+    ).filter((t) => want(t.kind));
+
+    for (const t of targets) {
+      const cfg = (): DbConnectionConfig =>
+        ({
+          id: `e2e-${t.kind}`,
+          kind: t.kind,
+          name: `e2e-${t.kind}`,
+          host: process.env[t.hostEnv] ?? '127.0.0.1',
+          port: Number(process.env[t.portEnv] ?? t.port),
+          // TiDB / OceanBase 默认租户均为 root 无密码（实测 OB 的 root 与 root@sys 等价）
+          user: process.env[t.userEnv] ?? 'root',
+          password: process.env[t.passEnv] ?? '',
+          databases: []
+        }) as DbConnectionConfig;
+
+      describe(t.kind, () => {
+        it('建连 / 建库建表 / 中文与 emoji / 字段元数据 / DDL / 系统库过滤', async () => {
+          const conn = await createMysqlConnection(cfg());
+          try {
+            await conn.ping!();
+            await conn.query!('CREATE DATABASE IF NOT EXISTS e2edb');
+            await conn.query!('USE e2edb');
+            await conn.query!('DROP TABLE IF EXISTS t');
+            await conn.query!(
+              "CREATE TABLE t (id BIGINT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(100) NOT NULL COMMENT '姓名')"
+            );
+            await conn.query!("INSERT INTO t (name) VALUES ('张三😀')");
+            const res = await conn.query!('SELECT id, name FROM t');
+            expect(res.rowCount).toBe(1);
+            expect(res.rows[0]!['name']).toBe('张三😀');
+
+            const adapter = adapterFor(t.kind);
+            const dbs = await adapter.listDatabases(conn);
+            expect(dbs).toContain('e2edb');
+            // 系统库必须被过滤：mysql / information_schema 不在列表里
+            expect(dbs.map((d) => d.toLowerCase())).not.toContain('mysql');
+            expect(dbs.map((d) => d.toLowerCase())).not.toContain('information_schema');
+
+            const tables = await adapter.listTables(conn, 'e2edb');
+            expect(Array.isArray(tables) ? tables : tables.items).toContain('t');
+
+            const fields = await adapter.listFields(conn, 'e2edb', 't');
+            expect(fields.map((f) => f.name)).toEqual(['id', 'name']);
+            expect(fields.find((f) => f.name === 'id')?.isPrimary).toBe(true);
+            expect(fields.find((f) => f.name === 'id')?.isAutoIncrement).toBe(true);
+            expect(fields.find((f) => f.name === 'name')?.comment).toBe('姓名');
+
+            const ddl = await adapter.getDdl(conn, 'e2edb', 't');
+            expect(ddl).toContain('CREATE TABLE');
+            expect(ddl).toContain('name');
+
+            await conn.query!('DROP TABLE t');
+          } finally {
+            await conn.close();
+          }
+        }, 30_000);
+
+        it('取消查询：KILL QUERY 打断语句且连接保持可用', async () => {
+          const conn = await createMysqlConnection(cfg());
+          try {
+            await conn.ping!();
+            // 长语句：SLEEP 在 TiDB / OceanBase 均由 SQL 层执行，可被 KILL QUERY 中断
+            const started = Date.now();
+            const pending = conn.query!('SELECT SLEEP(30)').then(
+              () => null,
+              (e: Error) => e
+            );
+            await new Promise((r) => setTimeout(r, 1200));
+            await conn.cancelQuery!();
+            const err = await pending;
+            const elapsed = Date.now() - started;
+            // 语义差异：MySQL / OceanBase 打断语句会抛错；TiDB 的 SLEEP 被打断时
+            // 正常返回 1（官方语义，非缺陷），故 TiDB 只断言「不再等满 30s」。
+            if (t.kind === 'tidb') {
+              expect(elapsed, 'SLEEP 应被提前打断').toBeLessThan(15_000);
+              expect(err, 'TiDB 不因打断报错').toBeNull();
+            } else {
+              expect(err, '语句应被中断而非正常返回').toBeInstanceOf(Error);
+            }
+            // 取消是语句级而非连接级：连接必须还能继续用
+            await conn.ping!();
+          } finally {
+            await conn.close();
+          }
+        }, 45_000);
+      });
+    }
+  }
+);
+
 describe.skipIf(!want('mongo'))('MongoDB 真实例', () => {
   const mongoConfig = (): DbConnectionConfig =>
     ({

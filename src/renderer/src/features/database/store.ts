@@ -155,6 +155,8 @@ export const DEFAULT_PORTS: Record<DbKind, number> = {
   mysql: dbKindMeta('mysql').defaultPort,
   mariadb: dbKindMeta('mariadb').defaultPort,
   doris: dbKindMeta('doris').defaultPort,
+  tidb: dbKindMeta('tidb').defaultPort,
+  oceanbase: dbKindMeta('oceanbase').defaultPort,
   postgres: dbKindMeta('postgres').defaultPort,
   oracle: dbKindMeta('oracle').defaultPort,
   redis: dbKindMeta('redis').defaultPort,
