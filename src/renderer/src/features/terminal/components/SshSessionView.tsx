@@ -11,6 +11,7 @@ import {
   subscribeSshReconnected
 } from '../store';
 import { formatConnAddress } from '@/utils/connectionString';
+import { subscribeSshEvent } from '@/utils/sshEventBus';
 import { messageOf } from '@shared/utils';
 
 interface Props {
@@ -132,8 +133,7 @@ export function SshSessionView({ connId }: Props) {
   // 更新 UI 为「已断开」并显示重连入口（主进程只删 Map 不主动推送，需渲染层订阅）；
   // 同时消费主进程的自动重连事件（reconnecting / reconnected / reconnect-failed）
   useEffect(() => {
-    return window.yolen.onSshEvent((event) => {
-      if (event.connId !== connId) return;
+    return subscribeSshEvent(connId, (event) => {
       if (event.type === 'exit') {
         // 断线（shell close / 连接关闭）：置为已断开；不清空 error——
         // shell error 通常紧跟 exit，若先收到 error 需保留其错误信息

@@ -211,35 +211,41 @@ export function DataCleanupSettings() {
   };
 
   return (
-    <>
-      {GROUPS.map((group) => {
-        const items = CLEANUP_ITEMS.filter((i) => i.group === group.key);
-        return (
-          <Card key={group.key} title={group.title}>
-            <p className="settings-desc">{group.description}</p>
-            {items.map((item) => {
-              const count = item.count();
-              return (
-                <label key={item.id} className="cleanup-row">
-                  <input
-                    type="checkbox"
-                    className="cleanup-check"
-                    checked={selected.has(item.id)}
-                    onChange={() => toggle(item.id)}
-                  />
-                  <span className="cleanup-row-text">
-                    <span className="cleanup-row-title">{item.label}</span>
-                    <span className="cleanup-row-desc">{item.description}</span>
-                  </span>
-                  <span className={`cleanup-row-count${count > 0 ? '' : ' empty'}`}>
-                    {count > 0 ? `${count} 项` : '空'}
-                  </span>
-                </label>
-              );
-            })}
-          </Card>
-        );
-      })}
+    <Card title="本地数据清理" className="cleanup-card">
+      <div className="cleanup-columns">
+        {GROUPS.map((group) => {
+          const items = CLEANUP_ITEMS.filter((i) => i.group === group.key);
+          return (
+            <section key={group.key} className="cleanup-col">
+              <h3 className="cleanup-col-title">{group.title}</h3>
+              <p className="cleanup-col-desc">{group.description}</p>
+              {items.map((item) => {
+                const count = item.count();
+                return (
+                  <label key={item.id} className="cleanup-row">
+                    <input
+                      type="checkbox"
+                      className="cleanup-check"
+                      checked={selected.has(item.id)}
+                      onChange={() => toggle(item.id)}
+                    />
+                    <span className="cleanup-row-text">
+                      <span className="cleanup-row-title">{item.label}</span>
+                      {/* 三列布局下卡片较窄，描述保留单行，完整文案挂 title */}
+                      <span className="cleanup-row-desc" title={item.description}>
+                        {item.description}
+                      </span>
+                    </span>
+                    <span className={`cleanup-row-count${count > 0 ? '' : ' empty'}`}>
+                      {count > 0 ? `${count} 项` : '空'}
+                    </span>
+                  </label>
+                );
+              })}
+            </section>
+          );
+        })}
+      </div>
 
       <div className="cleanup-actions">
         <button className="btn-cancel" onClick={toggleAll}>
@@ -274,6 +280,6 @@ export function DataCleanupSettings() {
           onClose={() => setConfirmOpen(false)}
         />
       )}
-    </>
+    </Card>
   );
 }

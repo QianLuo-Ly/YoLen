@@ -3,16 +3,260 @@
 /* 设置页内容区：单列分节卡片（对齐 VS Code / Azure / macOS 设置的信息架构）。
    卡片上下堆叠、行内「标签左 / 控件右」——多栏拼贴会让卡片高度参差、列尾不齐，
    单列堆叠无论在宽窄窗口下都稳定，且纵向自然填满视口。
+   例外：外观页的四张卡两两语义相关，走 2×2 网格（见 .appearance-grid）。
    宽度：全部子页统一铺满内容区，不做限宽居中（否则各页留白不一致） */
 .settings-section {
   max-width: none;
 }
 
-/* 字体与显示：一行两列设置并排（窄窗口自动退回上下排列） */
+/* 外观页：主题｜强调色、背景图片｜字体与显示 两行两列，一列一张卡。
+   列数写死 2 列，绝不用 repeat(auto-fit, …) —— 自动列数会按内容宽度多塞一列，
+   四张卡被挤成三列。窄窗口只通过断点整体退回单列。 */
+.appearance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+/* 单列 / 矮窗口的覆盖规则写在主规则之后（见文件下方「外观页：整页一屏」段），
+   否则会被同特异性的定高规则顶掉 */
+
+/* 网格内间距由 gap 统一控制，卡片自带的 margin-bottom 会叠加成双倍行距；
+   container-type 让「主题」选项能按卡片实际宽度（而非窗口宽度）切换排法；
+   min-height:0 + overflow:hidden：整页固定高度时卡片按行高收缩，不把页面顶出滚动条 */
+.appearance-grid > .module-card {
+  margin-bottom: 0;
+  min-height: 0;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+/* 同行等高后内容较少的卡片纵向居中，避免底部空出一大块 */
+.appearance-card-center {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 同行卡更高时，两行设置在卡片里整体居中——用 space-evenly 会裂成三大块空白 */
+.appearance-card-center .font-rows {
+  flex: 1;
+  align-content: center;
+}
+
+/* 强调色卡：色块组与「自定义」整体居中，同行卡拉高时余量分到上下两端 */
+.appearance-card-accent {
+  display: flex;
+  flex-direction: column;
+}
+
+.appearance-card-accent .accent-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+}
+
+/* 组内间距由 gap 统一控制，抵消基础样式的固定上边距 */
+.appearance-card-accent .accent-custom {
+  margin-top: 0;
+}
+
+/* 强调色效果预览：主/次按钮、选中标签、链接全部用 --accent 上色，
+   换色即时可见；同时把卡片下半部分填实，不再是一整块空底 */
+.accent-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+}
+
+.accent-preview-btn {
+  padding: 6px 14px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.accent-preview-btn--ghost {
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+}
+
+.accent-preview-tag {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.accent-preview-link {
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 字体与显示：每项设置下面跟一行真实预览（字号/字体随选择实时变），
+   既直观又让卡片内容有足够厚度 */
+.appearance-card-center .setting-row {
+  padding: 0;
+}
+
+.font-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.font-group + .font-group {
+  padding-top: 16px;
+  border-top: 1px solid var(--border-soft);
+}
+
+/* 注意用 block 而不是 flex：flex 容器里的文本节点不吃 text-overflow，
+   窄卡片下会变成硬切一半字 */
+.font-sample {
+  min-height: 46px;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-app);
+  color: var(--fg);
+  line-height: 22px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.font-sample--ui {
+  font-size: var(--font-ui-size, 13px);
+}
+
+.font-sample--mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+/* 设置行网格：仅外观页使用，两列布局下卡片宽度有限，固定单列上下排版
+   （同样不用 auto-fit，避免宽卡片里突然并排） */
 .font-rows {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-  gap: 8px 48px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+/* ===== 外观页：整页一屏放下，不出现纵向滚动条 ===== */
+
+/* 页面定高、外层滚不滚由这里说了算；标题与脚注固定，中间四张卡分掉剩余高度 */
+.settings-section.appearance-section {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.appearance-section .settings-header,
+.appearance-section .settings-hint {
+  flex-shrink: 0;
+}
+
+/* 两行按固定比例分高度（1 : 1.05），而不是按各自内容比例——
+   按内容比例分会让「背景图片」那行吃掉大半高度，四张卡大小差到没法看。
+   比例固定后四块尺寸稳定，卡内多余空间用居中吸收。 */
+.appearance-section .appearance-grid {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1.05fr);
+}
+
+/* 主题卡 / 背景图卡内部用列布局，方便吸收「同行更高那张卡」带来的余量 */
+.appearance-card-theme,
+.appearance-card-bg {
+  display: flex;
+  flex-direction: column;
+}
+
+.appearance-card-theme .theme-options {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 色卡固定 96px：不扁平，也不跟着卡片长高——拉长会变成一整块竖直色板 */
+.appearance-card-theme .theme-swatch {
+  height: 96px;
+}
+
+.appearance-card-theme .theme-option {
+  justify-content: center;
+}
+
+/* 背景图卡：预览框吸收剩余高度，图跟着变大 */
+.appearance-card-bg .bg-preview {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 矮窗口兜底：视口低于 820 时主题卡三个选项已经压不下（竖排色卡 + 两行设置约需 700px），
+   改回自然高度并允许滚动——宁可出滚动条，也不把「选择图片」按钮或第三个主题选项裁掉。
+   ≥820 高的窗口走上面的一屏方案，不出滚动条。 */
+@media (max-height: 820px) {
+  .settings-section.appearance-section {
+    height: auto;
+    overflow: visible;
+  }
+
+  .appearance-section .appearance-grid {
+    flex: none;
+    grid-template-rows: auto auto;
+  }
+
+  .appearance-card-bg .bg-preview {
+    flex: none;
+    height: 170px;
+  }
+}
+
+/* 外层内容页默认 overflow-y:auto，外观页自己管高度，外层别再滚一道 */
+.module-page:has(> .appearance-section) {
+  overflow: hidden;
+}
+
+/* 单列（窗口 <1024）：四张卡纵向排开，一屏放不下，改回自然高度并允许滚动 */
+@media (max-width: 1023px) {
+  .appearance-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-section.appearance-section {
+    height: auto;
+    overflow: visible;
+  }
+
+  .appearance-section .appearance-grid {
+    flex: none;
+    grid-template-rows: auto;
+  }
+
+  .appearance-card-bg .bg-preview {
+    flex: none;
+    height: 210px;
+  }
+
+  .module-page:has(> .appearance-section) {
+    overflow-y: auto;
+  }
 }
 
 /* 宽卡片里的说明性长段落限制行宽（约 76 字符），避免一行扫 1100px；
@@ -96,16 +340,18 @@
   line-height: 1.6;
 }
 
-/* 强调色选择器 */
+/* 强调色选择器：20 个预设固定 10 列（正好两行），色块按列宽自适应成正圆 */
 .accent-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 12px;
+  justify-items: center;
 }
 
 .accent-swatch {
-  width: 30px;
-  height: 30px;
+  width: 100%;
+  max-width: 36px;
+  aspect-ratio: 1;
   border-radius: 50%;
   border: 2px solid transparent;
   cursor: pointer;
@@ -160,7 +406,7 @@
   color: var(--fg-dim);
 }
 
-/* 主题选择器 */
+/* 主题选择器（外观页两列布局下卡片变宽，选项与色卡同步加高，避免整卡显得扁平） */
 .theme-options {
   display: flex;
   gap: 12px;
@@ -172,7 +418,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 10px;
-  padding: 14px;
+  padding: 16px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-app);
@@ -190,7 +436,7 @@
 
 .theme-swatch {
   width: 100%;
-  height: 48px;
+  height: 68px;
   border-radius: 4px;
   border: 1px solid var(--border);
 }
@@ -221,6 +467,33 @@
 .theme-option-desc {
   font-size: 11px;
   color: var(--fg-dim);
+  /* 两列布局下选项变窄，说明文字会折行；balance 让两行长度接近，避免末行只剩一个字 */
+  text-wrap: balance;
+}
+
+/* 卡片窄于 430px（两列布局下的常规宽度）时，主题选项从「竖版卡并排」转为「横向行堆叠」：
+   色卡缩小靠左、文字居右，否则三个选项里的说明文字会被挤成竖排。
+   必须写在 .theme-option / .theme-swatch 之后——同特异性下源顺序靠后者胜。 */
+@container (max-width: 430px) {
+  .theme-options {
+    flex-direction: column;
+  }
+
+  .theme-option {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+  }
+
+  /* 卡片窄时色卡回到小尺寸横排；特异性与 .appearance-card-theme .theme-swatch 相同，
+     靠源顺序覆盖前面的固定高度 */
+  .appearance-card-theme .theme-swatch {
+    flex: none;
+    width: 52px;
+    min-height: 0;
+    height: 38px;
+  }
 }
 
 .settings-hint {
@@ -229,24 +502,417 @@
   color: var(--fg-dim);
 }
 
-/* 代理连通性测试结果（ProxySettings）：成功/失败两种着色 */
-.proxy-test-result {
-  margin-top: 10px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
+/* ===== 代理页 ===== */
+
+.settings-section.proxy-section {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.proxy-section .settings-header,
+.proxy-section .settings-hint {
+  flex-shrink: 0;
+}
+
+/* 卡片组：左右铺满内容区，内容贴顶部排列。
+   纵向居中会让上下各空半屏，且顶部标题与卡片之间断开，视觉上更散 */
+.proxy-stack {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+
+.proxy-card,
+.proxy-scope-card {
+  flex: none;
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.proxy-card > .setting-row {
+  padding: 4px 0 18px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* 字段两列两行：一行四列时卡片又宽又扁，成对排列更紧凑 */
+.proxy-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
+  padding: 16px 0;
+}
+
+.proxy-fields .security-warn {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+
+.proxy-fields.disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* 常用代理快捷填入：小圆角按钮，端口用等宽字体 */
+.proxy-quick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+}
+
+.proxy-quick-label {
   font-size: 11px;
-  line-height: 1.5;
-  word-break: break-all;
+  color: var(--fg-dim);
 }
 
-.proxy-test-result.is-ok {
-  color: var(--success-strong, var(--success));
-  background: var(--success-dim);
+.proxy-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-app);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color var(--transition),
+    color var(--transition);
 }
 
-.proxy-test-result.is-fail {
+.proxy-quick-btn code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.proxy-quick-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.proxy-quick-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 底部一条：左地址、右测试。结果不再单占一块虚线面板 */
+.proxy-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.proxy-endpoint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.proxy-endpoint-label {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.proxy-endpoint-value {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proxy-test {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.proxy-test-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 460px;
+  font-size: 12px;
+}
+
+/* text-overflow 只在块级子元素上生效，文本单独包一层 */
+.proxy-test-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.proxy-test-inline.is-ok {
+  color: var(--success);
+}
+
+.proxy-test-inline.is-fail {
   color: var(--danger);
-  background: var(--danger-dim);
+}
+
+.proxy-test-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--fg-dim);
+}
+
+.proxy-test-dot.is-ok {
+  background: var(--success);
+}
+
+.proxy-test-dot.is-fail {
+  background: var(--danger);
+}
+
+.proxy-test-btn {
+  flex-shrink: 0;
+  padding: 7px 18px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.proxy-test-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.proxy-test-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* 生效范围：两栏清单，左侧标「经此代理」用强调色 */
+.proxy-scope {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.proxy-scope-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.proxy-scope-head {
+  font-size: 12px;
+  color: var(--fg-dim);
+  letter-spacing: 0.2px;
+}
+
+.proxy-scope-head.is-on {
+  color: var(--accent);
+}
+
+.proxy-scope-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg);
+}
+
+.proxy-scope-list li::marker {
+  color: var(--fg-dim);
+}
+
+/* 窄窗口 / 矮窗口：退回自然高度并允许滚动 */
+@media (max-width: 1023px), (max-height: 820px) {
+  .settings-section.proxy-section {
+    height: auto;
+    overflow: visible;
+  }
+
+  .proxy-stack {
+    flex: none;
+    overflow: visible;
+  }
+
+  .proxy-fields {
+    flex: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ===== 数据管理页 ===== */
+
+/* 一屏排下：两张卡（配置迁移 / 本地数据清理）上下分高度，
+   卡内用竖分隔线分栏——五张小卡拼贴会把版面打碎，且每张都得留空白 */
+.settings-section.data-section {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.data-section .settings-header {
+  flex-shrink: 0;
+}
+
+/* 行高按内容决定，不再按比例硬分：这个页面内容量随「导入预览 / 错误提示」
+   动态变化，定死比例一定会出现「卡内滚动条 + 内容被裁」。
+   align-content: start 防止 grid 把 auto 行拉伸填满 */
+.data-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto;
+  align-content: start;
+  gap: 10px;
+}
+
+.data-grid > .module-card {
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── 配置导出与导入：左右两栏 ── */
+.transfer-columns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.transfer-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-right: 24px;
+}
+
+.transfer-col + .transfer-col {
+  padding-right: 0;
+  padding-left: 24px;
+  border-left: 1px solid var(--border-soft);
+}
+
+.transfer-col-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-bright);
+  letter-spacing: 0.2px;
+}
+
+/* 栏内说明文字不再自带下边距，间距统一交给 gap */
+.transfer-col .settings-desc {
+  margin-bottom: 0;
+}
+
+/* ── 本地数据清理：三栏 + 底部操作行 ── */
+.cleanup-columns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.cleanup-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 20px;
+}
+
+.cleanup-col + .cleanup-col {
+  padding-right: 20px;
+  padding-left: 20px;
+  border-left: 1px solid var(--border-soft);
+}
+
+.cleanup-col:last-child {
+  padding-right: 0;
+}
+
+.cleanup-col-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-bright);
+  letter-spacing: 0.2px;
+}
+
+.cleanup-col-desc {
+  margin: 0 0 2px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--fg-dim);
+}
+
+.cleanup-actions {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+
+/* 窄窗口 / 矮窗口：退回单列自然高度、允许滚动。
+   断点取 1360：再窄一列不足 340px，三栏描述会折行把卡片顶高，一屏必然放不下 */
+@media (max-width: 1360px), (max-height: 820px) {
+  .settings-section.data-section {
+    height: auto;
+    overflow: visible;
+  }
+
+  .data-grid {
+    flex: none;
+    grid-template-rows: auto auto;
+  }
+
+  .data-grid > .module-card {
+    overflow: visible;
+  }
+
+  .transfer-columns,
+  .cleanup-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .transfer-col {
+    padding-right: 0;
+  }
+
+  .transfer-col + .transfer-col,
+  .cleanup-col + .cleanup-col {
+    padding-left: 0;
+    padding-right: 0;
+    border-left: none;
+    border-top: 1px solid var(--border-soft);
+    padding-top: 16px;
+  }
 }
 
 /* 安全存储不可用告警（连接表单 / 密码输入处，见 components/ui/EncryptionWarning） */
@@ -363,7 +1029,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 4px;
+  padding: 4px 4px;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
@@ -398,8 +1064,14 @@
 }
 
 .cleanup-row-desc {
+  min-width: 0;
   font-size: 11px;
   color: var(--fg-dim);
+  /* 三列布局下卡片只有 ~300px，长描述（如数据库类型清单）会折三行把卡片撑爆；
+     截成单行，完整文案在 title 里 */
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .cleanup-row-count {
@@ -421,9 +1093,9 @@
   margin-top: 4px;
 }
 
-/* 外观-背景图片：预览框 + 上传/移除按钮 */
+/* 外观-背景图片：预览框 + 上传/移除按钮（两列布局下卡片变宽，预览框同步加高以免扁平） */
 .bg-preview {
-  height: 140px;
+  height: 210px;
   margin: 12px 0;
   border: 1px dashed var(--border);
   border-radius: var(--radius-md);
@@ -847,17 +1519,20 @@
   margin-bottom: 12px;
 }
 
-/* 顶部说明行：左文案 + 右「检查源（换源入口）」 */
+/* 顶部说明行：左文案 + 右「检查源（换源入口）。
+   与卡片标题、下方操作区之间都要留白，否则说明文字像贴在标题上 */
 .drvlist-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  margin: 6px 0 16px;
 }
 
 .drvlist-head .settings-desc {
   margin: 0;
+  line-height: 1.6;
 }
 
 /* 当前检查源：域名 + 中文短名 + 换源文字按钮 */

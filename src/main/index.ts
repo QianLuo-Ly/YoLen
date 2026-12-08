@@ -1,5 +1,5 @@
 import { app, BrowserWindow, net, protocol } from 'electron';
-import { createMainWindow } from './window';
+import { createMainWindow, readStoredThemePreference, resolveWindowTheme } from './window';
 import { registerIpcHandlers } from './ipc';
 import { findBackgroundFile } from './ipc/handlers/bg';
 import { cleanupUpdateDir } from './ipc/handlers/updater';
@@ -80,7 +80,7 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     perfLog('app-ready');
     registerIpcHandlers();
     perfLog('ipc-registered');
@@ -93,12 +93,18 @@ if (!app.requestSingleInstanceLock()) {
       if (!file) return new Response('not found', { status: 404 });
       return net.fetch(pathToFileURL(file).toString());
     });
-    createMainWindow();
+    // 主题偏好必须在建窗口前读出来：窗口底色/标题栏 overlay 只能用初值，
+    // 等渲染层起来再同步会让浅色用户先看到一次深色跳变
+    const themePref = await readStoredThemePreference();
+    perfLog('theme-pref-read');
+    createMainWindow(resolveWindowTheme(themePref));
     perfLog('window-created');
 
     // macOS 上点击 Dock 图标时若无窗口则重建
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+    app.on('activate', async () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow(resolveWindowTheme(await readStoredThemePreference()));
+      }
     });
   });
 

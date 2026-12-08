@@ -6,6 +6,7 @@ import { Select } from '@/components/ui/Select';
 import { PlusIcon } from '@/components/icons';
 import { useDebouncedPersist } from '@/hooks/useDebouncedPersist';
 import { persistLocal } from '@/utils/persist';
+import { subscribeSshEvent } from '@/utils/sshEventBus';
 import { createSshId } from '../store';
 import {
   blankForm,
@@ -138,8 +139,7 @@ export function ForwardPanel({ connId }: Props) {
   // 连接错误后重新拉取主进程真实状态——exit/error 不一定是连接关闭（可能只是 shell
   // 通道退出），拉真实状态比臆测清空更可靠，转发仍在运行时列表保持正确。
   useEffect(() => {
-    return window.yolen.onSshEvent((event) => {
-      if (event.connId !== connId) return;
+    return subscribeSshEvent(connId, (event) => {
       if (event.type === 'reconnecting') {
         setStatuses([]);
       } else if (

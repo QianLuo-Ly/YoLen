@@ -48,6 +48,8 @@ import {
   broadcastConnectedIds,
   connectionIds,
   emit,
+  emitShellData,
+  flushShellOutput,
   getActive,
   hasConnection,
   isTransferCancelled,
@@ -252,17 +254,24 @@ export function registerSshHandlers(): void {
           'shell 会话启动'
         );
         active.shell = shell;
-        // 流式解码：UTF-8 多字节字符跨 chunk 保持解码状态，分块边界不乱码（渲染层拿到的是已解码字符串）
+        // 流式解码：UTF-8 多字节字符跨 chunk 保持解码状态，分块边界不乱码（渲染层拿到的是已解码字符串）。
+        // 输出经 emitShellData 合并（16ms 一帧一次 IPC）：逐块直发在高频输出时会洪泛 IPC
         const decoder = new StringDecoder('utf8');
-        shell.on('data', (d: Buffer) => emit(target, connId, 'data', decoder.write(d)));
+        shell.on('data', (d: Buffer) => emitShellData(target, connId, decoder.write(d)));
         shell.on('close', () => {
           // 冲刷解码器残留的半个多字节字符（如有），避免流关闭时尾部字节丢失
           const rest = decoder.end();
-          if (rest) emit(target, connId, 'data', rest);
+          if (rest) emitShellData(target, connId, rest);
+          // 先冲刷合并缓冲再通报退出：否则「exit」抢在最后一段输出前面到达，终端尾部错位
+          flushShellOutput(connId);
           if (active.shell === shell) active.shell = undefined;
           emit(target, connId, 'exit', '会话已关闭');
         });
-        shell.on('error', (e: Error) => emit(target, connId, 'error', friendlySshError(e)));
+        shell.on('error', (e: Error) => {
+          // 与 close 同理：错误提示必须排在已有输出之后
+          flushShellOutput(connId);
+          emit(target, connId, 'error', friendlySshError(e));
+        });
         return { ok: true };
       } catch (error) {
         return { ok: false, error: friendlySshError(error) };

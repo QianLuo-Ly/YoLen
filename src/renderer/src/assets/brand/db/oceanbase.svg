@@ -1,9 +1,10 @@
 <!-- OceanBase logo (official vector)
      来源：https://github.com/oceanbase/oceanbase → images/logo.svg（master）
-     处理：仅保留海浪图形 mark（官方文件的 wordmark 分组已移除），viewBox 裁到字形边界；
+     处理：仅保留海浪图形 mark（官方文件的 wordmark 分组已移除）；
+           viewBox 在字形边界外补 1/16 留白并居中，与 DataGrip 16×16 图标集视觉尺寸对齐；
            设计工具导出的 .cls-* 类名改为内联 fill，避免与全局 CSS 撞名。
      官方渐变：#0096fe → #c49ffe（三块图形各自一条线性渐变，与源文件一致） -->
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 84.51 81.76">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="-6.0364 -7.4114 96.5829 96.5829">
   <defs>
     <linearGradient id="ob-grad-b" x1=".77" y1="34.3" x2="69.31" y2="-23.21" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#0096fe"/>

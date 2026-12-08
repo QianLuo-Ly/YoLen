@@ -1,8 +1,32 @@
-import { app, shell, BrowserWindow, Menu } from 'electron';
+import { app, shell, BrowserWindow, Menu, nativeTheme } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { join } from 'path';
+import type { ResolvedTheme } from '@shared/types';
+import { TITLEBAR_OVERLAY_COLORS, WINDOW_BACKGROUND_COLORS } from '@shared/types';
 import { isTrustedUrl } from './ipc/security/trust';
+import { readStoreValue } from './ipc/handlers/store';
 import { PERF_ENABLED, perfLog } from './perf';
+
+/**
+ * 读取主题偏好（'light' | 'dark' | 'system'，未设置返回 null）。
+ * 主进程建窗口时渲染层尚未起来、读不到 localStorage，但主题本来就经 persist
+ * 双写在 userData/store/theme.json，主进程直接读文件即可（不需要额外协议）。
+ * 读失败一律当未设置（跟随系统），绝不因此阻断建窗口。
+ */
+export async function readStoredThemePreference(): Promise<string | null> {
+  try {
+    const value = await readStoreValue('theme');
+    return typeof value === 'string' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 主题偏好 → 生效主题：未设置 / 'system' 跟随系统（nativeTheme 此时已可用） */
+export function resolveWindowTheme(pref: string | null): ResolvedTheme {
+  if (pref === 'light' || pref === 'dark') return pref;
+  return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+}
 
 /** 解析应用图标路径：dev 读项目根 build/，打包后读 resources 目录（extraResources 注入） */
 function resolveIconPath(): string {
@@ -14,8 +38,10 @@ function resolveIconPath(): string {
 
 /**
  * 创建主窗口。窗口相关配置集中于此，便于后续扩展（多窗口、持久化窗口状态等）。
+ * `theme` 是建窗口瞬间的生效主题：窗口底色与标题栏 overlay 都按它取初值，
+ * 避免浅色主题用户在渲染层就绪前看到一次深色跳变（渲染层起来后仍会同步覆盖）。
  */
-export function createMainWindow(): BrowserWindow {
+export function createMainWindow(theme: ResolvedTheme): BrowserWindow {
   const mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -23,15 +49,15 @@ export function createMainWindow(): BrowserWindow {
     minHeight: 600,
     show: false,
     autoHideMenuBar: true,
-    // 中性底色（跟随界面深色默认值）：防启动白闪，与暗色界面统一
-    backgroundColor: '#1a1a1a',
+    // 底色跟随生效主题（与 --bg-app 对齐）：防启动白闪/黑闪
+    backgroundColor: WINDOW_BACKGROUND_COLORS[theme],
     title: 'YoLen',
     icon: resolveIconPath(),
     // 自定义标题栏：隐藏系统标题栏，由渲染层自绘（保留系统窗口按钮 overlay）
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     titleBarOverlay:
       process.platform === 'win32'
-        ? { color: '#202020', symbolColor: '#8b949e', height: 40 }
+        ? { ...TITLEBAR_OVERLAY_COLORS[theme], height: 40 }
         : undefined,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

@@ -10,6 +10,13 @@ import { SettingsHeader } from './SettingsHeader';
 import { showToast } from '@/utils/toast';
 import { messageOf } from '@shared/utils';
 
+/** 常用本地代理端口：一键填入，省得记 Clash / V2Ray 的默认端口 */
+const QUICK_PROXIES: Array<{ label: string; host: string; port: number }> = [
+  { label: 'Clash', host: '127.0.0.1', port: 7890 },
+  { label: 'V2Ray', host: '127.0.0.1', port: 10808 },
+  { label: 'Shadowsocks', host: '127.0.0.1', port: 1080 }
+];
+
 /** 代理设置面板：HTTP 代理（统一配置，主进程全部出网请求经此代理） */
 export function ProxySettings() {
   const { get, set, setMany } = useSettings();
@@ -96,6 +103,13 @@ export function ProxySettings() {
     persistPassword.schedule(value);
   };
 
+  /** 一键填入常用代理地址（仍走同一套防抖落盘） */
+  const applyQuickProxy = (item: { host: string; port: number }) => {
+    setHost(item.host);
+    setPort(item.port);
+    persistFields.schedule({ host: item.host, port: item.port, username });
+  };
+
   /** 连通性测试结果（null = 尚未测试） */
   const [testResult, setTestResult] = useState<ProxyTestResult | null>(null);
   const [testing, setTesting] = useState(false);
@@ -145,123 +159,167 @@ export function ProxySettings() {
     }
   };
 
+  /** 当前生效的出网地址（仅用于展示；未启用时显式标注直连） */
+  const endpoint = enabled
+    ? `http://${host || '127.0.0.1'}:${port}${username ? ' · 需认证' : ''}`
+    : '直连（未启用代理）';
+
+  /** 测试结果一句话摘要 */
+  const testLine = testResult
+    ? testResult.ok
+      ? `连通正常 · HTTP ${testResult.status} · ${testResult.durationMs} ms`
+      : `失败：${testResult.error ?? '未知错误'}`
+    : null;
+
   return (
-    <div className="settings-section">
+    <div className="settings-section proxy-section">
       <SettingsHeader
         title="代理"
         description="HTTP 代理：API 请求 / 驱动下载 / 更新检查统一经此出网"
       />
 
-      <Card title="HTTP 代理">
-        <div className="setting-row">
-          <div className="setting-row-text">
-            <span className="setting-row-title">启用代理</span>
-            <span className="setting-row-desc">
-              开启后，API 请求、驱动下载与更新检查将经由该代理出网
-            </span>
+      {/* 两张卡左右铺满、纵向居中；字段 2×2 排布让卡片不那么扁 */}
+      <div className="proxy-stack">
+        <Card title="HTTP 代理" className="proxy-card">
+          <div className="setting-row">
+            <div className="setting-row-text">
+              <span className="setting-row-title">启用代理</span>
+              <span className="setting-row-desc">
+                开启后，API 请求、驱动下载与更新检查将经由该代理出网
+              </span>
+            </div>
+            <Switch
+              checked={enabled}
+              onChange={(v) => set(SettingKeys.PROXY_ENABLED, v)}
+              ariaLabel="启用代理"
+            />
           </div>
-          <Switch
-            checked={enabled}
-            onChange={(v) => set(SettingKeys.PROXY_ENABLED, v)}
-            ariaLabel="启用代理"
-          />
-        </div>
 
-        <div className={`setting-fields${enabled ? '' : ' disabled'}`}>
-          <FormField label="服务器地址">
-            <input
-              type="text"
-              className="text-input"
-              placeholder="127.0.0.1"
-              value={host}
-              disabled={!enabled}
-              onChange={(e) => {
-                const value = e.target.value;
-                setHost(value);
-                persistFields.schedule({ host: value, port, username });
-              }}
-            />
-          </FormField>
-          <FormField label="端口">
-            <input
-              type="number"
-              className="text-input"
-              placeholder="1080"
-              value={port}
-              min={1}
-              max={65535}
-              disabled={!enabled}
-              onChange={(e) => {
-                const value = Number(e.target.value) || 0;
-                setPort(value);
-                persistFields.schedule({ host, port: value, username });
-              }}
-            />
-          </FormField>
-          <FormField label="用户名（可选）">
-            <input
-              type="text"
-              className="text-input"
-              placeholder="username"
-              value={username}
-              disabled={!enabled}
-              onChange={(e) => {
-                const value = e.target.value;
-                setUsername(value);
-                persistFields.schedule({ host, port, username: value });
-              }}
-            />
-          </FormField>
-          <FormField label="密码（可选）">
-            <input
-              type="password"
-              className="text-input"
-              placeholder="••••••••"
-              value={password}
-              disabled={!enabled}
-              onChange={(e) => handlePasswordChange(e.target.value)}
-            />
-          </FormField>
-          {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
-          <EncryptionWarning />
-        </div>
-      </Card>
-
-      <Card title="连通性测试">
-        {/* 连通性测试：独立卡片（宽窗口与「HTTP 代理」并排双栏）。
-            未启用代理时同样可点（测直连是否通），直接测表单当前值而非落盘值 */}
-        <div className="setting-row">
-          <div className="setting-row-text">
-            <span className="setting-row-title">测试连接</span>
-            <span className="setting-row-desc">
-              用当前填写的配置发起一次真实请求，确认代理确实可用
-            </span>
+          <div className={`proxy-fields${enabled ? '' : ' disabled'}`}>
+            <FormField label="服务器地址">
+              <input
+                type="text"
+                className="text-input"
+                placeholder="127.0.0.1"
+                value={host}
+                disabled={!enabled}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setHost(value);
+                  persistFields.schedule({ host: value, port, username });
+                }}
+              />
+            </FormField>
+            <FormField label="端口">
+              <input
+                type="number"
+                className="text-input"
+                placeholder="1080"
+                value={port}
+                min={1}
+                max={65535}
+                disabled={!enabled}
+                onChange={(e) => {
+                  const value = Number(e.target.value) || 0;
+                  setPort(value);
+                  persistFields.schedule({ host, port: value, username });
+                }}
+              />
+            </FormField>
+            <FormField label="用户名（可选）">
+              <input
+                type="text"
+                className="text-input"
+                placeholder="username"
+                value={username}
+                disabled={!enabled}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setUsername(value);
+                  persistFields.schedule({ host, port, username: value });
+                }}
+              />
+            </FormField>
+            <FormField label="密码（可选）">
+              <input
+                type="password"
+                className="text-input"
+                placeholder="••••••••"
+                value={password}
+                disabled={!enabled}
+                onChange={(e) => handlePasswordChange(e.target.value)}
+              />
+            </FormField>
+            {/* 系统安全存储不可用时提示明文落盘（safeStorage 不可用场景） */}
+            <EncryptionWarning />
           </div>
-          <button
-            type="button"
-            className="btn-cancel"
-            disabled={testing}
-            onClick={() => void handleTest()}
-          >
-            {testing ? '测试中…' : '测试连接'}
-          </button>
-        </div>
-        {testResult && (
-          <div className={`proxy-test-result ${testResult.ok ? 'is-ok' : 'is-fail'}`}>
-            {testResult.ok
-              ? `连通正常：HTTP ${testResult.status}，耗时 ${testResult.durationMs}ms` +
-                (testResult.proxyEnabled
-                  ? `（经由代理 ${testResult.proxyUrl}）`
-                  : '（未启用代理，本次为直连测试）')
-              : `测试失败：${testResult.error ?? '未知错误'}`}
-          </div>
-        )}
-      </Card>
 
-      <p className="settings-hint">
-        保存后立即生效，无需重启。当前作用于 API 请求、SSE / WebSocket 长连接、驱动下载与更新检查；
-        SSH / 数据库 / 消息队列使用各自的连接配置，不经过此 HTTP 代理。
-      </p>
+          {/* 常用代理：本地代理端口各不相同，一键填入比记端口实用 */}
+          <div className="proxy-quick">
+            <span className="proxy-quick-label">常用</span>
+            {QUICK_PROXIES.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                className="proxy-quick-btn"
+                disabled={!enabled}
+                onClick={() => applyQuickProxy(item)}
+              >
+                {item.label}
+                <code>{item.port}</code>
+              </button>
+            ))}
+          </div>
+
+          {/* 底部一条：左侧当前生效地址，右侧测试按钮 + 结果。
+            结果不再占一整块虚线面板，避免空出一大片 */}
+          <div className="proxy-bottom">
+            <div className="proxy-endpoint">
+              <span className="proxy-endpoint-label">出网地址</span>
+              <code className="proxy-endpoint-value">{endpoint}</code>
+            </div>
+            <div className="proxy-test">
+              {testLine && (
+                <span className={`proxy-test-inline${testResult?.ok ? ' is-ok' : ' is-fail'}`}>
+                  <span className={`proxy-test-dot${testResult?.ok ? ' is-ok' : ' is-fail'}`} />
+                  <span className="proxy-test-text">{testLine}</span>
+                </span>
+              )}
+              <button
+                type="button"
+                className="proxy-test-btn"
+                disabled={testing}
+                onClick={() => void handleTest()}
+              >
+                {testing ? '测试中…' : '测试连接'}
+              </button>
+            </div>
+          </div>
+        </Card>
+
+        {/* 生效范围：把原来塞在脚注里的说明变成可扫读的清单，
+            顺便让页面下半部分不再是一整片空白 */}
+        <Card title="生效范围" className="proxy-scope-card">
+          <div className="proxy-scope">
+            <div className="proxy-scope-col">
+              <span className="proxy-scope-head is-on">经此代理</span>
+              <ul className="proxy-scope-list">
+                <li>API 请求与集合</li>
+                <li>SSE / WebSocket 长连接</li>
+                <li>驱动下载与更新检查</li>
+              </ul>
+            </div>
+            <div className="proxy-scope-col">
+              <span className="proxy-scope-head">不走代理</span>
+              <ul className="proxy-scope-list">
+                <li>SSH 终端与 SFTP</li>
+                <li>数据库连接</li>
+                <li>消息队列连接</li>
+              </ul>
+            </div>
+          </div>
+        </Card>
+      </div>
     </div>
   );
 }

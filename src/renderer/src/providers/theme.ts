@@ -1,5 +1,10 @@
-import type { ThemeMode, TitleBarThemeColors } from '@shared/types';
+import type { ThemeMode, ResolvedTheme } from '@shared/types';
+import { TITLEBAR_OVERLAY_COLORS } from '@shared/types';
 import { persistLocal } from '@/utils/persist';
+
+export type { ResolvedTheme };
+/** 配色表单一事实源在 shared（主进程建窗口也要用，见 types/theme.ts） */
+export { TITLEBAR_OVERLAY_COLORS };
 
 /** 主题偏好持久化键 */
 export const THEME_STORAGE_KEY = 'yolen.theme';
@@ -9,18 +14,6 @@ export const ACCENT_STORAGE_KEY = 'yolen.accent';
 
 /** 默认强调色：冰蓝 */
 export const DEFAULT_ACCENT = '#38bdf8';
-
-export type ResolvedTheme = 'light' | 'dark';
-
-/**
- * Windows 系统窗口按钮 overlay 配色（与 --bg-titlebar 对应，随主题切换）。
- * 主进程 BrowserWindow 的 titleBarOverlay 无法读取 CSS 变量，
- * 由渲染层在主题变化时通过 IPC 同步（window:set-titlebar-theme）。
- */
-export const TITLEBAR_OVERLAY_COLORS: Record<ResolvedTheme, TitleBarThemeColors> = {
-  dark: { color: '#202020', symbolColor: '#8b949e' },
-  light: { color: '#f3f3f3', symbolColor: '#555555' }
-};
 
 /** 读取本地存储的主题偏好，非法值回退 'system' */
 export function getStoredTheme(): ThemeMode {

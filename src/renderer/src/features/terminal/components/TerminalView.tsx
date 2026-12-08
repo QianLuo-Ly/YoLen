@@ -12,6 +12,7 @@ import {
 import { extractLogValues, extractTraceId, parseLogRequest } from '../parseLog';
 import { loadSshConnection } from '../store';
 import { copyText } from '@/utils/clipboard';
+import { subscribeSshEvent } from '@/utils/sshEventBus';
 
 interface Props {
   connId: string;
@@ -84,9 +85,9 @@ export function TerminalView({ connId }: Props) {
       // 容器尺寸不可用时忽略，ResizeObserver 稍后触发
     }
 
-    // SSH 事件推送：输出写入终端，状态/错误以灰/红提示行展示（提示行剥离控制字符防注入）
-    const unsubscribe = window.yolen.onSshEvent((event) => {
-      if (event.connId !== connId) return;
+    // SSH 事件推送（经总线按 connId 分发，不再各自直连 IPC）：
+    // 输出写入终端，状态/错误以灰/红提示行展示（提示行剥离控制字符防注入）
+    const unsubscribe = subscribeSshEvent(connId, (event) => {
       if (event.type === 'data' && event.data) {
         term.write(event.data);
       } else if (event.type === 'error') {

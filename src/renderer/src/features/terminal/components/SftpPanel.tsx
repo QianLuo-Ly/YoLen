@@ -16,6 +16,7 @@ import { FormModal } from '@/components/ui/FormModal';
 import { FormField } from '@/components/ui/FormField';
 import { Toolbar, ToolbarButton, ToolbarSep } from '@/components/ui/Toolbar';
 import { formatSize, formatDateTime } from '@/utils/format';
+import { subscribeSshEvent } from '@/utils/sshEventBus';
 import { showToast } from '@/utils/toast';
 
 interface Props {
@@ -149,10 +150,10 @@ export function SftpPanel({ connId }: Props) {
     }
   };
 
-  // SFTP 传输进度订阅：主进程按块推送（fastPut/fastGet 的 step 回调）
+  // SFTP 传输进度订阅：主进程按块推送（fastPut/fastGet 的 step 回调），经总线按 connId 分发
   useEffect(() => {
-    const unsubscribe = window.yolen.onSshEvent((event) => {
-      if (event.connId !== connId || event.type !== 'sftp-progress' || !event.data) return;
+    const unsubscribe = subscribeSshEvent(connId, (event) => {
+      if (event.type !== 'sftp-progress' || !event.data) return;
       try {
         setProgress(JSON.parse(event.data) as SftpProgress);
       } catch {

@@ -10,6 +10,7 @@ import {
   broadcastConnectedIds,
   emit,
   forgetProgressStamp,
+  forgetShellOutput,
   forgetTransferCancel,
   getActive,
   hasConnection,
@@ -69,6 +70,9 @@ export function destroyConnection(connId: string): void {
   }
   unregisterActive(connId);
   forgetProgressStamp(connId);
+  // 输出合并缓冲先冲刷再丢弃：主动断开的场景里调用方随后还会推 'exit'，
+  // 尾部输出必须排在退出提示之前（否则终端最后几行错位）
+  forgetShellOutput(connId);
   // 传输取消器同属连接级状态：连接的通道已关闭，残留回调不能再留着取消下一条连接
   forgetTransferCancel(connId);
 }
@@ -188,6 +192,8 @@ export function attachConnection(
     if (getActive(connId)?.client !== client) return;
     unregisterActive(connId);
     forgetProgressStamp(connId);
+    // 断线前缓冲的最后一段输出照常送达（随后渲染层会收到 exit），再丢弃合并状态
+    forgetShellOutput(connId);
     forgetTransferCancel(connId);
     // shell / sftp 随底层连接一起失效：摘除引用，避免后续操作写到已死通道上
     entry.shell?.removeAllListeners();

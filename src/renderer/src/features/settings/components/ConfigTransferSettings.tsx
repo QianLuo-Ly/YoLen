@@ -159,196 +159,201 @@ export function ConfigTransferSettings() {
   };
 
   return (
-    <>
-      {/* ===== 导出 ===== */}
-      <Card title="导出配置">
-        <p className="settings-desc">
-          把数据库 / SSH / 消息队列连接、API 请求与环境变量、界面偏好导出为一个 JSON
-          文件，用于换机或备份。
-        </p>
+    <Card title="配置导出与导入" className="transfer-card">
+      <div className="transfer-columns">
+        {/* ===== 导出 ===== */}
+        <section className="transfer-col">
+          <h3 className="transfer-col-title">导出配置</h3>
+          <p className="settings-desc">
+            把数据库 / SSH / 消息队列连接、API 请求与环境变量、界面偏好导出为一个 JSON
+            文件，用于换机或备份。
+          </p>
 
-        <label className="config-transfer-check">
-          <input
-            type="checkbox"
-            className="cleanup-check"
-            checked={includeSecrets}
-            onChange={(e) => setIncludeSecrets(e.target.checked)}
-          />
-          <span className="config-transfer-check-label">包含凭据</span>
-        </label>
-        <p className="config-transfer-note">
-          {includeSecrets ? (
-            <>
-              勾选后会把 API 请求 / 环境变量（本应用以整块加密保存）以<b>明文</b>写入文件。
-              该文件包含可直接使用的凭据，请仅存放在可信位置，<b>切勿外传</b>。
-            </>
-          ) : (
-            <>
-              未勾选时不会导出 API 请求 /
-              环境变量——它们整块加密、密文换机后无法解密（表现为空列表）， 导出密文没有意义。数据库
-              / SSH / 消息队列的密码是绑定本机的密文，换机后需<b>重新填写</b>。
-            </>
-          )}
-        </p>
-
-        <div className="config-transfer-actions">
-          <button className="btn-save" disabled={exporting} onClick={() => void handleExport()}>
-            {exporting ? '导出中…' : '导出为文件'}
-          </button>
-        </div>
-
-        {exportError && <div className="db-error">{exportError}</div>}
-
-        {exportResult && !exportResult.ok && (
-          <div className="db-error">{exportResult.error ?? '导出失败'}</div>
-        )}
-        {exportResult && exportResult.ok && (
-          <div className={`config-transfer-result ${exportResult.path ? 'is-ok' : 'is-info'}`}>
-            {exportResult.path ? (
+          <label className="config-transfer-check">
+            <input
+              type="checkbox"
+              className="cleanup-check"
+              checked={includeSecrets}
+              onChange={(e) => setIncludeSecrets(e.target.checked)}
+            />
+            <span className="config-transfer-check-label">包含凭据</span>
+          </label>
+          <p className="config-transfer-note">
+            {includeSecrets ? (
               <>
-                已导出到 <code className="config-transfer-path">{exportResult.path}</code>
-                {exportResult.entries !== undefined && `（共 ${exportResult.entries} 个模块）`}
+                勾选后会把 API 请求 / 环境变量（本应用以整块加密保存）以<b>明文</b>写入文件。
+                该文件包含可直接使用的凭据，请仅存放在可信位置，<b>切勿外传</b>。
               </>
             ) : (
-              '已取消导出（未写入文件）。'
+              <>
+                未勾选时不导出 API 请求 / 环境变量——两者整块加密，密文换机后无法解密。 数据库 / SSH
+                / 消息队列的密码绑定本机，换机后需<b>重新填写</b>。
+              </>
             )}
+          </p>
+
+          <div className="config-transfer-actions">
+            <button className="btn-save" disabled={exporting} onClick={() => void handleExport()}>
+              {exporting ? '导出中…' : '导出为文件'}
+            </button>
           </div>
-        )}
-        {exportResult?.ok && skippedSecretLabels.length > 0 && (
-          <div className="config-transfer-warn">
-            已跳过：{skippedSecretLabels.join('、')}
-            （未勾选「包含凭据」）。如需一并迁移，请勾选后重新导出。
-          </div>
-        )}
-        {exportResult?.ok &&
-          exportResult.warnings?.map((warning) => (
-            <div key={warning} className="config-transfer-warn">
-              {warning}
+
+          {exportError && <div className="db-error">{exportError}</div>}
+
+          {exportResult && !exportResult.ok && (
+            <div className="db-error">{exportResult.error ?? '导出失败'}</div>
+          )}
+          {exportResult && exportResult.ok && (
+            <div className={`config-transfer-result ${exportResult.path ? 'is-ok' : 'is-info'}`}>
+              {exportResult.path ? (
+                <>
+                  已导出到 <code className="config-transfer-path">{exportResult.path}</code>
+                  {exportResult.entries !== undefined && `（共 ${exportResult.entries} 个模块）`}
+                </>
+              ) : (
+                '已取消导出（未写入文件）。'
+              )}
             </div>
-          ))}
-      </Card>
-
-      {/* ===== 导入 ===== */}
-      <Card title="导入配置">
-        <p className="settings-desc">
-          支持 YoLen 配置导出文件、OpenSSH <code>ssh_config</code> 与 Postman 集合（v2.x）。
-          导入会覆盖或新增本机配置，确认前可先预览。
-        </p>
-
-        <div className="config-transfer-actions">
-          <button className="btn-cancel" disabled={importing} onClick={() => void handlePick()}>
-            选择文件…
-          </button>
-          {fileName && <span className="config-transfer-file">{fileName}</span>}
-        </div>
-
-        {pickError && <div className="db-error">{pickError}</div>}
-
-        {/* 无法唯一识别格式：让用户显式选择，不猜测 */}
-        {candidates && (
-          <div className="config-transfer-chooser">
-            <p className="config-transfer-note">
-              {candidates.length > 1 ? '文件同时符合多种格式特征' : '未能识别文件格式'}
-              ，请手动选择文件格式：
-            </p>
-            <select
-              className="select"
-              defaultValue=""
-              onChange={(e) => handleChooseFormat(e.target.value as ConfigImportFormat)}
-            >
-              <option value="" disabled>
-                请选择格式…
-              </option>
-              {(candidates.length > 0 ? candidates : CONFIG_IMPORT_PROVIDERS).map((provider) => (
-                <option key={provider.format} value={provider.format}>
-                  {provider.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* 预览 + 确认 */}
-        {pending && (
-          <div className="config-transfer-preview">
-            <div className="config-transfer-row">
-              <span className="config-transfer-row-label">识别格式</span>
-              <span className="config-transfer-row-value">{pending.providerLabel}</span>
+          )}
+          {exportResult?.ok && skippedSecretLabels.length > 0 && (
+            <div className="config-transfer-warn">
+              已跳过：{skippedSecretLabels.join('、')}
+              （未勾选「包含凭据」）。如需一并迁移，请勾选后重新导出。
             </div>
-            <div className="config-transfer-row">
-              <span className="config-transfer-row-label">冲突处理</span>
-              <select
-                className="select"
-                value={strategy}
-                onChange={(e) => setStrategy(e.target.value as ConfigConflictStrategy)}
-              >
-                {STRATEGY_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {pending.plan.error ? (
-              <div className="db-error">{pending.plan.error}</div>
-            ) : (
-              preview && <ImportSummaryView result={preview} />
-            )}
-
-            {pending.plan.warnings.map((warning) => (
+          )}
+          {exportResult?.ok &&
+            exportResult.warnings?.map((warning) => (
               <div key={warning} className="config-transfer-warn">
                 {warning}
               </div>
             ))}
+        </section>
 
-            <div className="config-transfer-actions">
-              <button className="btn-cancel" disabled={importing} onClick={resetImport}>
-                取消
-              </button>
-              <button
-                className="btn-save"
-                disabled={importing || !!pending.plan.error}
-                onClick={handleConfirmImport}
-              >
-                {importing ? '导入中…' : '确认导入'}
-              </button>
-            </div>
+        {/* ===== 导入 ===== */}
+        <section className="transfer-col">
+          <h3 className="transfer-col-title">导入配置</h3>
+          <p className="settings-desc">
+            支持 YoLen 配置导出文件、OpenSSH <code>ssh_config</code> 与 Postman 集合（v2.x）。
+            导入会覆盖或新增本机配置，确认前可先预览。
+          </p>
+
+          <div className="config-transfer-actions">
+            <button className="btn-cancel" disabled={importing} onClick={() => void handlePick()}>
+              选择文件…
+            </button>
+            {fileName && <span className="config-transfer-file">{fileName}</span>}
           </div>
-        )}
 
-        {/* 导入结果 */}
-        {importResult && (
-          <div
-            className={importResult.ok ? 'config-transfer-result is-ok' : 'config-transfer-result'}
-          >
-            {importResult.ok ? (
-              <>
-                <span className="config-transfer-result-title">导入完成</span>
-                <ImportSummaryView result={importResult} />
-                <p className="config-transfer-note">
-                  提示：连接密码是绑定本机的密文，来自其它机器时无法解密，请在对应模块
-                  <b>重新填写</b>； 若文件包含明文凭据，导入后请及时删除该文件。
-                </p>
-                {needsReload && (
-                  <button className="btn-cancel" onClick={() => location.reload()}>
-                    重新加载界面以应用偏好
-                  </button>
-                )}
-              </>
-            ) : (
-              <div className="db-error">{importResult.error ?? '导入失败'}</div>
-            )}
-            {importResult.ok &&
-              importResult.warnings.map((warning) => (
+          {pickError && <div className="db-error">{pickError}</div>}
+
+          {/* 无法唯一识别格式：让用户显式选择，不猜测 */}
+          {candidates && (
+            <div className="config-transfer-chooser">
+              <p className="config-transfer-note">
+                {candidates.length > 1 ? '文件同时符合多种格式特征' : '未能识别文件格式'}
+                ，请手动选择文件格式：
+              </p>
+              <select
+                className="select"
+                defaultValue=""
+                onChange={(e) => handleChooseFormat(e.target.value as ConfigImportFormat)}
+              >
+                <option value="" disabled>
+                  请选择格式…
+                </option>
+                {(candidates.length > 0 ? candidates : CONFIG_IMPORT_PROVIDERS).map((provider) => (
+                  <option key={provider.format} value={provider.format}>
+                    {provider.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* 预览 + 确认 */}
+          {pending && (
+            <div className="config-transfer-preview">
+              <div className="config-transfer-row">
+                <span className="config-transfer-row-label">识别格式</span>
+                <span className="config-transfer-row-value">{pending.providerLabel}</span>
+              </div>
+              <div className="config-transfer-row">
+                <span className="config-transfer-row-label">冲突处理</span>
+                <select
+                  className="select"
+                  value={strategy}
+                  onChange={(e) => setStrategy(e.target.value as ConfigConflictStrategy)}
+                >
+                  {STRATEGY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {pending.plan.error ? (
+                <div className="db-error">{pending.plan.error}</div>
+              ) : (
+                preview && <ImportSummaryView result={preview} />
+              )}
+
+              {pending.plan.warnings.map((warning) => (
                 <div key={warning} className="config-transfer-warn">
                   {warning}
                 </div>
               ))}
-          </div>
-        )}
-      </Card>
-    </>
+
+              <div className="config-transfer-actions">
+                <button className="btn-cancel" disabled={importing} onClick={resetImport}>
+                  取消
+                </button>
+                <button
+                  className="btn-save"
+                  disabled={importing || !!pending.plan.error}
+                  onClick={handleConfirmImport}
+                >
+                  {importing ? '导入中…' : '确认导入'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 导入结果 */}
+          {importResult && (
+            <div
+              className={
+                importResult.ok ? 'config-transfer-result is-ok' : 'config-transfer-result'
+              }
+            >
+              {importResult.ok ? (
+                <>
+                  <span className="config-transfer-result-title">导入完成</span>
+                  <ImportSummaryView result={importResult} />
+                  <p className="config-transfer-note">
+                    提示：连接密码是绑定本机的密文，来自其它机器时无法解密，请在对应模块
+                    <b>重新填写</b>； 若文件包含明文凭据，导入后请及时删除该文件。
+                  </p>
+                  {needsReload && (
+                    <button className="btn-cancel" onClick={() => location.reload()}>
+                      重新加载界面以应用偏好
+                    </button>
+                  )}
+                </>
+              ) : (
+                <div className="db-error">{importResult.error ?? '导入失败'}</div>
+              )}
+              {importResult.ok &&
+                importResult.warnings.map((warning) => (
+                  <div key={warning} className="config-transfer-warn">
+                    {warning}
+                  </div>
+                ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </Card>
   );
 }
 
