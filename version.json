@@ -1,6 +1,6 @@
 {
   "version": "1.10.2",
   "notes": "设置页四个子页重排（外观 / 代理 / 数据管理 / 驱动管理）：卡片按内容密度重新分区，一屏看得完、无需滚动；终端输出按帧合并投递，日志刷屏更顺、尾部不再错位；修复浅色主题启动时标题栏深→浅闪一下",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.1/YoLen-1.10.1-setup.exe",
-  "sha512": "njDV5iwWwf1aS0M7qICiqH+YOnpmxrPcp4nrJ0/yDncURcS9/V0j3l7q1H799UCs31t+p8Uo3E+zuJ/Xu3QcHg=="
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.2/YoLen-1.10.2-setup.exe",
+  "sha512": "y8O84LNOLSWKXeEP4EmaQsqJgEG35kn5aPAerEtO16JVmUZgqReeyIMyMTYhWkeQuz31QVu08aXe8GwLlbVDMw=="
 }
