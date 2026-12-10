@@ -3,6 +3,7 @@ import { assertNever } from '@shared/utils';
 import type { ActiveConnection } from './util';
 import { applySshTunnel } from './tunnel';
 import { createClickhouseConnection } from './connClickhouse';
+import { createDmConnection } from './connDm';
 import { createEsConnection } from './connEs';
 import { createInfluxConnection } from './connInflux';
 import { createMongoConnection } from './connMongo';
@@ -63,6 +64,7 @@ function dispatch(config: DbConnectionConfig): Promise<ActiveConnection> {
   if (config.kind === 'influxdb') return createInfluxConnection(config);
   if (config.kind === 'sqlite') return createSqliteConnection(config);
   if (config.kind === 'oracle') return createOracleConnection(config);
+  if (config.kind === 'dm') return createDmConnection(config);
   // 穷尽性兜底：新增 DbKind 类型而未在此分发时编译期报错（isMysqlFamily 为类型守卫，
   // 走完上方全部分支后此处收窄为 never；到达即分支判断与类型定义脱节）
   return assertNever(config.kind, `不支持的数据库类型：${config.kind}`);

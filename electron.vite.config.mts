@@ -15,7 +15,17 @@ export default defineConfig({
       }
     },
     build: {
-      outDir: 'out/main'
+      outDir: 'out/main',
+      rollupOptions: {
+        // 双入口：主进程 + SQLite worker 线程脚本。
+        // sql.js 是同步 WASM，跑在主进程会把事件循环彻底占住（全表扫描 / 无限递归 CTE
+        // 期间连取消指令都收不到），故单独起线程执行。worker 必须是**独立文件**：
+        // new Worker(join(__dirname, 'sqlite-worker.js')) 按路径加载，不能用相对 require。
+        input: {
+          index: resolve(rootDir, 'src/main/index.ts'),
+          'sqlite-worker': resolve(rootDir, 'src/main/ipc/handlers/db/sqlite/worker.ts')
+        }
+      }
     }
   },
   preload: {

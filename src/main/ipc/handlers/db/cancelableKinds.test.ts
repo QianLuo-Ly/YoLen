@@ -23,6 +23,7 @@ const DRIVER_FILE: Record<DbKind, string> = {
   oceanbase: 'connMysql.ts',
   postgres: 'connPostgres.ts',
   oracle: 'connOracle.ts',
+  dm: 'connDm.ts',
   redis: 'connRedis.ts',
   mongodb: 'connMongo.ts',
   es: 'connEs.ts',
@@ -41,7 +42,9 @@ const PER_QUERY_CANCEL: ReadonlySet<DbKind> = new Set<DbKind>([
   'es',
   'influxdb',
   'mongodb',
-  'mssql'
+  'mssql',
+  // sqlite：注册的回调是「终止承载该查询的 worker 线程」（连接随之失效）
+  'sqlite'
 ]);
 
 /** 语句击杀型驱动：连接级 cancelQuery（KILL QUERY / pg_cancel_backend / break），只能打队首 */

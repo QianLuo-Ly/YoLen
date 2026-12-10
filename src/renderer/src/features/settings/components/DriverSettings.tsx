@@ -265,6 +265,25 @@ export function DriverSettings() {
       .filter((group) => group.items.length > 0);
   }, [drivers]);
   const updatableCount = useMemo(() => drivers?.filter((d) => d.canUpdate).length ?? 0, [drivers]);
+  /** 可更新驱动涉及的官方包个数（共用包只算一个：mysql2 供 5 种 MySQL 系协议共用）。 */
+  const updatablePackages = useMemo(
+    () => new Set(drivers?.filter((d) => d.canUpdate).map((d) => d.package)).size,
+    [drivers]
+  );
+  /**
+   * 官方包 → 使用它的驱动名清单。多个 kind 映射到同一个 npm 包（mysql2 ← MySQL / MariaDB /
+   * Doris / TiDB / OceanBase），磁盘与下载都只有一份；清单里给共用行加标记，
+   * 避免「5 行都可更新」被理解成「要点 5 次、下 5 份」。
+   */
+  const packageUsers = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const d of drivers ?? []) {
+      const names = map.get(d.package);
+      if (names) names.push(driverLabel(d));
+      else map.set(d.package, [driverLabel(d)]);
+    }
+    return map;
+  }, [drivers]);
   const networkFailures = useMemo(
     () => drivers?.filter((d) => d.errorKind === 'network').length ?? 0,
     [drivers]
@@ -285,6 +304,8 @@ export function DriverSettings() {
     const key = rowKey(info);
     const isBusy = busy.has(key);
     const rowError = rowErrors[key];
+    /** 使用同一官方包的驱动名（>1 说明是共用包，更新任意一行等于更新整包） */
+    const sharedUsers = packageUsers.get(info.package) ?? [];
     /** 已装且已是最新（与 is-latest 着色同条件）：行尾「最新」标记共用这个判断 */
     const isLatest = !info.error && !info.canUpdate && Boolean(info.installed);
     const newerMajor =
@@ -310,8 +331,18 @@ export function DriverSettings() {
       <div className="drvlist-row" key={key}>
         <span className="drvlist-row-icon">{driverIcon(info)}</span>
         <span className="drvlist-row-title">{driverLabel(info)}</span>
-        <span className="drvlist-row-pkg" title={info.package}>
-          {info.package}
+        <span
+          className="drvlist-row-pkg"
+          title={
+            sharedUsers.length > 1
+              ? `${info.package} —— ${sharedUsers.join(' / ')} 共用此包，更新一次即可`
+              : info.package
+          }
+        >
+          <span className="drvlist-row-pkg-name">{info.package}</span>
+          {sharedUsers.length > 1 && (
+            <span className="drvlist-share-tag">共用 {sharedUsers.length}</span>
+          )}
         </span>
         <span
           className={`drvlist-row-status${
@@ -371,7 +402,10 @@ export function DriverSettings() {
       <Card title="驱动清单">
         <div className="drvlist-head">
           <p className="settings-desc">
-            已安装的驱动从 npm 源并行检查范围内更新；跨大版本更新随应用升级提供。
+            {/* 用表达式承载文案：JSX 文本换行会被折叠成空格，中英混排处会出现多余间隙 */}
+            {
+              '更新检查覆盖全部已安装驱动：应用向 npm 源并发查询，并在版本约束范围内升级至可用的最高版本。多个协议共用同一个 npm 包时仅安装一份（如 MySQL 协议族共用 mysql2）；超出该约束的大版本更新随应用升级一并提供。'
+            }
           </p>
           {/* 当前源：换镜像后这里立即反映（环境变量强制指定时不可切换，只作展示） */}
           <span
@@ -405,6 +439,7 @@ export function DriverSettings() {
             <button
               className="update-download-btn"
               disabled={busy.size > 0}
+              title={`${updatableCount} 个驱动可更新，涉及 ${updatablePackages} 个官方包（共用包只下载一次）`}
               onClick={() => void updateAll()}
             >
               全部更新（{updatableCount}）
@@ -423,7 +458,7 @@ export function DriverSettings() {
                 无法连接 {registryHostOf(activeRegistry)}
               </span>
               <span className="drvlist-banner-desc">
-                {networkFailures} 个驱动检查失败，通常是当前网络无法直连该源。
+                {networkFailures} 个驱动检查失败，多因当前网络无法直连该源导致。
                 {registry === 'official'
                   ? '可改用国内镜像（npmmirror）立即重试，或在「代理」中配置出网代理。'
                   : '请在「代理」中配置出网代理后重试，或恢复官方源。'}
@@ -482,7 +517,7 @@ export function DriverSettings() {
         {!groups && checking && (
           <p className="drvlist-loading">
             <span className="driver-spinner" />
-            正在并行连接 {registryHostOf(activeRegistry)} 获取版本信息…
+            正在向 {registryHostOf(activeRegistry)} 并发查询版本信息…
           </p>
         )}
 

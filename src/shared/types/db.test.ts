@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CANCELABLE_DB_KINDS,
   DB_KIND_CAPABILITIES,
   DB_KINDS,
+  DM_SYSTEM_SCHEMAS,
   DORIS_SYSTEM_DBS,
   OCEANBASE_SYSTEM_DBS,
   TIDB_SYSTEM_DBS,
@@ -148,5 +150,38 @@ describe('DB_KIND_CAPABILITIES 能力矩阵', () => {
     expect(dbKindCapabilities('mysql')).toBe(DB_KIND_CAPABILITIES.mysql);
     expect(dbKindCapabilities('clickhouse').family).toBe('relational');
     expect(dbKindCapabilities('mongodb').family).toBe('doc');
+  });
+});
+
+describe('达梦（dm）元数据与能力', () => {
+  it('默认端口 5236，库字段承载模式名', () => {
+    expect(dbKindMeta('dm').defaultPort).toBe(5236);
+    expect(dbKindMeta('dm').label).toBe('达梦');
+    expect(dbKindCapabilities('dm').databaseField).toBe('schema');
+    expect(dbKindCapabilities('dm').dbNodeName).toBe('模式');
+  });
+
+  it('关系型 + 可建删（CREATE/DROP SCHEMA）、不支持 SSL 开关', () => {
+    const caps = dbKindCapabilities('dm');
+    expect(caps.family).toBe('relational');
+    expect(caps.canCreateDatabase).toBe(true);
+    expect(caps.canDropDatabase).toBe(true);
+    expect(caps.supportsSsl).toBe(false);
+  });
+
+  it('系统模式清单覆盖内置账号模式，但不含 SYSDBA', () => {
+    for (const name of ['SYS', 'SYSAUDITOR', 'SYSSSO', 'CTISYS']) {
+      expect(DM_SYSTEM_SCHEMAS).toContain(name);
+    }
+    // SYSDBA 既是登录账号也是用户建表最常用的模式：过滤掉会「连上了却看不到任何表」
+    expect(DM_SYSTEM_SCHEMAS as readonly string[]).not.toContain('SYSDBA');
+  });
+
+  it('达梦不提供取消查询（dmdb 无中断入口，界面不应显示取消按钮）', () => {
+    expect(CANCELABLE_DB_KINDS.has('dm')).toBe(false);
+  });
+
+  it('达梦不属 MySQL 协议族（占位符 `?` 是巧合，协议不同）', () => {
+    expect(isMysqlFamily('dm')).toBe(false);
   });
 });

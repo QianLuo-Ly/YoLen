@@ -149,11 +149,7 @@ export function emit(
 // ── 终端输出合并 ─────────────────────────────────────────────────────
 // 实现在 shellOutput.ts（不依赖 Electron，可单测）；这里转出，调用方仍从 runtime 取，
 // 与「事件推送统一走 runtime」的既有习惯保持一致。
-export {
-  emitShellData,
-  flushShellOutput,
-  forgetShellOutput
-} from './shellOutput';
+export { emitShellData, flushShellOutput, forgetShellOutput } from './shellOutput';
 
 /** 广播「已建立连接池」变化到渲染层（连接建立/断开/掉线后调用；负载为当前在线连接 id 列表）。
  *  多会话场景下多个连接可同时在线，侧栏状态点与标签页状态据此实时同步（镜像 db 模块模式）。 */

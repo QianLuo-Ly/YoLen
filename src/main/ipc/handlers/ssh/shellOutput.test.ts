@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SshEvent } from '@shared/types';
-import { OUTPUT_FLUSH_MS, OUTPUT_MAX_PENDING, emitShellData, flushShellOutput, forgetShellOutput } from './shellOutput';
+import {
+  OUTPUT_FLUSH_MS,
+  OUTPUT_MAX_PENDING,
+  emitShellData,
+  flushShellOutput,
+  forgetShellOutput
+} from './shellOutput';
 
 /** 假发送端：只记录 send 调用，不依赖 Electron */
 function makeTarget(destroyed = false) {

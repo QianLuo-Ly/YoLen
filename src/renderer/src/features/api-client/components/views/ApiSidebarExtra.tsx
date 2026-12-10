@@ -63,6 +63,9 @@ function EnvModal({ onClose }: { onClose: () => void }) {
       setError('请输入环境名称');
       return;
     }
+    // 新建环境会切走当前环境：先暂存当前草稿，否则 ENV_CHANGE 回调会用「已保存值」
+    // 覆盖 rows，用户刚改的变量全丢
+    draftsRef.current[activeId] = rows;
     createEnvironment(name);
     setShowNew(false);
     setNewName('');

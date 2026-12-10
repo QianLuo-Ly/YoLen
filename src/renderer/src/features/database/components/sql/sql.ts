@@ -49,8 +49,8 @@ export function tableRef(kind: DbKind, database: string, table: string, schema?:
   if (kind === 'sqlite') {
     return quoteIdent(kind, table);
   }
-  // Oracle：schema 即 owner（database 参数），表引用 "OWNER"."TABLE"
-  if (kind === 'oracle') {
+  // Oracle / 达梦：schema 即 owner（database 参数），表引用 "OWNER"."TABLE"
+  if (kind === 'oracle' || kind === 'dm') {
     return `${quoteIdent(kind, database)}.${quoteIdent(kind, table)}`;
   }
   return `${quoteIdent(kind, schema || 'public')}.${quoteIdent(kind, table)}`;

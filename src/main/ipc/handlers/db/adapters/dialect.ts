@@ -64,43 +64,34 @@ export interface DdlColumn {
   default: string | null;
 }
 
-/** PostgreSQL 简版 DDL：无 SHOW CREATE TABLE，用 information_schema 拼装（与 mssql/oracle 语义对齐） */
-export function buildPgsqlDdl(columns: DdlColumn[], schema: string, table: string): string {
-  const lines = columns.map((c) => {
-    let line = `  ${quoteIdent('postgres', c.name)} ${c.type}`;
-    if (c.default) line += ` DEFAULT ${c.default}`;
-    if (c.nullable === 'NO') line += ' NOT NULL';
-    return line;
-  });
-  return `CREATE TABLE ${quoteIdent('postgres', schema || 'public')}.${quoteIdent('postgres', table)} (\n${lines.join(',\n')}\n);`;
-}
-
-/** SQL Server 简版 DDL：同 PG，无 SHOW CREATE TABLE，用 information_schema 拼装 */
-export function buildMssqlDdl(columns: DdlColumn[], schema: string, table: string): string {
-  const lines = columns.map((c) => {
-    let line = `  ${quoteIdent('mssql', c.name)} ${c.type}`;
-    if (c.default) line += ` DEFAULT ${c.default}`;
-    if (c.nullable === 'NO') line += ' NOT NULL';
-    return line;
-  });
-  return `CREATE TABLE ${quoteIdent('mssql', schema || 'dbo')}.${quoteIdent('mssql', table)} (\n${lines.join(',\n')}\n);`;
-}
-
-/** Oracle 简版 DDL：同 PG/mssql，另将主键列内联 PRIMARY KEY（owner 即 schema） */
-export function buildOracleDdl(
+/**
+ * 简版 DDL 拼装（PG / SQL Server / Oracle / 达梦 共用）：这四类都没有 SHOW CREATE TABLE，
+ * 只能按列元数据还原建表语句。
+ *
+ * 此前是四份逐行相同的实现（只差标识符引用方言与「非空」标记的字面值），达梦接入时又抄了
+ * 第五份 —— 任何一处改动（比如加 COLLATE / 注释内联）都要同步四次，必然漏。合并为一份：
+ * - `kind` 决定引用风格（postgres/oracle/dm 双引号、mssql 方括号、mysql 反引号）；
+ * - `notNullFlag` 是该类型元数据里表示非空的字面值（PG/MSSQL 为 'NO'，Oracle/DM 为 'N'）；
+ * - `defaultOwner` 是 owner 缺省值（PG 'public' / MSSQL 'dbo'），Oracle/达梦无缺省；
+ * - `pkCols` 提供时把主键列内联 `PRIMARY KEY`（PG/MSSQL 未用到，传 undefined 即可）。
+ */
+export function buildSimpleDdl(
+  kind: DbKind,
   columns: DdlColumn[],
-  pkCols: ReadonlySet<string>,
   owner: string,
-  table: string
+  table: string,
+  opts: { notNullFlag?: string; defaultOwner?: string; pkCols?: ReadonlySet<string> } = {}
 ): string {
+  const { notNullFlag = 'NO', defaultOwner, pkCols } = opts;
+  const ownerName = owner || defaultOwner || '';
   const lines = columns.map((c) => {
-    let line = `  ${quoteIdent('oracle', c.name)} ${c.type}`;
-    if (pkCols.has(c.name)) line += ' PRIMARY KEY';
+    let line = `  ${quoteIdent(kind, c.name)} ${c.type}`;
+    if (pkCols?.has(c.name)) line += ' PRIMARY KEY';
     if (c.default) line += ` DEFAULT ${c.default}`;
-    if (c.nullable === 'N') line += ' NOT NULL';
+    if (c.nullable === notNullFlag) line += ' NOT NULL';
     return line;
   });
-  return `CREATE TABLE ${quoteIdent('oracle', owner)}.${quoteIdent('oracle', table)} (\n${lines.join(',\n')}\n);`;
+  return `CREATE TABLE ${quoteIdent(kind, ownerName)}.${quoteIdent(kind, table)} (\n${lines.join(',\n')}\n);`;
 }
 
 /**

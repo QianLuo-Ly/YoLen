@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DbFieldInfo, DbQueryResult } from '@shared/types';
 import { KeyIcon } from '@/components/icons/index';
 import { useTableColumns } from '../../hooks/useTableColumns';
@@ -110,8 +110,27 @@ export function ResultTable({
   const ghostRef = useRef<HTMLDivElement | null>(null);
   const ghostLabelRef = useRef<HTMLSpanElement | null>(null);
   const dropLineRef = useRef<HTMLDivElement | null>(null);
+  // 重名列：驱动把行拼成对象时，同名字段只剩一个键（后者覆盖前者），
+  // 照原样渲染会得到「两列显示同一个值」+ React key 冲突，且用户无从察觉值已错。
+  // 这里折叠重复列并显式提示：原值在驱动侧已丢失，只能让用户用 AS 别名重新查。
+  const { uniqueFields, duplicateFields } = useMemo(() => {
+    const seen = new Set<string>();
+    const duplicates: string[] = [];
+    for (const field of result.fields) {
+      if (seen.has(field)) {
+        if (!duplicates.includes(field)) duplicates.push(field);
+      } else {
+        seen.add(field);
+      }
+    }
+    return {
+      uniqueFields: duplicates.length > 0 ? [...seen] : result.fields,
+      duplicateFields: duplicates
+    };
+  }, [result.fields]);
+
   const columns = useTableColumns({
-    fields: result.fields,
+    fields: uniqueFields,
     widthKey,
     wrapRef,
     ghostRef,
@@ -207,7 +226,9 @@ export function ResultTable({
         : onCellEdit
           ? 'result-cell-editable'
           : '';
-    return [isActive ? 'result-cell-active' : '', stateClass].filter(Boolean).join(' ') || undefined;
+    return (
+      [isActive ? 'result-cell-active' : '', stateClass].filter(Boolean).join(' ') || undefined
+    );
   };
 
   const showTip = (e: React.MouseEvent, text: string) => {
@@ -269,6 +290,12 @@ export function ResultTable({
 
   return (
     <div className="result-table-wrap" ref={wrapRef}>
+      {duplicateFields.length > 0 && (
+        <div className="result-dup-hint" role="status">
+          结果含重名列 {duplicateFields.map((f) => `「${f}」`).join('、')}
+          ，同名值在驱动层已被覆盖，此处仅展示第一列；请用 <code>AS</code> 起别名后重查。
+        </div>
+      )}
       <table className="result-table">
         <thead>
           <tr>

@@ -226,7 +226,10 @@ export async function connectActiveMq(
 
   return {
     async close() {
-      await new Promise<void>((resolve) => client.disconnect(() => resolve()));
+      // 复用临时连接的同款收尾：broker 不回 DISCONNECT RECEIPT / 连接半死时，
+      // disconnect 回调永不触发 → close() 永不返回，socket 也无人关闭
+      //（表现为每点一次「断开」漏一条 broker 连接）。超时后 destroy 底层 TCP 即可
+      await disconnectTemp(client);
     },
     async listDestinations() {
       // STOMP 协议无列表能力：配置了管理端口（Jolokia）时尝试自动探测队列/主题列表，
@@ -270,7 +273,9 @@ export async function connectActiveMq(
       // STOMP 协议没有任何指标能力：只能走 Jolokia（与管理 API 列表同一条链路）
       const adminPort = cfg.adminPort;
       if (!adminPort || adminPort <= 0) {
-        throw new Error('未配置管理端口（Jolokia）：STOMP 协议本身不提供 broker 指标，请先在连接配置中填写管理端口');
+        throw new Error(
+          '未配置管理端口（Jolokia）：STOMP 协议本身不提供 broker 指标，请先在连接配置中填写管理端口'
+        );
       }
       const adminPath = cfg.adminPath?.trim();
       const customPath = adminPath

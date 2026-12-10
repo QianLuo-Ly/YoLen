@@ -14,7 +14,20 @@ files:
   # 注意：files 排除只管「打不打进包」，管不住 @electron/rebuild 的编译阶段（见下方 npmRebuild）
   - '!node_modules/cpu-features/**'
   - '!node_modules/nan/**'
+  # 依赖包里的 Markdown 文档不参与运行（undici/docs 单独就 528KB）。
+  # 注意必须限定 node_modules/**，根目录 CHANGELOG.md 是设置页「更新日志」的数据源，不能排。
+  - '!node_modules/**/*.md'
 asar: true
+# 剔除 Electron 运行时里用不到的 WebGPU / Vulkan 二进制（约减 7MB 压缩体积），
+# 详见 scripts/afterPack.cjs 头注释；实证 WIN 平台删后启动与渲染正常。
+afterPack: scripts/afterPack.cjs
+# SQLite worker 脚本必须解包到 asar 之外：Node 的 Worker 不经过 Electron 给 fs 打的 asar 补丁，
+# 直接 new Worker() 一个 asar 内路径会读不到脚本。解包后由 sqlite/host.ts 自动改用
+# app.asar.unpacked 下的路径（存在即切换，开发态不受影响）。
+# chunks 一并解包：worker 产物 require 的共享 chunk 落在 out/main/chunks/。
+asarUnpack:
+  - out/main/sqlite-worker.js
+  - out/main/chunks/**
 # 跳过 @electron/rebuild：dependencies 全是纯 JS（ssh2 / tar / semver / undici），
 # 唯一的原生模块 cpu-features 是 ssh2 的可选加速件、且已从包内排除，重编它纯属白做；
 # 而 node-gyp 编译必须先联网下载 Electron headers（electronjs.org 不通即构建失败）。

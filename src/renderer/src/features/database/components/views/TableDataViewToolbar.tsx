@@ -17,7 +17,7 @@ interface Props {
   refreshing: boolean;
   /** 任一查询进行中（首屏加载 / 刷新 / 加载更多）：据此展示中断入口 */
   running: boolean;
-  /** 该连接类型是否支持中断查询（SQLite 同步执行 / Redis 无单命令撤销时不展示） */
+  /** 该连接类型是否支持中断查询（Redis 无单命令撤销时不展示；SQLite 可中断但连接会失效） */
   canCancel: boolean;
   ready: boolean;
   committing: boolean;

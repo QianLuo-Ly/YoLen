@@ -27,16 +27,27 @@ export function isInsecureTls(options: ResolvedTlsOptions | undefined): boolean 
   return options !== undefined && !options.rejectUnauthorized;
 }
 
+import { createHash } from 'node:crypto';
+
+/** PEM 内容摘要（只落哈希，不落明文证书/私钥；同长度替换也能识别） */
+function pemDigest(pem: string | undefined): string {
+  if (!pem) return '';
+  return createHash('sha256').update(pem).digest('hex').slice(0, 16);
+}
+
 /**
  * TLS 选项摘要（连接池「配置是否变化 → 是否需要重建连接」的比较依据）。
- * 只记校验策略与各证书的长度，不落明文证书内容（避免把 CA/私钥带进连接快照与日志）。
+ * 记校验策略 + 各证书内容的哈希，**不落明文**（避免把 CA/私钥带进连接快照与日志）。
+ *
+ * 此前只记长度：续签换一张同长度 CA 时指纹不变 → 连接池判定「配置没变」复用旧连接，
+ * 新 CA 不生效、旧 CA 继续被信任——正是本字段要防的静默不一致。
  */
 export function tlsOptionsFingerprint(options: ResolvedTlsOptions | undefined): string {
   if (!options) return '';
   return [
     options.rejectUnauthorized ? 'verify' : 'insecure',
-    options.ca?.length ?? 0,
-    options.cert?.length ?? 0,
-    options.key?.length ?? 0
+    pemDigest(options.ca),
+    pemDigest(options.cert),
+    pemDigest(options.key)
   ].join(':');
 }

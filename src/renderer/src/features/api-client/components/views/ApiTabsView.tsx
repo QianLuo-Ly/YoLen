@@ -55,6 +55,15 @@ export function ApiTabsView({ item }: { item: ModuleItem }) {
   const [tabIds, setTabIds] = useState<string[]>(isValidRequest ? [item.id] : []);
   const [activeId, setActiveId] = useState<string | null>(isValidRequest ? item.id : null);
 
+  // 请求可能在别处被删除（侧栏 / 右键菜单）：残留的 id 会让标签显示成 `req_xxx`、
+  // 内容区渲染出空的 pane，`computeTabsAfterClose` 也会把它当成活动标签参与关闭策略。
+  // 清理放在 render 期间（与下方 item.id 同步同一模式），全部有效时不触发状态更新。
+  if (tabIds.some((id) => loadRequest(id) == null)) {
+    const alive = tabIds.filter((id) => loadRequest(id) != null);
+    setTabIds(alive);
+    if (!activeId || loadRequest(activeId) == null) setActiveId(alive[0] ?? null);
+  }
+
   // 侧栏选中变化 → 打开该请求标签并激活（已打开则仅激活）。
   // 用「render 期间调整状态」模式（React 官方推荐，替代 effect 中的 setState）
   const [prevItemId, setPrevItemId] = useState(item.id);

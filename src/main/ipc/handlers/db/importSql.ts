@@ -29,7 +29,8 @@ export function clampBatchSize(value: unknown): number {
  * mssql RPC 参数上限 2100（200 行 × 11 列的普通宽表即触发）；mysql 协议族 / postgres
  * 占位符上限 65535；SQLite 取编译期保守值 999（SQLITE_MAX_VARIABLE_NUMBER 随编译配置
  * 在 999-32766 间浮动，取下限）。oracle 单行插入（multiRow=false）天然不超；clickhouse
- * 参数无硬上限。
+ * 参数无硬上限；达梦（dm）官方未公布单语句参数上限，按 batchSize 上限 1000 行控制即可，
+ * 不额外钳制（钳制值一旦猜小会把宽表导入拖成龟速，猜大则等于没钳）。
  */
 export function maxBoundParams(kind: DbKind): number | null {
   if (kind === 'mssql') return 2100;
@@ -58,7 +59,7 @@ export interface ImportSqlStatement {
 
 /**
  * 表引用（与渲染层 sql.ts 的 tableRef 语义一致）：
- * MySQL 协议族 / ClickHouse `库`.`表`；SQL Server `库`.`schema`.`表`；Oracle `owner`.`表`；
+ * MySQL 协议族 / ClickHouse `库`.`表`；SQL Server `库`.`schema`.`表`；Oracle / 达梦 `owner`.`表`；
  * PostgreSQL `"schema"."表"`；SQLite 仅表名。database 为空时退化为不带库前缀（依赖连接默认库）。
  */
 export function importTableRef(
@@ -75,7 +76,8 @@ export function importTableRef(
   if (kind === 'mssql') {
     return `${quoteIdent(kind, database)}.${quoteIdent(kind, schema || 'dbo')}.${quoteIdent(kind, table)}`;
   }
-  if (kind === 'oracle') {
+  // Oracle / 达梦：schema 即 owner，表引用 "OWNER"."表"
+  if (kind === 'oracle' || kind === 'dm') {
     return database
       ? `${quoteIdent(kind, database)}.${quoteIdent(kind, table)}`
       : quoteIdent(kind, table);
@@ -87,11 +89,11 @@ export function importTableRef(
 
 /**
  * 第 ord 个（0 起）绑定值的占位符：
- * mysql 协议族 / SQLite `?`；PostgreSQL `$n`；SQL Server `@pn`（对应 connMssql 的 input('p'+i)）；
+ * mysql 协议族 / SQLite / 达梦 `?`；PostgreSQL `$n`；SQL Server `@pn`（对应 connMssql 的 input('p'+i)）；
  * Oracle `:n`；ClickHouse `{pn:String}`（对应 connClickhouse 的 toQueryParams 映射）。
  */
 function placeholder(kind: DbKind, ord: number): string {
-  if (isMysqlFamily(kind) || kind === 'sqlite') return '?';
+  if (isMysqlFamily(kind) || kind === 'sqlite' || kind === 'dm') return '?';
   if (kind === 'postgres') return `$${ord + 1}`;
   if (kind === 'mssql') return `@p${ord}`;
   if (kind === 'oracle') return `:${ord + 1}`;
@@ -155,11 +157,14 @@ export interface ImportTransaction {
 /**
  * 按方言给出事务语句：
  * - ClickHouse 无多语句事务（MergeTree 引擎）→ 全 null，改为依赖分批写入；
- * - Oracle 事务隐式开启（BEGIN 是 PL/SQL 关键字，非 SQL 语句）→ begin 为 null，仅 COMMIT/ROLLBACK。
+ * - Oracle 事务隐式开启（BEGIN 是 PL/SQL 关键字，非 SQL 语句）→ begin 为 null，仅 COMMIT/ROLLBACK；
+ * - 达梦：默认 autoCommit 开启，但显式 START TRANSACTION 会开启真实事务直到 COMMIT/ROLLBACK
+ *   （实测回滚生效），故与 mysql 协议族同路径——**不能**沿用 Oracle 的「begin 为 null」，
+ *   那样每条语句各自提交，任一批失败时 ROLLBACK 等于空操作，truncate 模式会真丢数据。
  */
 export function importTransaction(kind: DbKind): ImportTransaction {
   if (kind === 'clickhouse') return { begin: null, commit: null, rollback: null };
-  if (isMysqlFamily(kind)) {
+  if (isMysqlFamily(kind) || kind === 'dm') {
     return { begin: 'START TRANSACTION', commit: 'COMMIT', rollback: 'ROLLBACK' };
   }
   if (kind === 'postgres' || kind === 'sqlite') {

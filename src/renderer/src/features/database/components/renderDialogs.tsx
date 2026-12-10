@@ -11,6 +11,7 @@ import { escapeSql, tableRef, quoteIdent } from './sql/sql';
 import { dbNodeId } from '../dbTree';
 import { redisArg } from '../utils/redis';
 import { loadConnection } from '../store';
+import { dbKindCapabilities } from '@shared/types';
 
 /**
  * 右键菜单 dialog 弹窗渲染：新建数据库 / 新建集合 / 新建 Key / 删除集合 / 删除索引 / 删除库 / 编辑连接。
@@ -98,16 +99,23 @@ const DIALOG_MAP: Record<string, DialogRenderer> = {
   'delete-db': ({ conn, dbName, onClose, reloadNode }) =>
     conn && dbName ? (
       <ConfirmActionModal
-        title="删除数据库"
+        title={`删除${dbKindCapabilities(conn.kind).dbNodeName}`}
         message={
           <>
-            确定删除数据库 <code>{dbName}</code> 吗？该操作不可恢复。
+            确定删除{dbKindCapabilities(conn.kind).dbNodeName} <code>{dbName}</code> 吗？该操作不可恢复。
           </>
         }
         onConfirm={async () => {
           if (conn.kind === 'mongodb') {
             const res = await window.yolen.mongoWrite(conn.id, 'dropDatabase', dbName, '', null);
             if (!res.ok) throw new Error(res.error ?? '删除数据库失败');
+          } else if (conn.kind === 'dm') {
+            // 达梦：库层节点是模式，对应 DROP SCHEMA（DROP DATABASE 是实例级操作，普通连接无权也不该做）
+            const res = await window.yolen.queryDb(
+              conn.id,
+              `DROP SCHEMA ${quoteIdent('dm', dbName)}`
+            );
+            if (!res.ok) throw new Error(res.error ?? '删除模式失败');
           } else {
             const ident = quoteIdent(conn.kind, dbName);
             // PostgreSQL：先释放该库的辅助连接（多选库后只要展开过就会占着它，

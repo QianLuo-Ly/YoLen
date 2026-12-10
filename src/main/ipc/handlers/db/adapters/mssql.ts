@@ -1,6 +1,6 @@
 import { quoteIdent } from '@shared/utils';
 import { BASE_ADAPTER, type DbMetaAdapter } from './base';
-import { buildMssqlDdl, mssqlDdlType, normalizeFieldRows } from './dialect';
+import { buildSimpleDdl, mssqlDdlType, normalizeFieldRows } from './dialect';
 
 /**
  * SQL Server 适配器：连接池固定 master，库/表列表由连接对象的驱动级方法提供，
@@ -98,7 +98,7 @@ export const mssqlAdapter: DbMetaAdapter = {
       nullable: String(r['nullable'] ?? 'YES'),
       default: r['default'] == null ? null : String(r['default'])
     }));
-    return buildMssqlDdl(columns, schema || 'dbo', table);
+    return buildSimpleDdl('mssql', columns, schema ?? '', table, { defaultOwner: 'dbo' });
   },
 
   async createDatabase(conn, name) {

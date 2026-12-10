@@ -21,7 +21,7 @@ import { useTableFilter } from '../../hooks/useTableFilter';
 import { createAndOpenApiRequest } from '@/features/api-client/index';
 import { TABLE_COMMENT_EVENT } from '@/features/types';
 import { tableNodeId } from '../../dbTree';
-import { ensureConnected, loadConnection } from '../../store';
+import { ensureConnected, isDbConnectedLocal, loadConnection, subscribeDbState } from '../../store';
 import { useQueryCancel } from '../../hooks/useQueryCancel';
 import { showToast } from '@/utils/toast';
 import { copyText } from '@/utils/clipboard';
@@ -84,7 +84,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   /** 视图根节点：F5 / 快捷键按可见性判断（保活标签页里隐藏的视图不响应） */
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  // 查询中断（可中断性由连接类型决定：SQLite 同步执行 / Redis 无单命令撤销，不展示入口）。
+  // 查询中断（可中断性由连接类型决定：Redis 无单命令撤销，不展示入口）。
+  // SQLite 的取消有副作用：终止 worker 线程后该连接失效需重连（见 useQueryCancel 注释）。
   // owner 用表视图标识：同一连接可能同时跑着 SQL 控制台的查询，取消必须对准本视图发起的那条
   const queryOwner = `table:${connectionId}:${database}:${schema}:${table}`;
   const { canCancel, cancel: cancelQuery } = useQueryCancel(
@@ -162,6 +163,17 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     };
   }, [connectionId, retryTick]);
 
+  // 连接状态感知：本连接重连成功后重新查询（与 DocCollectionView 一致）。
+  // 此前没有这条订阅：服务端重启后点「重新连接」，表视图仍显示断连前的旧数据；
+  // 首次自动连接失败、修好凭据再连时，视图会永久停在错误页（按钮还都是 disabled）。
+  useEffect(() => {
+    return subscribeDbState((changedId) => {
+      if (changedId === connectionId && isDbConnectedLocal(connectionId)) {
+        setRetryTick((t) => t + 1);
+      }
+    });
+  }, [connectionId]);
+
   // 查询表数据（连接就绪后；排序/筛选变化时重置到第一页）
   useEffect(() => {
     if (!ready) return;
@@ -186,10 +198,16 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
           )
         );
         if (cancelled) return;
+        // 被用户中断：主进程返回的 rows 为空是中断的产物，不能拿它覆盖已有数据
+        if (res.cancelled) {
+          setError(null);
+          // 禁止用「新排序/筛选 + 旧 offset」继续拼接，否则加载更多会错位
+          setHasMore(false);
+          return;
+        }
         const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
         setResult({ ...res, rows, rowCount: rows.length });
-        // 被用户中断不算失败：保留上一次的数据展示，不弹红色错误
-        setError(res.ok || res.cancelled ? null : (res.error ?? '查询失败'));
+        setError(res.ok ? null : (res.error ?? '查询失败'));
         setHasMore(res.ok && res.rows.length > TABLE_PAGE_SIZE);
         setOffset(0);
         // 排序/筛选变化后行集已变：选中索引指向的是新数据行，不清空会高亮错位、
@@ -216,6 +234,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
     table,
     schema,
     sort,
+    // 重连成功后 retryTick 递增：ready 可能一直为 true（不变），必须靠它触发重查
+    retryTick,
     tableFilter.filter,
     tableFilter.sqlOrderBy,
     query
@@ -315,10 +335,15 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         )
       );
       if (gen !== loadGenRef.current) return;
+      // 被用户中断：保留已有数据，不能用空结果集覆盖（与 loadFirstPage 同一处理）
+      if (res.cancelled) {
+        setError(null);
+        setHasMore(false);
+        return;
+      }
       const rows = res.rows.slice(0, TABLE_PAGE_SIZE);
       setResult({ ...res, rows, rowCount: rows.length });
-      // 被用户中断不算失败：保留已有数据，不弹红色错误
-      setError(res.ok || res.cancelled ? null : (res.error ?? '查询失败'));
+      setError(res.ok ? null : (res.error ?? '查询失败'));
       setHasMore(res.ok && res.rows.length > TABLE_PAGE_SIZE);
       setOffset(0);
       setSelectedRows(new Set());
@@ -652,13 +677,18 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         />
       ) : (
         !error &&
-        !connecting && (
+        !connecting &&
+        (initialLoading || refreshing ? (
           <div className="table-skeleton" aria-label="加载中">
             {Array.from({ length: 6 }).map((_, i) => (
               <div key={i} className="table-skeleton-row" style={{ width: `${92 - i * 6}%` }} />
             ))}
           </div>
-        )
+        ) : (
+          // 首屏查询被用户中断：没有可展示的数据，给可重试的中性提示，
+          // 否则 result 为 null 会让骨架一直挂着（看起来像卡死）
+          <div className="table-skeleton-hint">查询已取消，点击「刷新」重新加载</div>
+        ))
       )}
 
       {/* 加载更多：滚动到底部按需拉取下一页 */}

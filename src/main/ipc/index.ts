@@ -36,6 +36,7 @@ function collectAppInfo(): AppInfo {
   return {
     version: app.getVersion(),
     platform: process.platform,
+    arch: process.arch,
     versions: {
       electron: process.versions.electron,
       chrome: process.versions.chrome,

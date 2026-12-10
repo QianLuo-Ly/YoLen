@@ -159,6 +159,7 @@ export const DEFAULT_PORTS: Record<DbKind, number> = {
   oceanbase: dbKindMeta('oceanbase').defaultPort,
   postgres: dbKindMeta('postgres').defaultPort,
   oracle: dbKindMeta('oracle').defaultPort,
+  dm: dbKindMeta('dm').defaultPort,
   redis: dbKindMeta('redis').defaultPort,
   mongodb: dbKindMeta('mongodb').defaultPort,
   es: dbKindMeta('es').defaultPort,

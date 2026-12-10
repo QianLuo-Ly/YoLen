@@ -132,6 +132,22 @@ describe('parseConnectionString（连接串自动解析）', () => {
     const r = parseConnectionString(String.raw`jdbc:sqlite:C:\data\app.db`);
     expect(r).toMatchObject({ kind: 'sqlite', filePath: String.raw`C:\data\app.db` });
   });
+  it('达梦：jdbc:dm:// 取 host/port，模式名来自 ?schema= 或路径段', () => {
+    expect(parseConnectionString('jdbc:dm://SYSDBA:pass@127.0.0.1:5236?schema=SYSDBA')).toMatchObject({
+      kind: 'dm',
+      host: '127.0.0.1',
+      port: 5236,
+      database: 'SYSDBA',
+      user: 'SYSDBA',
+      password: 'pass'
+    });
+    expect(parseConnectionString('dm://SYSDBA:pass@10.0.0.9/YDTEST')).toMatchObject({
+      kind: 'dm',
+      host: '10.0.0.9',
+      port: 5236,
+      database: 'YDTEST'
+    });
+  });
   it('无法识别的输入返回 null', () => {
     expect(parseConnectionString('not a connection string')).toBeNull();
     expect(parseConnectionString('')).toBeNull();

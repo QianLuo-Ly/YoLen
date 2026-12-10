@@ -140,7 +140,8 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
   const kind: DbKind | undefined = conn?.kind;
   const isRelational = kind !== undefined && dbKindCapabilities(kind).canSqlConsole;
 
-  // 查询中断（可中断性由连接类型决定：SQLite 同步执行 / Redis 无单命令撤销，不展示入口）。
+  // 查询中断（可中断性由连接类型决定：Redis 无单命令撤销，不展示入口）。
+  // SQLite 的取消有副作用：终止 worker 线程后该连接失效需重连（见 useQueryCancel 注释）。
   // owner 用控制台标识：同一连接可能同时跑着多个控制台或表视图的查询，取消必须对准自己发起的那条
   const queryOwner = `console:${consoleId ?? connectionId}`;
   const { canCancel, cancel: cancelQuery } = useQueryCancel(connectionId, kind, queryOwner);
@@ -273,6 +274,10 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
       // Oracle：db 下拉即 schema（owner），用 ALTER SESSION 切换当前 schema（oracledb 单连接串行执行）
       return { sql: `ALTER SESSION SET CURRENT_SCHEMA = ${quoteIdent('oracle', db)}` };
     }
+    if (kind === 'dm') {
+      // 达梦：库下拉即模式，SET SCHEMA 切换会话当前模式（单连接串行执行，实测生效）
+      return { sql: `SET SCHEMA ${quoteIdent('dm', db)}` };
+    }
     if (kind === 'mssql') {
       // 连接池逐请求换连接，独立 USE 会丢状态：改用与语句同批发送（见 run()）
       return { sql: `USE ${quoteIdent('mssql', db)}` };
@@ -300,7 +305,10 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
       return;
     }
     // 记录本次范围，结果区据此标注「整段脚本 / 仅选中部分」
-    setLastRun({ scope: textOverride === undefined ? 'all' : 'selection', count: statements.length });
+    setLastRun({
+      scope: textOverride === undefined ? 'all' : 'selection',
+      count: statements.length
+    });
     // 新一次执行：清掉上一轮可能残留的中断标记
     consoleCancelFlags.set(consoleKey, false);
     setLoading(true);
@@ -478,7 +486,11 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
             icon={SendIcon}
             variant="accent"
             title={
-              loading ? '执行中…' : connecting ? '连接中…' : '执行全部语句（Ctrl+Enter 执行选中部分）'
+              loading
+                ? '执行中…'
+                : connecting
+                  ? '连接中…'
+                  : '执行全部语句（Ctrl+Enter 执行选中部分）'
             }
             disabled={loading || connecting || !sqlDraft.trim()}
             onClick={() => void run()}
@@ -611,7 +623,9 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
                 <div className="sql-console-note">
                   <span className="sql-result-stmt">
                     语句 {activeIdx + 1}：
-                    {activeItem.sql.length > 120 ? `${activeItem.sql.slice(0, 120)}…` : activeItem.sql}
+                    {activeItem.sql.length > 120
+                      ? `${activeItem.sql.slice(0, 120)}…`
+                      : activeItem.sql}
                   </span>
                   <br />
                   已中断执行（服务端查询已取消）
@@ -620,7 +634,9 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
                 <div className="db-error">
                   <span className="sql-result-stmt">
                     语句 {activeIdx + 1}：
-                    {activeItem.sql.length > 120 ? `${activeItem.sql.slice(0, 120)}…` : activeItem.sql}
+                    {activeItem.sql.length > 120
+                      ? `${activeItem.sql.slice(0, 120)}…`
+                      : activeItem.sql}
                   </span>
                   <br />
                   {activeItem.error}

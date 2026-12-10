@@ -237,3 +237,304 @@ describe('BASE_ADAPTER 委托与非关系型适配器', () => {
     expect(called).toBe(true);
   });
 });
+
+describe('dmAdapter（达梦：模式即库层节点）', () => {
+  it('listDatabases 首选 SYSOBJECTS：过滤系统模式、保留 SYSDBA 与自建模式', async () => {
+    const conn = fakeConn('dm', [
+      {
+        fields: ['NAME'],
+        rows: [
+          { NAME: 'SYS' },
+          { NAME: 'SYSAUDITOR' },
+          { NAME: 'SYSSSO' },
+          { NAME: 'CTISYS' },
+          { NAME: 'DMHR' },
+          { NAME: 'SYSDBA' },
+          { NAME: 'YOLEN_PROBE' }
+        ],
+        rowCount: 7
+      }
+    ]);
+    await expect(adapterFor('dm').listDatabases(conn)).resolves.toEqual([
+      'DMHR',
+      'SYSDBA',
+      'YOLEN_PROBE'
+    ]);
+  });
+
+  // 普通账号读 SYSOBJECTS 会 [-5504]：此时必须回退到 ALL_OBJECTS ∪ ALL_USERS，
+  // 否则「连上了但树加载失败」（此前就是这条把普通账号直接打死）
+  it('listDatabases 在 SYSOBJECTS 无权限时回退 ALL_OBJECTS ∪ ALL_USERS', async () => {
+    let call = 0;
+    const conn = {
+      kind: 'dm',
+      close: async () => {},
+      ping: async () => {},
+      query: async () => {
+        call += 1;
+        if (call === 1) throw new Error('[-5504] 没有[SYS.SYSOBJECTS]对象的查询权限');
+        return {
+          fields: ['NAME'],
+          rows: [{ NAME: 'SYS' }, { NAME: 'SYSDBA' }, { NAME: 'APP' }],
+          rowCount: 3
+        };
+      }
+    } as unknown as ActiveConnection;
+    await expect(adapterFor('dm').listDatabases(conn)).resolves.toEqual(['SYSDBA', 'APP']);
+    expect(call).toBe(2);
+  });
+
+  it('listTables 合并表与视图（UNION ALL 两个占位符各绑一次 owner）', async () => {
+    const conn = fakeConn('dm', [
+      {
+        fields: ['NAME'],
+        rows: [{ NAME: 'T1' }, { NAME: 'V_ORDER' }],
+        rowCount: 2
+      }
+    ]);
+    await expect(adapterFor('dm').listTables(conn, 'SYSDBA')).resolves.toEqual(['T1', 'V_ORDER']);
+  });
+
+  it('listTables 未指定模式时回退登录用户（否则 owner=\'\' 静默返回空表）', async () => {
+    const owners: unknown[][] = [];
+    const conn = {
+      kind: 'dm',
+      user: 'SYSDBA',
+      close: async () => {},
+      ping: async () => {},
+      query: async (_sql: string, params?: unknown[]) => {
+        owners.push(params ?? []);
+        return { fields: ['NAME'], rows: [{ NAME: 'T1' }], rowCount: 1 };
+      }
+    } as unknown as ActiveConnection;
+    await expect(adapterFor('dm').listTables(conn, '')).resolves.toEqual(['T1']);
+    expect(owners[0]).toEqual(['SYSDBA', 'SYSDBA']);
+  });
+
+  it('listFields 归一类型串（VARCHAR 补长度、DECIMAL 补精度标度）并标注主键序号', async () => {
+    const conn = fakeConn('dm', [
+      {
+        fields: [],
+        rows: [
+          {
+            name: 'ID',
+            base_type: 'INT',
+            len: 4,
+            prec: null,
+            scale: 0,
+            nullable: 'N',
+            col_default: null,
+            col_comment: '',
+            is_primary: 1,
+            primary_order: 1
+          },
+          {
+            name: 'NAME',
+            base_type: 'VARCHAR',
+            len: 50,
+            prec: null,
+            scale: 0,
+            nullable: 'Y',
+            col_default: null,
+            col_comment: '姓名',
+            is_primary: 0,
+            primary_order: null
+          },
+          {
+            name: 'AMOUNT',
+            base_type: 'DECIMAL',
+            len: 22,
+            prec: 18,
+            scale: 4,
+            nullable: 'Y',
+            col_default: null,
+            col_comment: '',
+            is_primary: 0,
+            primary_order: null
+          }
+        ],
+        rowCount: 3
+      },
+      // 第二次查询 = SYSCOLUMNS 自增识别（INFO2=1 的列）
+      { fields: ['COL_NAME'], rows: [{ COL_NAME: 'ID' }], rowCount: 1 }
+    ]);
+    const fields = await adapterFor('dm').listFields(conn, 'SYSDBA', 'T1');
+    expect(fields[0]).toMatchObject({
+      name: 'ID',
+      type: 'INT',
+      isPrimary: true,
+      primaryOrder: 1,
+      isAutoIncrement: true
+    });
+    expect(fields[1]).toMatchObject({
+      name: 'NAME',
+      type: 'VARCHAR(50)',
+      comment: '姓名',
+      isAutoIncrement: false
+    });
+    expect(fields[2].type).toBe('DECIMAL(18,4)');
+    expect(fields[2].isPrimary).toBe(false);
+  });
+
+  it('listFields 在 SYSCOLUMNS 无权限时静默降级（不识别自增列，其余元数据照常）', async () => {
+    let call = 0;
+    const conn = {
+      kind: 'dm',
+      close: async () => {},
+      ping: async () => {},
+      query: async () => {
+        call += 1;
+        if (call === 2) throw new Error('[-5504] 没有[SYS.SYSCOLUMNS]对象的查询权限');
+        return {
+          fields: [],
+          rows: [
+            {
+              name: 'ID',
+              base_type: 'INT',
+              len: 4,
+              prec: null,
+              scale: 0,
+              nullable: 'N',
+              col_default: null,
+              col_comment: '',
+              is_primary: 1,
+              primary_order: 1
+            }
+          ],
+          rowCount: 1
+        };
+      }
+    } as unknown as ActiveConnection;
+    const fields = await adapterFor('dm').listFields(conn, 'SYSDBA', 'T1');
+    expect(fields[0]).toMatchObject({ name: 'ID', isPrimary: true, isAutoIncrement: false });
+  });
+
+  it('getTableComment 读 ALL_TAB_COMMENTS（按位取第一个字段，DM 会把别名转大写）', async () => {
+    const conn = fakeConn('dm', [
+      { fields: ['COMMENTS'], rows: [{ COMMENTS: '探针表' }], rowCount: 1 }
+    ]);
+    await expect(adapterFor('dm').getTableComment(conn, 'SYSDBA', 'T1')).resolves.toBe('探针表');
+  });
+
+  it('createDatabase 生成 CREATE SCHEMA（达梦的「库」是模式）', async () => {
+    const calls: string[] = [];
+    const conn = {
+      kind: 'dm',
+      close: async () => {},
+      ping: async () => {},
+      query: async (sql: string) => {
+        calls.push(sql);
+        return { fields: [], rows: [], rowCount: 0 };
+      }
+    } as unknown as ActiveConnection;
+    await adapterFor('dm').createDatabase(conn, 'my_schema');
+    expect(calls[0]).toBe('CREATE SCHEMA "my_schema"');
+  });
+
+  // 单模式超过 QUERY_ROW_LIMIT 时侧栏不能静默截断（与 mysqlFamily / postgres 同一约定）
+  it('listTables 透传 truncated（超过行上限时）', async () => {
+    const conn = fakeConn('dm', [
+      { fields: ['NAME'], rows: [{ NAME: 'T1' }], rowCount: 1, hasMore: true }
+    ]);
+    await expect(adapterFor('dm').listTables(conn, 'SYSDBA')).resolves.toEqual({
+      items: ['T1'],
+      truncated: true
+    });
+  });
+
+  it('getDdl 在 DBMS_METADATA 不可用时回退到拼装版（含主键内联）', async () => {
+    const seen: string[] = [];
+    const conn = {
+      kind: 'dm',
+      close: async () => {},
+      ping: async () => {},
+      query: async (sql: string) => {
+        seen.push(sql);
+        if (sql.includes('all_views')) return { fields: ['N'], rows: [{ N: 0 }], rowCount: 1 };
+        if (sql.includes('DBMS_METADATA')) throw new Error('[-5504] 无效的包名');
+        return {
+          fields: [],
+          rows: [
+            {
+              name: 'ID',
+              base_type: 'INT',
+              len: 4,
+              prec: null,
+              scale: 0,
+              nullable: 'N',
+              col_default: null,
+              col_comment: '',
+              is_primary: 1,
+              primary_order: 1
+            }
+          ],
+          rowCount: 1
+        };
+      }
+    } as unknown as ActiveConnection;
+    const ddl = await adapterFor('dm').getDdl(conn, 'SYSDBA', 'T1');
+    expect(ddl).toContain('CREATE TABLE "SYSDBA"."T1"');
+    expect(ddl).toContain('"ID" INT PRIMARY KEY NOT NULL');
+    // 判型之后按 TABLE 取 DDL，不是一律 'TABLE'
+    expect(seen[1]).toContain('DBMS_METADATA.GET_DDL(?, ?, ?)');
+  });
+
+  it('getDdl 对视图用 VIEW 取 DDL，并补上结尾分号', async () => {
+    const params: unknown[][] = [];
+    const conn = {
+      kind: 'dm',
+      close: async () => {},
+      ping: async () => {},
+      query: async (sql: string, p?: unknown[]) => {
+        if (sql.includes('all_views') && sql.includes('COUNT')) {
+          return { fields: ['N'], rows: [{ N: 1 }], rowCount: 1 };
+        }
+        params.push(p ?? []);
+        return {
+          fields: ['DDL'],
+          // 实测 DBMS_METADATA 输出不以分号结尾
+          rows: [{ DDL: 'CREATE VIEW "SYSDBA"."V_ORDER" AS SELECT 1 X FROM dual' }],
+          rowCount: 1
+        };
+      }
+    } as unknown as ActiveConnection;
+    const ddl = await adapterFor('dm').getDdl(conn, 'SYSDBA', 'V_ORDER');
+    expect(params[0][0]).toBe('VIEW');
+    expect(ddl.endsWith(';')).toBe(true);
+  });
+
+  it('getDdl 视图取不到服务端 DDL 时用 all_views.text 拼 CREATE VIEW', async () => {
+    const conn = {
+      kind: 'dm',
+      close: async () => {},
+      ping: async () => {},
+      query: async (sql: string) => {
+        if (sql.includes('COUNT')) return { fields: ['N'], rows: [{ N: 1 }], rowCount: 1 };
+        if (sql.includes('DBMS_METADATA')) throw new Error('[-2007] 语法分析出错');
+        return {
+          fields: ['VIEW_TEXT'],
+          rows: [{ VIEW_TEXT: 'SELECT id FROM t' }],
+          rowCount: 1
+        };
+      }
+    } as unknown as ActiveConnection;
+    const ddl = await adapterFor('dm').getDdl(conn, 'SYSDBA', 'V_ORDER');
+    expect(ddl).toBe('CREATE VIEW "SYSDBA"."V_ORDER" AS\nSELECT id FROM t;');
+  });
+
+  it('getDdl 表不存在（列元数据为空）时抛错，而不是拼出空的 CREATE TABLE', async () => {
+    const conn = {
+      kind: 'dm',
+      close: async () => {},
+      ping: async () => {},
+      query: async (sql: string) => {
+        if (sql.includes('COUNT')) return { fields: ['N'], rows: [{ N: 0 }], rowCount: 1 };
+        if (sql.includes('DBMS_METADATA')) throw new Error('[-2106] 无效的表或视图名');
+        return { fields: [], rows: [], rowCount: 0 };
+      }
+    } as unknown as ActiveConnection;
+    await expect(adapterFor('dm').getDdl(conn, 'SYSDBA', 'NOPE')).rejects.toThrow(
+      '未获取到建表语句'
+    );
+  });
+});

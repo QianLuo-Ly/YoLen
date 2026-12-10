@@ -120,7 +120,9 @@ const AUTO_INC_CLAUSE: Partial<Record<DbKind, string>> = {
   mysql: 'AUTO_INCREMENT',
   mariadb: 'AUTO_INCREMENT',
   postgres: 'GENERATED ALWAYS AS IDENTITY',
-  mssql: 'IDENTITY(1,1)'
+  mssql: 'IDENTITY(1,1)',
+  // 达梦的 IDENTITY 是列属性（IDENTITY(种子,增量)），写法与 SQL Server 同形
+  dm: 'IDENTITY(1,1)'
 };
 
 const DEFAULT_TYPE: Record<string, string> = {
@@ -130,6 +132,7 @@ const DEFAULT_TYPE: Record<string, string> = {
   doris: 'VARCHAR(255)',
   postgres: 'TEXT',
   oracle: 'VARCHAR2(255)',
+  dm: 'VARCHAR(255)',
   mssql: 'NVARCHAR(255)',
   clickhouse: 'String'
 };

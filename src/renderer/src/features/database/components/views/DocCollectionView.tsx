@@ -81,9 +81,22 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
   // 连接状态感知：本连接重连成功后自动重新查询（detail 为变化的连接 id，只响应本连接）
   useEffect(() => {
     return subscribeDbState((changedId) => {
-      if (changedId === connectionId && isDbConnectedLocal(connectionId)) reload();
+      if (changedId === connectionId && isDbConnectedLocal(connectionId)) {
+        // 重查会换掉整个行集：选中是按行号记的，不清空会指向别的文档
+        setSelectedRows(new Set());
+        reload();
+      }
     });
   }, [connectionId, reload]);
+
+  // 查询条件变化 → 行集换内容：行号不再对应原文档，必须先清空选中，
+  // 否则「勾选第 1 行 → 改过滤回车 → 点删除」会删掉新结果里同索引的另一条文档。
+  // 用 render 期间调整状态的官方模式（effect 内同步 setState 会触发级联渲染，被规则拦下）
+  const [prevDsl, setPrevDsl] = useState(dsl);
+  if (prevDsl !== dsl) {
+    setPrevDsl(dsl);
+    setSelectedRows(new Set());
+  }
 
   const toggleRow = useCallback((rowIndex: number) => {
     setSelectedRows((prev) => {

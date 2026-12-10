@@ -33,6 +33,21 @@ export function friendlyDbError(error: unknown, kind: DbKind): string {
       return `${msg}（请确认使用 InfluxDB HTTP API 端口，默认 8086；仅支持 InfluxDB 2.x）`;
     }
   }
+  // 达梦：错误码以 [-nnnn] 前缀返回，且认证失败文案是中文——通用分支的
+  // "access denied / authentication failed" 正则一个都匹配不上，必须在通用认证判断**之前**特化
+  if (kind === 'dm') {
+    if (/\[-2501\]|用户名或密码错误/.test(msg)) {
+      return '认证失败：用户名或密码错误（默认管理员为 SYSDBA，密码是安装达梦时设置的口令）';
+    }
+    // 自增列被手动赋值：DM 要求先 SET IDENTITY_INSERT ON，UI 新增行时应留空该列。
+    // 非 DBA 账号读不到 SYSCOLUMNS，无法在字段列表里标注自增列，这条提示是唯一指引
+    if (/\[-2723\]/.test(msg)) {
+      return '新增失败：该列为自增列，不能手动赋值（达梦需 SET IDENTITY_INSERT ON 才允许显式写入）。请清空该列后重试';
+    }
+    if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|\[6001\]|socket hang up|timed out/i.test(msg)) {
+      return `${msg}（请确认达梦实例已启动、端口为默认 5236；[-6001]/[6001] 网络通信异常通常是服务未起或端口不对）`;
+    }
+  }
   // security_exception / not authorized：Elasticsearch 认证失败时错误 message 即 error.type（如 security_exception）
   // access denied：MySQL 协议族（mysql2 / TiDB / OceanBase）真实报错为
   // "Access denied for user 'x'@'y'"，不含 "authentication failed"，漏了这个词会退化成英文原文

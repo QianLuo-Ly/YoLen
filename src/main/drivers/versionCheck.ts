@@ -1,6 +1,5 @@
 import { loadSemver } from '../semver';
 
-
 /**
  * 判断驱动是否有范围内可更新版本（纯函数，独立文件便于单测——
  * install.ts 顶层 import electron 不可直测）。

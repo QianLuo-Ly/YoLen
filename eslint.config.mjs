@@ -24,6 +24,16 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
 
+  // electron-builder 钩子（scripts/*.cjs）：由 electron-builder 以 CommonJS require 加载，
+  // 不能用 ESM，故放行 require。必须排在 recommended 之后，否则规则被重新开启。
+  {
+    files: ['scripts/**/*.cjs'],
+    languageOptions: { globals: globals.node },
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off'
+    }
+  },
+
   // 安全专项（eslint-plugin-security，选择性开启避免误报）：
   // - detect-eval-with-expression：eval 注入
   // - detect-bidi-characters：双向文本溢出字符（CVE-2021-42574 类）

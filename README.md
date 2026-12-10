@@ -2,13 +2,13 @@
 
 把终端、数据库客户端、API 调试工具整合进一个桌面应用，**少装软件**、减少开发过程中频繁切换软件。
 
-> **当前状态（v1.10.1）** —— 终端 / 数据库 / API 客户端 / 消息队列 / 设置五个模块可用，
+> **当前状态（v1.10.2）** —— 终端 / 数据库 / API 客户端 / 消息队列 / 设置五个模块可用，
 > 驱动运行时按需下载；跨模块联动已打通两条闭环：**终端日志 → 复现 API 请求**、
 > **日志行定位值 → SQL 控制台预填**。K8s 模块代码完整保留，但已从界面隐藏（使用率低）。
 
 ## 界面预览
 
-| 终端（SSH + SFTP） | 数据库（14 类型） |
+| 终端（SSH + SFTP） | 数据库（15 类型） |
 |---|---|
 | ![终端](docs/screenshots/SSH.png) | ![数据库](docs/screenshots/DataSources.png) |
 
@@ -57,7 +57,7 @@ npm run dev        # 启动开发模式（热更新）
 | 模块 | 能力 |
 |---|---|
 | **终端** | SSH 交互终端（xterm.js + ssh2）、多会话标签页、SFTP 文件管理（上传/下载/编辑/拖拽）、服务器监控、TOFU 主机指纹校验、跳板机、`-L`/`-R`/`-D` 端口转发、断线指数退避自动重连、日志解析 → 复现 API 请求 |
-| **数据库** | **14 类型**：MySQL / MariaDB / Doris / TiDB / OceanBase / PostgreSQL / Oracle / SQL Server / ClickHouse / SQLite / Redis / MongoDB / Elasticsearch / InfluxDB（Flux）；树形浏览、SQL / Flux 控制台（可中断长查询）、表数据编辑、Redis / Mongo / ES / 时序测量视图、DDL、建库、导出 CSV/SQL/JSON、CSV·Excel 导入、表数据转 API、**经 SSH 隧道连内网库** |
+| **数据库** | **15 类型**：MySQL / MariaDB / Doris / TiDB / OceanBase / PostgreSQL / Oracle / 达梦 DM8（Beta）/ SQL Server / ClickHouse / SQLite / Redis / MongoDB / Elasticsearch / InfluxDB（Flux）；树形浏览、SQL / Flux 控制台（可中断长查询）、表数据编辑、Redis / Mongo / ES / 时序测量视图、DDL、建库、导出 CSV/SQL/JSON、CSV·Excel 导入、表数据转 API、**经 SSH 隧道连内网库** |
 | **API 客户端** | HTTP / WebSocket / SSE / Socket.IO / GraphQL、Cookie 自动管理、前置后置脚本（沙箱执行）、变量提取、OpenAPI 导入、断言、压测、代码生成、历史与集合、curl 导入导出 |
 | **消息队列** | RabbitMQ / Kafka / ActiveMQ / RocketMQ（5.x gRPC Proxy）连接与收发、交换机/队列/绑定管理（RabbitMQ）、消费预览、Kafka 消费组与位点管理、RocketMQ ACL · gRPC SSL · SSH 隧道 · 延迟消息与 Tag |
 | **设置** | 外观（浅/深/跟随系统）、字体、HTTP 代理（主进程统一出网）、**驱动管理**（安装状态与范围内新版本、单个/批量更新、官方源与国内镜像切换）、配置导出导入（含 Postman、ssh_config 导入）、关于、更新日志 |

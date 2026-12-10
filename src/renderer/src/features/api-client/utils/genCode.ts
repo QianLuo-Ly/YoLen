@@ -17,14 +17,23 @@ function shellQuote(s: string): string {
   return `'${s.replace(/'/g, "'\\''")}'`;
 }
 
-/** JS 单引号字符串转义：\ → \\、' → \'、换行 → \n（fetch 代码用） */
+/** JS 单引号字符串转义：\ → \\、' → \'、换行 → \n、回车 → \r（fetch 代码用）
+ *  \r 必须处理：Windows 换行（CRLF）的 Body 粘进来时，裸 CR 会让生成的代码语法错误 */
 function jsQuote(s: string): string {
-  return `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n')}'`;
+  return `'${s
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')}'`;
 }
 
-/** Python 双引号字符串转义：\ → \\、" → \"、换行 → \n（requests 代码用） */
+/** Python 双引号字符串转义：\ → \\、" → \"、换行 → \n、回车 → \r（requests 代码用） */
 function pyQuote(s: string): string {
-  return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`;
+  return `"${s
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')}"`;
 }
 
 /** 生成 curl 命令（shell 单引号包裹，URL/header/body 内部单引号统一转义） */

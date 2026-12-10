@@ -15,7 +15,6 @@ import { SettingKeys } from '@shared/types/settings';
 import type { DriverSpec } from './registry';
 import { OFFICIAL_REGISTRY, registryUrlOf } from '@shared/driverRegistry';
 
-
 /**
  * 职责：驱动官方下载 / 安装器。递归安装官方包及其 dependencies 到
  *       userData/drivers/node_modules/，运行时经 createRequire / dynamic import 加载。
@@ -116,6 +115,17 @@ function driversDir(): string {
 
 function nodeModulesDir(): string {
   return join(driversDir(), 'node_modules');
+}
+
+/**
+ * 驱动 node_modules 目录（绝对路径）。
+ *
+ * 供 **worker 线程** 使用：worker 不是 Electron 的主进程/渲染进程，
+ * 里面 `require('electron')` 拿到的是可执行文件路径字符串，`app.getPath()` 直接抛错。
+ * 所以驱动目录必须由主线程算好、经 workerData 传进去。
+ */
+export function driversNodeModulesDir(): string {
+  return nodeModulesDir();
 }
 
 /** 已安装的官方包名 → 版本（会话内缓存，避免重复读盘） */
@@ -252,10 +262,26 @@ async function installOne(packument: NpmPackument, meta: NpmVersionMeta): Promis
   const tar = lazyRequire<typeof import('tar')>('tar');
   const tmpFile = join(tmpdir(), `yolen-driver-${randomBytes(8).toString('hex')}.tgz`);
   await writeFile(tmpFile, buffer);
+  // 旧目录先改名备份、新目录就位后再删备份：任何一步失败都能把旧版本换回去。
+  // 此前是先 rm(target) 再 rename(staging)——Windows 上目标里的 .node 被占用时
+  // rm 可能删掉一半才抛 EPERM，旧驱动残缺、新版又没就位（「旧版本保持完好」的承诺因此失效）。
+  const backup = `${target}.old-${randomBytes(4).toString('hex')}`;
+  let movedOld = false;
   try {
     await tar.x({ file: tmpFile, cwd: staging, strip: 1 });
-    await rm(target, { recursive: true, force: true });
-    await rename(staging, target);
+    if (existsSync(target)) {
+      await rename(target, backup);
+      movedOld = true;
+    }
+    try {
+      await rename(staging, target);
+    } catch (error) {
+      // 新目录未就位：把旧目录换回原位，避免留下「驱动目录不存在」的中间态
+      if (movedOld) await rename(backup, target).catch(() => undefined);
+      throw error;
+    }
+    // 新版本已生效，删除备份（失败仅残留备份目录，不影响本次安装）
+    if (movedOld) await rm(backup, { recursive: true, force: true }).catch(() => undefined);
   } catch (error) {
     await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     throw error;
@@ -325,7 +351,18 @@ async function installTree(
   if (ancestors.has(name)) return;
   assertPackageName(name);
   const inflight = installing.get(name);
-  if (inflight) return inflight;
+  if (inflight) {
+    // 同包已有安装在进行，不能无条件复用：
+    // - force（用户点「更新驱动」）若搭上普通 ensureDriver 的便车，会返回 ok 但版本没变；
+    // - 两个父包对同一依赖要求不同 range 时，首个任务装的版本可能不满足本次 range。
+    // 等它结算后再按本次参数判断一次（此时 installing 已清空，递归会真正执行安装）。
+    await inflight.catch(() => undefined);
+    const current = installedVersionOf(name);
+    if (force || current === null || !loadSemver().satisfies(current, range)) {
+      return installTree(name, range, optional, ancestors, force, registry);
+    }
+    return;
+  }
   const childAncestors = new Set(ancestors);
   childAncestors.add(name);
   const task = (async () => {

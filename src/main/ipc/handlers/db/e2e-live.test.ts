@@ -54,6 +54,14 @@ import { createInfluxConnection } from './connInflux';
 import { createEsConnection } from './connEs';
 import { createMssqlConnection } from './connMssql';
 import { createOracleConnection } from './connOracle';
+import { createDmConnection } from './connDm';
+import {
+  buildDeleteAllStatement,
+  buildImportStatements,
+  importTableRef,
+  importTransaction,
+  supportsMultiRowInsert
+} from './importSql';
 
 const pgConfig = (over: Partial<DbConnectionConfig> = {}): DbConnectionConfig =>
   ({
@@ -699,4 +707,155 @@ describe.skipIf(!want('oracle'))('Oracle 真实例', () => {
 
 afterAll(() => {
   if (driverRoot) fs.rmSync(driverRoot, { recursive: true, force: true });
+});
+
+describe.skipIf(!want('dm'))('达梦 DM8 真实例', () => {
+  const dmConfig = (over: Partial<DbConnectionConfig> = {}): DbConnectionConfig =>
+    ({
+      id: 'e2e-dm',
+      kind: 'dm',
+      name: 'e2e-dm',
+      host: process.env.E2E_DM_HOST ?? '127.0.0.1',
+      port: Number(process.env.E2E_DM_PORT ?? 5236),
+      user: process.env.E2E_DM_USER ?? 'SYSDBA',
+      password: process.env.E2E_DM_PASS ?? '',
+      databases: [],
+      ...over
+    }) as DbConnectionConfig;
+
+  it('建连 ping / 模式列表 / 建模式建表 / 参数化读写 / CLOB·BLOB / 元数据 / 事务', async () => {
+    const conn = await createDmConnection(dmConfig());
+    const adapter = adapterFor('dm');
+    try {
+      await conn.ping!();
+
+      // 模式列表（系统模式已过滤，SYSDBA 保留）
+      const schemas = await adapter.listDatabases(conn);
+      expect(schemas.map((s) => s.toUpperCase())).toContain('SYSDBA');
+
+      // 建模式（达梦的「库」= 模式）→ 建表 → 多行插入
+      await conn.query!('DROP SCHEMA "E2E_DM" CASCADE').catch(() => undefined);
+      await adapter.createDatabase(conn, 'E2E_DM');
+      // 建完必须能在模式列表里看到（ALL_USERS 查不到 CREATE SCHEMA 建的库，故清单源必须是 SYSOBJECTS）
+      await expect(adapter.listDatabases(conn)).resolves.toContain('E2E_DM');
+      await conn.query!(
+        `CREATE TABLE "E2E_DM"."E2E_T" (
+           id INT NOT NULL,
+           name VARCHAR(50),
+           amount DECIMAL(18,4),
+           created TIMESTAMP,
+           note CLOB,
+           raw BLOB,
+           CONSTRAINT "E2E_T_PK" PRIMARY KEY(id))`
+      );
+      await conn.query!("COMMENT ON TABLE \"E2E_DM\".\"E2E_T\" IS 'e2e 表'");
+      // 逐行参数化插入（与导入路径一致：? 位置绑定）
+      await conn.query!(
+        'INSERT INTO "E2E_DM"."E2E_T" (id, name, amount, created, note, raw) VALUES (?,?,?,?,?,?)',
+        [1, '张三😀', 1234.5678, '2026-12-10 10:00:00', '一段中文备注很长的字段', Buffer.from('blob-data')]
+      );
+      await conn.query!(
+        'INSERT INTO "E2E_DM"."E2E_T" (id, name, amount, created, note, raw) VALUES (?,?,?,?,?,?)',
+        [2, '李四', 0.5, '2026-12-11 11:30:00', null, null]
+      );
+
+      // 参数化查询 + 列名（DM 未加引号返回大写）+ CLOB/BLOB 必须已是可序列化类型
+      const res = await conn.query!(
+        'SELECT id, name, amount, created, note, raw FROM "E2E_DM"."E2E_T" WHERE id = ?',
+        [1]
+      );
+      expect(res.rowCount).toBe(1);
+      expect(res.rows[0]!['NAME']).toBe('张三😀');
+      expect(res.rows[0]!['NOTE']).toBe('一段中文备注很长的字段');
+      // 日期按服务器原样字符串返回（不能是 Date.toISOString 的 UTC 形态：会差 8 小时且形状不认识）
+      expect(String(res.rows[0]!['CREATED'])).toMatch(/^2026-12-10/);
+      expect(String(res.rows[0]!['CREATED'])).not.toContain('T');
+      expect(String(res.rows[0]!['RAW'])).toContain('0x'); // Buffer → hex 字符串（sanitize）
+      // 结果整体必须是纯 JSON 安全结构（LOB 句柄会造成循环引用，这里直接卡死）
+      expect(() => JSON.stringify(res.rows)).not.toThrow();
+
+      // DML 行数
+      const upd = await conn.query!('UPDATE "E2E_DM"."E2E_T" SET name = ? WHERE id = ?', ['李四', 1]);
+      expect(upd.rowCount).toBe(1);
+
+      // 元数据：表 / 字段类型 / 注释 / DDL
+      const tables = await adapter.listTables(conn, 'E2E_DM');
+      expect(
+        (Array.isArray(tables) ? tables : tables.items).map((t) => String(t).toUpperCase())
+      ).toContain('E2E_T');
+      const fields = await adapter.listFields(conn, 'E2E_DM', 'E2E_T');
+      const byName = new Map(fields.map((f) => [f.name.toUpperCase(), f]));
+      expect(byName.get('NAME')!.type).toBe('VARCHAR(50)');
+      expect(byName.get('AMOUNT')!.type).toBe('DECIMAL(18,4)');
+      expect(byName.get('ID')!.isPrimary).toBe(true);
+      await expect(adapter.getTableComment(conn, 'E2E_DM', 'E2E_T')).resolves.toBe('e2e 表');
+      await expect(adapter.getDdl(conn, 'E2E_DM', 'E2E_T')).resolves.toContain('CREATE TABLE');
+
+      // 自增列识别：SYSCOLUMNS.INFO2=1（ALL_TAB_COLUMNS 没有 identity 标记）。
+      // DBA 账号（E2E 用 SYSDBA）必须识别出来，新增行才会自动跳过该列——否则用户填了必撞 [-2723]
+      await conn.query!(
+        'CREATE TABLE "E2E_DM"."E2E_IDENT" (id INT IDENTITY(1,1) PRIMARY KEY, name VARCHAR(50))'
+      );
+      const identFields = await adapter.listFields(conn, 'E2E_DM', 'E2E_IDENT');
+      const identById = new Map(identFields.map((f) => [f.name.toUpperCase(), f]));
+      expect(identById.get('ID')!.isAutoIncrement).toBe(true);
+      expect(identById.get('NAME')!.isAutoIncrement).toBe(false);
+      // 不写自增列 → 服务端生成；写入后行数 1
+      await conn.query!('INSERT INTO "E2E_DM"."E2E_IDENT" (name) VALUES (?)', ['x']);
+      const identRows = await conn.query!('SELECT id FROM "E2E_DM"."E2E_IDENT"');
+      expect(identRows.rowCount).toBe(1);
+
+      // 多语句一次下发：结果落在 implicitResults，取最后一组（控制台按分号逐条下发，这里是兜底路径）
+      const multi = await conn.query!('SELECT 1 AS a FROM dual; SELECT 2 AS b FROM dual');
+      expect(multi.fields).toEqual(['B']);
+      expect(multi.rows[0]!['B']).toBe(2);
+
+      // 事务：显式 START TRANSACTION 后回滚，行数应还原（导入事务语义依赖此行为）
+      await conn.query!('START TRANSACTION');
+      await conn.query!('INSERT INTO "E2E_DM"."E2E_T" (id, name) VALUES (?,?)', [99, 'txn']);
+      await conn.query!('ROLLBACK');
+      const afterRollback = await conn.query!('SELECT COUNT(*) AS c FROM "E2E_DM"."E2E_T" WHERE id = 99');
+      expect(Number(Object.values(afterRollback.rows[0]!)[0])).toBe(0);
+
+      // 分页方言（表数据视图用）
+      const page = await conn.query!('SELECT id FROM "E2E_DM"."E2E_T" ORDER BY id LIMIT 1 OFFSET 0');
+      expect(page.rowCount).toBe(1);
+
+      // 导入链路（DB_IMPORT_ROWS 的执行语义）：方言语句由 importSql 生成，这里按 handler 的顺序下发，
+      // 验证「truncate + 分批多行 INSERT + 失败回滚」在达梦上真的成立（autoCommit 默认开的陷阱就在这）
+      const ref = importTableRef('dm', 'E2E_DM', '', 'E2E_T');
+      const txn = importTransaction('dm');
+      expect(txn.begin).toBe('START TRANSACTION');
+      await conn.query!(buildDeleteAllStatement('dm', ref));
+      await conn.query!(txn.begin!);
+      const batches = buildImportStatements(
+        'dm',
+        ref,
+        // 列名用 listFields 返回的原样（DM 未加引号建的表一律大写），引号包裹后才是同一个对象；
+        // 若按用户手写的小写 'id' 走，会「无效的列名」——这条断言同时也锁住了这个坑
+        ['ID', 'NAME'],
+        [
+          ['11', 'a'],
+          ['12', 'b']
+        ],
+        supportsMultiRowInsert('dm')
+      );
+      for (const stmt of batches) await conn.query!(stmt.sql, stmt.params);
+      await conn.query!(txn.commit!);
+      const imported = await conn.query!('SELECT COUNT(*) AS c FROM "E2E_DM"."E2E_T"');
+      expect(Number(Object.values(imported.rows[0]!)[0])).toBe(2);
+      // 失败回滚：第二批故意违反主键唯一约束 → ROLLBACK 后库里仍是提交前的 2 行
+      await conn.query!(txn.begin!);
+      await conn.query!('INSERT INTO "E2E_DM"."E2E_T" (id, name) VALUES (?,?)', [21, 'ok']);
+      await expect(
+        conn.query!('INSERT INTO "E2E_DM"."E2E_T" (id, name) VALUES (?,?)', [21, 'dup'])
+      ).rejects.toThrow();
+      await conn.query!(txn.rollback!);
+      const afterFail = await conn.query!('SELECT COUNT(*) AS c FROM "E2E_DM"."E2E_T"');
+      expect(Number(Object.values(afterFail.rows[0]!)[0])).toBe(2);
+    } finally {
+      await conn.query!('DROP SCHEMA "E2E_DM" CASCADE').catch(() => undefined);
+      await conn.close();
+    }
+  }, 60_000);
 });

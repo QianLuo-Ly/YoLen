@@ -17,7 +17,9 @@ const KIND_GROUP_ORDER = ['关系型', '非关系型', '分析型', '时序型']
  */
 const BETA_KINDS: Partial<Record<DbKind, string>> = {
   tidb: 'Beta',
-  oceanbase: 'Beta'
+  oceanbase: 'Beta',
+  // 达梦：连接/元数据/读写/导入已对真实例验证，尚缺取消与 SSL 两条通道（驱动能力上限）
+  dm: 'Beta'
 };
 
 /**
@@ -29,6 +31,8 @@ const KIND_GROUP_LABEL: Record<DbKind, (typeof KIND_GROUP_ORDER)[number]> = {
   mariadb: '关系型',
   postgres: '关系型',
   oracle: '关系型',
+  // 达梦 DM8：国产关系型（Oracle 语法族），已对真实例验证连接/元数据/读写
+  dm: '关系型',
   mssql: '关系型',
   sqlite: '关系型',
   // TiDB（HTAP）/ OceanBase（OLTP）主用途仍是事务型，与 Doris/ClickHouse 的纯分析定位不同

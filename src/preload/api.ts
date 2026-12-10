@@ -117,6 +117,7 @@ function invoke<T>(channel: IpcChannelName, ...args: unknown[]): Promise<T> {
 
 export const api = {
   platform: process.platform,
+  arch: process.arch,
   versions: {
     electron: process.versions.electron,
     chrome: process.versions.chrome,

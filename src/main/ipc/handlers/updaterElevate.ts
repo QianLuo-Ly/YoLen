@@ -78,7 +78,6 @@ export function buildElevatedLaunchScript(exePath: string, args: readonly string
   return Buffer.from(script, 'utf16le').toString('base64');
 }
 
-
 export interface ElevatedLaunchResult {
   ok: boolean;
   /** 用户在 UAC 对话框点了「否」（区别于环境不支持提权） */

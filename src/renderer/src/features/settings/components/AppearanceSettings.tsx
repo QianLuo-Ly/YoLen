@@ -244,9 +244,7 @@ export function AppearanceSettings() {
                 />
               </div>
               {/* 用真实字号变量渲染，改字号即时可见 */}
-              <div className="font-sample font-sample--ui">
-                连接 · 查询 · 设置 · 消息队列
-              </div>
+              <div className="font-sample font-sample--ui">连接 · 查询 · 设置 · 消息队列</div>
             </div>
 
             <div className="font-group">

@@ -57,7 +57,7 @@ DB / MQ / K8s 驱动运行时直装不进安装包；SQL 查询上限 1000 行�
 | 模块 | 已实现 | 后续候选 |
 |---|---|---|
 | **终端** | SSH 终端（xterm.js + ssh2）、多会话标签页、SFTP 全操作、服务器监控、TOFU 指纹校验、跳板机、`-L`/`-R`/`-D` 端口转发、断线指数退避重连、日志解析 → 复现 API | 本地 shell（node-pty，已评估不计划）、会话分屏 |
-| **数据库** | **14 类型**：MySQL / MariaDB / Doris / TiDB / OceanBase / PostgreSQL / Oracle / SQL Server / ClickHouse / SQLite / Redis / MongoDB / ES / InfluxDB；树形浏览、SQL / Flux 控制台（可中断）、表数据编辑、Redis·Mongo·ES·时序测量视图、DDL、建库、导出 CSV/SQL/JSON、CSV·Excel 导入、表转 API、**经 SSH 隧道连内网库** | ER 图、执行计划可视化、数据对比/同步 |
+| **数据库** | **15 类型**：MySQL / MariaDB / Doris / TiDB / OceanBase / PostgreSQL / Oracle / 达梦 DM8（Beta）/ SQL Server / ClickHouse / SQLite / Redis / MongoDB / ES / InfluxDB；树形浏览、SQL / Flux 控制台（可中断）、表数据编辑、Redis·Mongo·ES·时序测量视图、DDL、建库、导出 CSV/SQL/JSON、CSV·Excel 导入、表转 API、**经 SSH 隧道连内网库** | ER 图、执行计划可视化、数据对比/同步 |
 | **API 客户端** | HTTP / WS / SSE / Socket.IO / GraphQL、Cookie 自动管理、前后置脚本（沙箱）、变量提取、OpenAPI 导入、断言、压测、代码生成、历史与集合、curl 导入导出、配置迁移 | 集合共享/团队协作、接口文档导出、Mock server |
 | **消息队列** | RabbitMQ / Kafka / ActiveMQ / RocketMQ 5.x（gRPC Proxy）连接与收发、交换机/队列/绑定管理（RabbitMQ）、消费预览、Kafka 消费组与位点管理、RocketMQ ACL · gRPC SSL · SSH 隧道 · 延迟消息与 Tag | 死信队列、重试、堆积/吞吐监控指标与 schema registry、Pulsar（官方客户端为 C++ 原生绑定，非纯 JS，需单独评估） |
 | **设置** | 外观（浅/深/跟随）、字体、HTTP 代理（主进程统一出网）、驱动管理（安装状态与范围内新版本、单个/批量更新、官方源与国内镜像切换）、配置导出导入、关于、更新日志 | 快捷键中心、统一配置中心入口 |

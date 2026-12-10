@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildMssqlDdl,
-  buildOracleDdl,
-  buildPgsqlDdl,
+  buildSimpleDdl,
   mssqlDdlType,
   normalizeFieldRows,
   pgColumnType
@@ -54,68 +52,61 @@ describe('mssqlDdlType', () => {
   });
 });
 
-describe('buildPgsqlDdl', () => {
-  it('拼装含 NOT NULL / DEFAULT 的建表语句', () => {
-    const sql = buildPgsqlDdl(
-      [
-        { name: 'id', type: 'bigint', nullable: 'NO', default: null },
-        { name: 'name', type: 'varchar(50)', nullable: 'YES', default: "'guest'" },
-        { name: 'created_at', type: 'timestamptz', nullable: 'NO', default: 'now()' }
-      ],
-      'public',
-      'users'
-    );
+describe('buildSimpleDdl（PG / MSSQL / Oracle / 达梦 共用同一实现）', () => {
+  it('PG：NOT NULL 标记为 NO，DEFAULT 与 NOT NULL 顺序保持不变', () => {
+    const sql = buildSimpleDdl('postgres', [
+      { name: 'id', type: 'bigint', nullable: 'NO', default: null },
+      { name: 'name', type: 'varchar(50)', nullable: 'YES', default: "'guest'" },
+      { name: 'created_at', type: 'timestamptz', nullable: 'NO', default: 'now()' }
+    ], 'public', 'users');
     expect(sql).toBe(
       `CREATE TABLE "public"."users" (\n  "id" bigint NOT NULL,\n  "name" varchar(50) DEFAULT 'guest',\n  "created_at" timestamptz DEFAULT now() NOT NULL\n);`
     );
   });
-  it('schema 缺省回退 public', () => {
-    const sql = buildPgsqlDdl(
+
+  it('PG：owner 缺省时回退 defaultOwner=public', () => {
+    const sql = buildSimpleDdl(
+      'postgres',
       [{ name: 'id', type: 'int', nullable: 'NO', default: null }],
       '',
-      't'
+      't',
+      { defaultOwner: 'public' }
     );
     expect(sql).toContain('"public"."t"');
   });
+
   it('列名含双引号时正确转义', () => {
-    const sql = buildPgsqlDdl(
-      [{ name: 'we"ird', type: 'text', nullable: 'YES', default: null }],
-      'public',
-      't'
-    );
+    const sql = buildSimpleDdl('postgres', [{ name: 'we"ird', type: 'text', nullable: 'YES', default: null }], 'public', 't');
     expect(sql).toContain('"we""ird"');
   });
-});
 
-describe('buildMssqlDdl', () => {
-  it('schema 缺省回退 dbo，且带 [ ] 引用', () => {
-    const sql = buildMssqlDdl(
-      [
-        { name: 'id', type: 'int', nullable: 'NO', default: null },
-        { name: 'note', type: 'nvarchar(max)', nullable: 'YES', default: null }
-      ],
-      '',
-      'orders'
-    );
+  it('MSSQL：方括号引用，owner 缺省时回退 defaultOwner=dbo', () => {
+    const sql = buildSimpleDdl('mssql', [
+      { name: 'id', type: 'int', nullable: 'NO', default: null },
+      { name: 'note', type: 'nvarchar(max)', nullable: 'YES', default: null }
+    ], '', 'orders', { defaultOwner: 'dbo' });
     expect(sql).toBe(
       `CREATE TABLE [dbo].[orders] (\n  [id] int NOT NULL,\n  [note] nvarchar(max)\n);`
     );
   });
-});
 
-describe('buildOracleDdl', () => {
-  it('主键列内联 PRIMARY KEY，N 空标记 NOT NULL，owner 即 schema（引用保留原样大小写）', () => {
-    const sql = buildOracleDdl(
-      [
-        { name: 'id', type: 'NUMBER(10)', nullable: 'N', default: null },
-        { name: 'name', type: 'VARCHAR2(50)', nullable: 'Y', default: "'x'" }
-      ],
-      new Set(['id']),
-      'SYSTEM',
-      'users'
-    );
+  it('Oracle：非空标记为 N，主键列内联 PRIMARY KEY（在 DEFAULT 之前）', () => {
+    const sql = buildSimpleDdl('oracle', [
+      { name: 'id', type: 'NUMBER(10)', nullable: 'N', default: null },
+      { name: 'name', type: 'VARCHAR2(50)', nullable: 'Y', default: "'x'" }
+    ], 'SYSTEM', 'users', { notNullFlag: 'N', pkCols: new Set(['id']) });
     expect(sql).toBe(
       `CREATE TABLE "SYSTEM"."users" (\n  "id" NUMBER(10) PRIMARY KEY NOT NULL,\n  "name" VARCHAR2(50) DEFAULT 'x'\n);`
+    );
+  });
+
+  it('达梦：非空标记为 N，双引号引用（大小写敏感）', () => {
+    const sql = buildSimpleDdl('dm', [
+      { name: 'ID', type: 'INT', nullable: 'N', default: null },
+      { name: 'NAME', type: 'VARCHAR(50)', nullable: 'Y', default: "'x'" }
+    ], 'SYSDBA', 'T1', { notNullFlag: 'N', pkCols: new Set(['ID']) });
+    expect(sql).toBe(
+      `CREATE TABLE "SYSDBA"."T1" (\n  "ID" INT PRIMARY KEY NOT NULL,\n  "NAME" VARCHAR(50) DEFAULT 'x'\n);`
     );
   });
 });

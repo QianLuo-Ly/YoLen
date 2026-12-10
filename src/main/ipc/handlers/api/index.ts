@@ -224,6 +224,9 @@ async function fetchFollowingRedirects(
 
   const location = response.headers.get('location');
   if (!location) return { response, redirectCount };
+  // 中间 3xx 的响应体不会被任何人消费：redirect:'manual' 下 undici 不会自动 drain，
+  // 不 cancel 就只能等 GC 回收连接。反复命中 302 的接口会攒住连接池 socket。
+  await response.body?.cancel().catch(() => undefined);
   if (redirectCount >= MAX_REDIRECTS) {
     throw new Error(`重定向次数超过上限（${MAX_REDIRECTS} 跳），已停止跟随`);
   }

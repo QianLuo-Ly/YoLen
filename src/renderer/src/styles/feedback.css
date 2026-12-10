@@ -1,5 +1,16 @@
 /* ===== 表格加载骨架屏 ===== */
 
+/* 首屏查询被用户中断：无数据可展示时的中性提示（否则骨架会一直挂着像卡死） */
+.table-skeleton-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 120px;
+  color: var(--fg-dim);
+  font-size: 13px;
+}
+
 .table-skeleton {
   display: flex;
   flex-direction: column;

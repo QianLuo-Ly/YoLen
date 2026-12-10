@@ -26,6 +26,9 @@ const SCHEME_RE: Array<[RegExp, DbKind]> = [
   // OceanBase 官方 JDBC 前缀（MySQL 模式，默认 2881）
   [/^jdbc:oceanbase:\/\//i, 'oceanbase'],
   [/^jdbc:postgres(?:ql)?:\/\//i, 'postgres'],
+  // 达梦官方 JDBC 为 jdbc:dm://host:5236?schema=SYSDBA；自定义 dm:// 同形（模式名也可写在路径段）
+  [/^jdbc:dm:\/\//i, 'dm'],
+  [/^dm:\/\//i, 'dm'],
   [/^rediss?:\/\//i, 'redis'],
   [/^mongodb(?:\+srv)?:\/\//i, 'mongodb'],
   // ClickHouse 官方 JS 客户端走 HTTP 接口（8123）；原生 clickhouse:// 仅解析 host/port，端口按串内值或默认 8123；
@@ -247,6 +250,8 @@ export function parseConnectionString(input: string): ParsedConnectionString | n
     const params = new URLSearchParams(query);
     if (!user) user = params.get('user') ?? params.get('username') ?? '';
     if (!password) password = params.get('password') ?? '';
+    // 达梦：模式名既可能写在路径段，也可能写在 ?schema= 参数（官方 JDBC 常见写法）
+    if (kind === 'dm' && !database) database = params.get('schema') ?? '';
     // clicks:// 为 TLS 变体，缺省端口 8443（其余类型按元数据默认端口）
     const isClicks = kind === 'clickhouse' && /^clicks:\/\//i.test(s);
     if (!port) port = isClicks ? 8443 : dbKindMeta(kind).defaultPort;

@@ -1,6 +1,6 @@
 import { dialog } from 'electron';
 import { basename } from 'path';
-import { unlink } from 'fs/promises';
+import { rename, unlink } from 'fs/promises';
 import type { SFTPWrapper } from 'ssh2';
 import { joinRemotePath } from '@shared/utils';
 import type { SftpItem, SftpProgress } from '@shared/types';
@@ -324,6 +324,10 @@ export async function downloadToLocal(
     transferred: 0,
     total: 0
   };
+  // 先落到同目录临时文件，成功后再替换目标：localPath 来自「保存」对话框，
+  // 用户完全可能选一个已存在的文件覆盖保存——此前失败的下载会无条件 unlink(localPath)，
+  // 把用户原有的本地文件一起删掉。临时文件方案下，目标文件在任何时刻都不被触碰。
+  const partPath = `${localPath}.yolen-part-${process.pid}-${Date.now()}`;
   // 无活动超时：step 有进度即重置计时（慢速大文件传输不被 30s 固定超时误杀）
   try {
     await withTransferCancel(
@@ -335,7 +339,7 @@ export async function downloadToLocal(
         new Promise<void>((resolve, reject) => {
           sftp.fastGet(
             remotePath,
-            localPath,
+            partPath,
             {
               step: (totalTransferred, _chunk, fsize) => {
                 notifyActivity();
@@ -354,9 +358,117 @@ export async function downloadToLocal(
           );
         })
     );
+    // 下载完成才替换目标（Node 的 rename 在 Windows 上同样覆盖已存在文件）
+    await rename(partPath, localPath);
   } catch (error) {
-    // 清理本地半截文件：不删的话与完整下载无法区分，用户会误当成有效数据
-    await unlink(localPath).catch(() => undefined);
+    // 只清本次的临时文件：用户原有的目标文件从未被写入，不能在这里删
+    await unlink(partPath).catch(() => undefined);
     throw error;
   }
+}
+
+/** sftp 回调 API 的 Promise 化（rename 是原子替换的关键步骤，失败必须能上抛） */
+function remoteRename(sftp: SFTPWrapper, from: string, to: string): Promise<void> {
+  return new Promise<void>((resolve, reject) =>
+    sftp.rename(from, to, (err) => (err ? reject(err) : resolve()))
+  );
+}
+
+/**
+ * 解析符号链接的真实目标路径（仅本文件用）。
+ *
+ * 为什么必须解析：原子替换 = `rename(目标 → 备份)` + `rename(part → 目标)`，而对符号链接来说
+ * 前者搬走的是**链接本身**，后者会在链接位置放一个普通文件——nginx
+ * `sites-enabled/x -> sites-available/x` 这类场景会「保存成功但配置不生效」，链接与真实
+ * 文件的关系、权限、属主一并丢失。旧实现直接写流会穿透链接，所以这里先把 part/备份/替换
+ * 都做在真实文件上，链接本身保持不动。
+ */
+async function resolveWriteTarget(sftp: SFTPWrapper, remotePath: string): Promise<string> {
+  let current = remotePath;
+  // 链中链逐层解析；上限防环
+  for (let depth = 0; depth < 8; depth++) {
+    const isLink = await new Promise<boolean>((resolve) => {
+      sftp.lstat(current, (err, stats) => resolve(!err && stats.isSymbolicLink()));
+    });
+    if (!isLink) return current;
+    const linkTarget = await new Promise<string | null>((resolve) => {
+      sftp.readlink(current, (err, target) => resolve(err ? null : target));
+    });
+    // 读不到就按原路径处理（此时退化为旧行为：写流穿透链接，至少不会破坏链接）
+    if (!linkTarget) return current;
+    if (linkTarget.startsWith('/')) {
+      current = linkTarget;
+    } else {
+      const slash = current.lastIndexOf('/');
+      current = joinRemotePath(slash > 0 ? current.slice(0, slash) : '/', linkTarget);
+    }
+  }
+  return current;
+}
+
+/**
+ * 原子写远端文本文件：先写 `.yolen-part`，再经 `.yolen-bak` 备份替换，任一步失败都回滚。
+ *
+ * 此前直接 `createWriteStream(目标)`（默认 `w` 先截断原文件）——写流挂起/超时后远端文件
+ * 只剩半截，且没有回滚手段；UI 报「写入超时」反而让用户以为文件没被动过。
+ * 这里与上传的 part/备份范式对齐：任何时刻「目标或备份」至少有一份完整数据。
+ */
+export async function writeRemoteFile(
+  active: ActiveSsh,
+  remotePath: string,
+  content: string
+): Promise<void> {
+  const sftp = await getSftp(active);
+  // 写真实文件而不是链接本身（见 resolveWriteTarget 的说明）
+  const targetPath = await resolveWriteTarget(sftp, remotePath);
+  const partPath = `${targetPath}.yolen-part`;
+  const bakPath = `${targetPath}.yolen-bak`;
+  let stream: ReturnType<SFTPWrapper['createWriteStream']> | undefined;
+  try {
+    // 无活动超时：写流有数据写出（drain）即重置计时；挂起时销毁流并报错
+    await withTimeout(
+      (notifyActivity) =>
+        new Promise<void>((resolve, reject) => {
+          stream = sftp.createWriteStream(partPath, { encoding: 'utf8' });
+          stream.on('drain', notifyActivity);
+          stream.on('close', resolve);
+          stream.on('error', reject);
+          stream.end(content);
+        }),
+      '写入文件',
+      () => stream?.destroy()
+    );
+  } catch (error) {
+    await unlinkRemoteQuietly(active, partPath);
+    throw error;
+  }
+  const existed = await new Promise<boolean>((resolve) => {
+    sftp.stat(targetPath, (err) => resolve(!err));
+  });
+  // backedUp = 旧目标确实已被改名到备份位。只有这时才谈得上「回滚」，
+  // 否则备份步骤本身失败时目标还在原地，回滚会把一个不存在的 bak 当成旧文件
+  let backedUp = false;
+  try {
+    if (existed) {
+      // 清理上次中断残留的旧备份，再把当前目标改名成备份（不直接删）
+      await new Promise<void>((resolve) => sftp.unlink(bakPath, () => resolve()));
+      await remoteRename(sftp, targetPath, bakPath);
+      backedUp = true;
+    }
+    await remoteRename(sftp, partPath, targetPath);
+  } catch (error) {
+    if (backedUp) {
+      const rolledBack = await remoteRename(sftp, bakPath, targetPath).then(
+        () => true,
+        () => false
+      );
+      if (!rolledBack) {
+        console.error(`[sftp] 覆盖 ${remotePath} 失败且回滚失败，旧文件备份于 ${bakPath}`);
+      }
+    }
+    await unlinkRemoteQuietly(active, partPath);
+    throw error;
+  }
+  // 新文件已就位，删除备份（失败仅残留备份，不影响本次写入成功）
+  if (existed) await new Promise<void>((resolve) => sftp.unlink(bakPath, () => resolve()));
 }

@@ -24,10 +24,22 @@ const SETTINGS_KEY = 'settings';
  */
 const CACHE_TTL_MS = 3_000;
 
-/** 主机名合法性：允许域名 / IPv4 / IPv6 字面量（不含协议、凭据、路径符号） */
-const HOST_RE = /^[A-Za-z0-9\-._:[\]]+$/;
+/** 主机名字符集：域名 / IPv4 / IPv6 字面量（不含协议、凭据、路径符号） */
+const HOST_CHARS_RE = /^[A-Za-z0-9\-._:[\]]+$/;
 /** 主机名长度上限（DNS 名称上限 253，防超长输入参与 URL 构造） */
 const MAX_HOST_LEN = 253;
+
+/**
+ * 代理主机合法性。端口是独立字段，这里**额外拒绝「host:port」误填**：
+ * 拼进 URL 会得到 `http://host:8080:8080`，`new URL` 直接抛 Invalid URL，
+ * 更新 / 驱动下载 / API 出网全挂（且错误信息完全指不到代理配置）。
+ * 判定：带方括号 → IPv6 字面量；冒号数 ≠ 1 → 无方括号的 IPv6；恰好 1 个 → host:port。
+ */
+export function isValidProxyHost(host: string): boolean {
+  if (!host || host.length > MAX_HOST_LEN || !HOST_CHARS_RE.test(host)) return false;
+  if (host.includes('[')) return true;
+  return (host.match(/:/g)?.length ?? 0) !== 1;
+}
 /** 代理用户名长度上限（普通字符串上限内的合理值） */
 const MAX_USERNAME_LEN = 256;
 
@@ -91,7 +103,7 @@ export function toProxyConfig(map: Record<string, unknown>): ProxyConfig | null 
 
   const host = readText(map, SettingKeys.PROXY_HOST);
   const port = readPort(map);
-  if (!host || host.length > MAX_HOST_LEN || !HOST_RE.test(host) || port === null) return null;
+  if (!isValidProxyHost(host) || port === null) return null;
 
   const username = readText(map, SettingKeys.PROXY_USERNAME);
   const storedPassword = readRaw(map, SettingKeys.PROXY_PASSWORD);

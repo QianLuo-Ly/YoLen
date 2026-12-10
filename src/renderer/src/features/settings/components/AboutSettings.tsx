@@ -4,6 +4,27 @@ import { Card } from '@/components/ui/Card';
 import { DownloadIcon } from '@/components/icons';
 import { SettingsHeader } from './SettingsHeader';
 
+/** Node 平台标识符 → 可读系统名（win32 指 Windows API 家族，与 32 位无关） */
+const PLATFORM_LABELS: Record<string, string> = {
+  win32: 'Windows',
+  darwin: 'macOS',
+  linux: 'Linux'
+};
+/** Node 架构标识符 → 可读 CPU 架构 */
+const ARCH_LABELS: Record<string, string> = {
+  x64: 'x64',
+  arm64: 'ARM64',
+  ia32: 'x86'
+};
+
+/** 组装展示用平台文案，如「Windows · x64」；未知标识符原样保留 */
+function formatPlatform(platform?: string, arch?: string): string {
+  if (!platform) return '—';
+  const os = PLATFORM_LABELS[platform] ?? platform;
+  const cpu = arch ? (ARCH_LABELS[arch] ?? arch) : '';
+  return cpu ? `${os} · ${cpu}` : os;
+}
+
 const TECH_STACK = [
   { name: 'Electron', desc: '跨平台桌面框架' },
   { name: 'React 19', desc: 'UI 渲染' },
@@ -116,7 +137,7 @@ export function AboutSettings() {
           </div>
           <div className="about-item">
             <span className="about-label">平台</span>
-            <span className="about-value">{info?.platform ?? '—'}</span>
+            <span className="about-value">{formatPlatform(info?.platform, info?.arch)}</span>
           </div>
           <div className="about-item">
             <span className="about-label">Electron</span>

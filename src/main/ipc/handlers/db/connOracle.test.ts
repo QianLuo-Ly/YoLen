@@ -36,8 +36,14 @@ vi.mock('./util', () => ({
 import { createOracleConnection } from './connOracle';
 
 const config = {
-  id: 't', kind: 'oracle', name: 't', host: '127.0.0.1', port: 1521,
-  user: 'system', password: 'pw', databases: ['XE']
+  id: 't',
+  kind: 'oracle',
+  name: 't',
+  host: '127.0.0.1',
+  port: 1521,
+  user: 'system',
+  password: 'pw',
+  databases: ['XE']
 } as DbConnectionConfig;
 
 describe('connOracle 绑定参数契约', () => {

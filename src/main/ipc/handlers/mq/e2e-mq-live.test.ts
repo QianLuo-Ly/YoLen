@@ -9,7 +9,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { MqConnectionConfig } from '@shared/types';
 
-const LIVE = (process.env.E2E_LIVE_MQ ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const LIVE = (process.env.E2E_LIVE_MQ ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 const want = (k: string) => LIVE.includes(k) || LIVE.includes('all');
 
 // 仅在有测试要跑时建驱动目录（npm test 无 E2E_LIVE_MQ 时全 skip，顶层建目录会泄漏）
@@ -37,7 +40,9 @@ import { connectActiveMq } from './activemq';
 describe.skipIf(!want('rabbitmq'))('RabbitMQ 真实例', () => {
   const cfg = (): MqConnectionConfig =>
     ({
-      id: 'e2e-rabbit', kind: 'rabbitmq', name: 'e2e-rabbit',
+      id: 'e2e-rabbit',
+      kind: 'rabbitmq',
+      name: 'e2e-rabbit',
       host: process.env.E2E_RABBIT_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_RABBIT_PORT ?? 5672),
       user: process.env.E2E_RABBIT_USER ?? 'guest',
@@ -67,10 +72,13 @@ describe.skipIf(!want('rabbitmq'))('RabbitMQ 真实例', () => {
 describe.skipIf(!want('kafka'))('Kafka 真实例', () => {
   const cfg = (): MqConnectionConfig =>
     ({
-      id: 'e2e-kafka', kind: 'kafka', name: 'e2e-kafka',
+      id: 'e2e-kafka',
+      kind: 'kafka',
+      name: 'e2e-kafka',
       host: process.env.E2E_KAFKA_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_KAFKA_PORT ?? 19092),
-      user: '', password: ''
+      user: '',
+      password: ''
     }) as MqConnectionConfig;
 
   it('建连 / 建主题 / 发布 / tail 读历史消息 / 消费组列表 / 关闭全链路', async () => {
@@ -95,7 +103,9 @@ describe.skipIf(!want('kafka'))('Kafka 真实例', () => {
 describe.skipIf(!want('activemq'))('ActiveMQ Classic 真实例', () => {
   const cfg = (): MqConnectionConfig =>
     ({
-      id: 'e2e-amq', kind: 'activemq', name: 'e2e-amq',
+      id: 'e2e-amq',
+      kind: 'activemq',
+      name: 'e2e-amq',
       host: process.env.E2E_AMQ_HOST ?? '127.0.0.1',
       port: Number(process.env.E2E_AMQ_PORT ?? 61613),
       user: process.env.E2E_AMQ_USER ?? 'admin',

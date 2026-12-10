@@ -650,6 +650,29 @@
   padding: 6px 12px;
 }
 
+/* 重名列提示（结果集含同名字段时置顶显示；sticky 使其在表格内部滚动时保持可见） */
+.result-dup-hint {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, var(--bg-content));
+  border-bottom: 1px solid var(--border);
+}
+
+.result-dup-hint code {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+}
+
 .result-table-wrap {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1674,7 +1697,7 @@
 .table-view > .result-table-wrap {
   flex: 1;
   min-height: 0;
-  min-width: 0; /* 鍏抽敭锛氬厑璁稿唴瀹硅秴鍑烘椂鍐呴儴婊氬姩鑰岄潪鎾戠牬瀹瑰櫒 */
+  min-width: 0; /* 关键：允许内容超出时内部滚动而非撑破容器 */
   overflow: auto; /* 双向滚动：垂直 + 横向 */
 }
 
@@ -1720,6 +1743,10 @@
   background: color-mix(in srgb, var(--db-kind-color) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--db-kind-color) 45%, transparent);
   user-select: none;
+  /* 徽章是 flex 项：默认 min-content 按中文逐字换行 = 1 个字，被挤压时会缩成竖排、
+     图标跟着溢出。徽章必须按内容占宽，让位给表注释（注释自带省略号）。 */
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 /* MySQL 蓝 #389FD6 / 强调 #00AFFF */
@@ -1782,6 +1809,11 @@
   --db-kind-color: #4099d8;
 }
 
+/* 达梦 logo 深蓝 #192780（深色底上看不见，取提亮值 #4D63E0，与 dm_dark.png 同色） */
+.db-kind-badge.db-kind--dm {
+  --db-kind-color: #4d63e0;
+}
+
 /* 浅色主题：同色相压暗，保证白底对比度 */
 [data-theme='light'] .db-kind-badge.db-kind--mysql {
   --db-kind-color: #0a6fa8;
@@ -1831,14 +1863,8 @@
   --db-kind-color: #0a6ba8;
 }
 
-/* 表注释：小字弱化，与徽章隔开 */
-.table-view-desc {
-  max-width: 520px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  color: var(--fg-dim);
+[data-theme='light'] .db-kind-badge.db-kind--dm {
+  --db-kind-color: #1d2ea8;
 }
 
 /* ===== 数据导入弹窗（CSV / Excel） ===== */

@@ -368,7 +368,9 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                       ? 'DB 编号'
                       : caps.databaseField === 'service-name'
                         ? 'Service Name'
-                        : '数据库'
+                        : caps.databaseField === 'schema'
+                          ? '模式（schema）'
+                          : '数据库'
                   }
                 >
                   <input
@@ -379,7 +381,9 @@ export function NewConnectionModal({ onClose, initial }: Props) {
                         ? 'db 编号（0-15，留空默认 0）'
                         : caps.databaseField === 'service-name'
                           ? '如 XE / ORCLPDB1（连接实例服务名）'
-                          : '数据库名（可选，可稍后多选）'
+                          : caps.databaseField === 'schema'
+                            ? '如 SYSDBA（登录后切换的默认模式，可留空）'
+                            : '数据库名（可选，可稍后多选）'
                     }
                     spellCheck={false}
                     onChange={(e) => update({ databases: e.target.value ? [e.target.value] : [] })}

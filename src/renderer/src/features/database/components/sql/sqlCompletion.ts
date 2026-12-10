@@ -144,6 +144,9 @@ const KIND_FUNCTIONS: Partial<Record<DbKind, FnDef[]>> = {
   doris: MYSQL,
   postgres: POSTGRES,
   oracle: ORACLE,
+  // 达梦兼容 Oracle 语法族（NVL/DECODE/TO_CHAR 等），函数补全沿用同一套；
+  // 独有的 LISTAGG / WM_CONCAT 等按需再加，不在本期范围
+  dm: ORACLE,
   mssql: MSSQL,
   clickhouse: CLICKHOUSE,
   // SQLite 无独立方言补全，标准集 COMMON 已覆盖其常用函数

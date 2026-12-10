@@ -15,6 +15,7 @@ interface Props {
 const CREATE_HINTS: Record<string, string> = {
   mysql: '执行 CREATE DATABASE（使用服务器默认字符集）',
   postgres: '执行 CREATE DATABASE',
+  dm: '执行 CREATE SCHEMA（以当前登录用户为 owner）',
   mongodb: 'MongoDB 无显式建库：将自动创建 init 集合完成初始化（可稍后删除）',
   es: 'Elasticsearch 的「库」即索引，创建后可在树中浏览文档'
 };
@@ -68,7 +69,7 @@ export function CreateDatabaseModal({ connId, onClose }: Props) {
 
   return (
     <FormModal
-      title={`新建数据库 · ${connection?.name ?? ''}`}
+      title={`新建${caps.nodeKind === 'index' ? '索引' : caps.dbNodeName} · ${connection?.name ?? ''}`}
       width={460}
       onClose={onClose}
       onSubmit={() => void handleCreate()}
@@ -88,11 +89,25 @@ export function CreateDatabaseModal({ connId, onClose }: Props) {
         </p>
       ) : (
         <>
-          <FormField label={caps.nodeKind === 'index' ? '索引名' : '数据库名'}>
+          <FormField
+            label={
+              caps.nodeKind === 'index'
+                ? '索引名'
+                : caps.dbNodeName === '模式'
+                  ? '模式名'
+                  : '数据库名'
+            }
+          >
             <input
               className="text-input"
               value={name}
-              placeholder={caps.nodeKind === 'index' ? '如 my-index（小写）' : '如 my_database'}
+              placeholder={
+                caps.nodeKind === 'index'
+                  ? '如 my-index（小写）'
+                  : caps.dbNodeName === '模式'
+                    ? '如 my_schema'
+                    : '如 my_database'
+              }
               spellCheck={false}
               autoFocus
               onChange={(e) => setName(e.target.value)}

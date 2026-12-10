@@ -12,6 +12,7 @@ import type {
   UpdateCheckResult
 } from './ipc';
 import type { TitleBarThemeColors } from './theme';
+import type { RuntimeInfo } from './runtime';
 import type {
   ApiCookie,
   ApiFileResult,
@@ -95,13 +96,7 @@ import type { ConfigExportBundle, ConfigExportResult } from './config-transfer';
  * - preload：`api` 对象用 `satisfies YolenApi` 双向校验（缺方法 / 多方法 / 签名不符都编译报错）。
  * 新增 preload 方法时只需改 api.ts，本接口与 env.d.ts 由编译器强制同步，杜绝双份手写漂移。
  */
-export interface YolenApi {
-  platform: string;
-  versions: {
-    electron: string;
-    chrome: string;
-    node: string;
-  };
+export interface YolenApi extends RuntimeInfo {
   getAppInfo: () => Promise<AppInfo>;
   getChangelog: () => Promise<AppChangelogResult>;
   checkUpdate: () => Promise<UpdateCheckResult>;

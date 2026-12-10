@@ -31,3 +31,6 @@ Thumbs.db
 
 # 驱动本地产物（构建/调试用，运行时按需直装，不打包不提交）
 /drivers/
+
+# openidea本地产物
+/.openidea/

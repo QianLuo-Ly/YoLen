@@ -1,7 +1,7 @@
 import { quoteIdent } from '@shared/utils';
 import { PG_SYSTEM_SCHEMAS, type DbQueryOptions } from '@shared/types';
 import type { DbMetaAdapter } from './base';
-import { buildPgsqlDdl, normalizeFieldRows, pgColumnType } from './dialect';
+import { buildSimpleDdl, normalizeFieldRows, pgColumnType } from './dialect';
 
 /**
  * PostgreSQL 适配器。
@@ -116,7 +116,7 @@ export const postgresAdapter: DbMetaAdapter = {
       nullable: String(r['nullable'] ?? 'YES'),
       default: r['default'] == null ? null : String(r['default'])
     }));
-    return buildPgsqlDdl(columns, schema || 'public', table);
+    return buildSimpleDdl('postgres', columns, schema ?? '', table, { defaultOwner: 'public' });
   },
 
   async createDatabase(conn, name) {

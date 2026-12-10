@@ -13,6 +13,7 @@ import {
   cookiePathMatches,
   defaultCookiePath,
   domainMatches,
+  isPublicSuffix,
   mergeCookieHeader,
   normalizeCookieStore,
   parseSetCookie,
@@ -40,6 +41,24 @@ function cookie(over: Partial<StoredCookie> = {}): StoredCookie {
     ...over
   };
 }
+
+describe('isPublicSuffix（保守 PSL 判定）', () => {
+  it('单标签一律视为公共后缀', () => {
+    expect(isPublicSuffix('com')).toBe(true);
+    expect(isPublicSuffix('localhost')).toBe(true);
+    expect(isPublicSuffix('')).toBe(true);
+  });
+
+  it('常见多级公共后缀也被拒绝', () => {
+    expect(isPublicSuffix('co.uk')).toBe(true);
+    expect(isPublicSuffix('com.cn')).toBe(true);
+  });
+
+  it('可注册域不是公共后缀', () => {
+    expect(isPublicSuffix('example.com')).toBe(false);
+    expect(isPublicSuffix('shop.co.uk')).toBe(false);
+  });
+});
 
 describe('parseSetCookie（Set-Cookie 解析）', () => {
   it('解析基本 name=value，无 Path 时按请求路径推导默认 path', () => {
@@ -84,6 +103,18 @@ describe('parseSetCookie（Set-Cookie 解析）', () => {
 
   it('Domain 与请求主机不匹配时丢弃（防第三方域注入）', () => {
     expect(parseSetCookie('a=1; Domain=evil.com', URL_BASE, 0)).toBeNull();
+  });
+
+  it('公共后缀不能当 Domain（否则 .com 级 cookie 会泄漏给同 TLD 的所有站点）', () => {
+    // 单标签：a.com 返回 Domain=com，domainMatches 会放行 → 必须由公共后缀判定拦下
+    expect(parseSetCookie('a=1; Domain=com', 'https://a.com/', 0)).toBeNull();
+    // 常见多级公共后缀同理
+    expect(parseSetCookie('a=1; Domain=co.uk', 'https://shop.co.uk/', 0)).toBeNull();
+    // 可注册域（含子域）仍然合法
+    expect(parseSetCookie('a=1; Domain=example.com', 'https://api.example.com/', 0)).not.toBeNull();
+    expect(
+      parseSetCookie('a=1; Domain=shop.co.uk', 'https://www.shop.co.uk/', 0)
+    ).not.toBeNull();
   });
 
   it('Secure / HttpOnly 标记被解析', () => {

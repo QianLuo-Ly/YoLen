@@ -9,6 +9,7 @@ export type DbKind =
   | 'oceanbase'
   | 'postgres'
   | 'oracle'
+  | 'dm'
   | 'redis'
   | 'mongodb'
   | 'es'
@@ -20,15 +21,22 @@ export type DbKind =
 /**
  * 支持中断正在执行查询的数据库类型（渲染层据此决定是否展示「取消」按钮）。
  *
- * 未列入的两类不是遗漏，而是硬限制：
- * - `sqlite`：sql.js 为同步 WASM 执行，查询期间主进程事件循环被独占，连中断指令都收不到；
+ * 未列入的不是遗漏，而是硬限制：
  * - `redis`：ioredis 无单命令撤销能力，只能断开整条连接（会连带丢掉排队中的命令），
  *   收益与副作用不成比例。
+ * - `dm`（达梦）：dmdb 官方驱动未暴露任何中断入口（无 cancel / abort / break，
+ *   也没有可供另开连接击杀的会话标识），只能断连，故界面不提供取消按钮。
+ *   注意与 Oracle 的区别：Oracle 的 oracledb 有原生 break，达梦没有。
  *
  * 其余类型的实现方式：PG / MySQL 协议族另开一条临时连接下发取消命令
  * （pg_cancel_backend / KILL QUERY）；SQL Server / Oracle / ClickHouse / Elasticsearch / MongoDB
  * 均使用驱动原生取消能力；InfluxDB 使用驱动 useCancellable 停止消费响应流
  * （不销毁 TCP，服务端查询自然结束，但客户端立即返回「已取消」）。
+ *
+ * `sqlite` 是**唯一带副作用的**：sql.js 为同步 WASM，没有语句级中断手段，
+ * 中断只能终止承载它的 worker 线程 —— 查询确实立刻停下，但该连接随之失效、需要重新连接。
+ * 因为每次写操作都已即时落盘，终止不丢已提交数据；且同一场景下不中断也会在超时后
+ * 走同一条路径，主动取消只是把等待从 30s 缩短为即时。
  */
 export const CANCELABLE_DB_KINDS = new Set<DbKind>([
   'mysql',
@@ -43,7 +51,9 @@ export const CANCELABLE_DB_KINDS = new Set<DbKind>([
   'es',
   'mssql',
   'clickhouse',
-  'influxdb'
+  'influxdb',
+  // SQLite：终止执行查询的 worker 线程（连接随之失效，需重连；见上文说明）
+  'sqlite'
 ]);
 
 /** 数据库类型元数据（连接表单 / 驱动下载 / 默认端口，主进程与渲染层共用） */
@@ -159,6 +169,19 @@ export const DB_KINDS: DbKindMeta[] = [
     userPlaceholder: 'system',
     namePlaceholder: 'Oracle 连接',
     description: '端口 1521'
+  },
+  {
+    kind: 'dm',
+    // 达梦 DM8：官方纯 JS 驱动 dmdb（无原生绑定）；单实例多模式，UI 的「库」层承载模式（schema），
+    // 与 Oracle「schema 即库层节点」语义一致。库字段因此是模式名（登录模式，连接后可切换）
+    label: '达梦',
+    defaultPort: 5236,
+    needsDriver: true,
+    needsUser: true,
+    needsPassword: true,
+    userPlaceholder: 'SYSDBA',
+    namePlaceholder: '达梦连接',
+    description: '端口 5236'
   },
   {
     kind: 'mssql',
@@ -348,6 +371,15 @@ export const PG_SYSTEM_DBS = ['postgres', 'template0', 'template1'] as const;
 /** MongoDB 系统数据库（渲染层选库弹窗置底展示用；主进程 listDatabases 不过滤，全部返回） */
 export const MONGO_SYSTEM_DBS = ['admin', 'config', 'local'] as const;
 
+/**
+ * 达梦系统模式（主进程 listDatabases 过滤：ALL_USERS 里除业务模式外全是内置账号/模式）。
+ * 实测 DM8（V8 2026-11 构建）默认实例下：SYS / SYSAUDITOR / SYSSSO / SYSDBA，
+ * 另可能带 CTISYS（透明加密）/ SYSJOB（作业）等内部模式。
+ * 注意：SYSDBA 是**默认登录账号也是模式名**，不能用「系统模式」一棍子过滤——
+ * 用户建表常落在 SYSDBA 模式里，过滤掉就整棵树空了，故只在有业务模式时把 SYSDBA 置后展示。
+ */
+export const DM_SYSTEM_SCHEMAS = ['SYS', 'SYSAUDITOR', 'SYSSSO', 'CTISYS', 'SYSJOB'] as const;
+
 /** 数据库连接配置（可保存到本地） */
 export interface DbConnectionConfig extends TlsConfigFields {
   id: string;
@@ -533,8 +565,8 @@ export type DbFamily = 'relational' | 'redis' | 'doc' | 'ts';
 /** 库级节点语义：database=数据库/集合容器 / index=ES 索引 / db-number=Redis db 编号（决定 db 节点右键动作与双击行为） */
 export type DbNodeKind = 'database' | 'index' | 'db-number';
 
-/** 连接表单「数据库」字段形态：database=名称输入 / db-number=Redis db 编号 / service-name=Oracle 服务名 / none=无（ES 索引即顶层、SQLite 文件即库） */
-export type DbDatabaseField = 'database' | 'db-number' | 'service-name' | 'none';
+/** 连接表单「数据库」字段形态：database=名称输入 / schema=模式名输入（达梦）/ db-number=Redis db 编号 / service-name=Oracle 服务名 / none=无（ES 索引即顶层、SQLite 文件即库） */
+export type DbDatabaseField = 'database' | 'schema' | 'db-number' | 'service-name' | 'none';
 
 /**
  * 数据库类型能力矩阵：把散落在渲染层各处的逐 kind 分支（右键菜单 / 树形分组 / 视图分发 /
@@ -706,6 +738,24 @@ export const DB_KIND_CAPABILITIES: Record<DbKind, DbKindCapabilities> = {
     tableNodeName: '表',
     databaseField: 'service-name',
     supportsSsl: true,
+    connStrSsl: false
+  },
+  // 达梦 DM8：单实例多模式，UI 的「库」= 模式（schema）；建库即 CREATE SCHEMA，删库即 DROP SCHEMA。
+  // SSL 不支持：dmdb 只接受证书目录（sslPath），无 PEM 通道，不展示开关（宁可没有，不做假支持）。
+  dm: {
+    family: 'relational',
+    nodeKind: 'database',
+    hasSchemas: false,
+    canSqlConsole: true,
+    canCreateDatabase: true,
+    canCreateTable: true,
+    canDropDatabase: true,
+    canTruncateTable: true,
+    canDropTable: true,
+    dbNodeName: '模式',
+    tableNodeName: '表',
+    databaseField: 'schema',
+    supportsSsl: false,
     connStrSsl: false
   },
   mssql: {

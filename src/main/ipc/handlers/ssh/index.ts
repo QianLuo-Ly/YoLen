@@ -42,6 +42,7 @@ import {
   getSftp,
   sftpList,
   uploadLocalPaths,
+  writeRemoteFile,
   type SftpUploadResult
 } from './sftp';
 import {
@@ -78,6 +79,28 @@ const MAX_EXEC_OUTPUT_LEN = 1024 * 1024;
 const MAX_TEXT_FILE_LEN = 2 * 1024 * 1024;
 /** 单次 shell 输入长度上限（普通 1MB，容纳超大粘贴，防无界数据灌入） */
 const MAX_SHELL_INPUT_LEN = 1024 * 1024;
+
+/**
+ * SHELL_START 的按连接串行锁：同一连接同时只应存在一个 shell。
+ *
+ * 此前无互斥：两次并发 invoke（StrictMode 重挂 / 自动重连叠加手动重连）各自读到同一个
+ * 空的 `active.shell`，同时 `client.shell()` 建出两条；后写者覆盖引用，前者成孤儿——
+ * 它的 close 因 `active.shell === shell` 不成立而不摘除，data 仍往同一 connId 推，
+ * 结果就是远端 PTY 泄漏 + 终端双路混流。串行化后，后到者读到的 previous 已是真实旧会话。
+ */
+const shellStartQueue = new Map<string, Promise<unknown>>();
+
+function serialShellStart<T>(connId: string, task: () => Promise<T>): Promise<T> {
+  const prev = shellStartQueue.get(connId) ?? Promise.resolve();
+  // 前一个失败不应阻断后一个：onRejected 同样进入 task
+  const next = prev.then(task, task);
+  shellStartQueue.set(connId, next);
+  const release = (): void => {
+    if (shellStartQueue.get(connId) === next) shellStartQueue.delete(connId);
+  };
+  next.then(release, release);
+  return next;
+}
 
 export function registerSshHandlers(): void {
   // 向隧道注册表暴露「在指定连接上打开隧道流」的能力（依赖倒置）：
@@ -224,55 +247,60 @@ export function registerSshHandlers(): void {
       if (!active) return { ok: false, error: 'SSH 连接未建立' };
       const target = event.sender;
       try {
-        // 关闭旧会话：先摘除引用并移除监听再销毁，静默关闭——
-        // 否则旧 shell 的 close 回调会误推 exit（UI 误判断线）或让新 shell 建立失败时残留已销毁引用
-        const previous = active.shell;
-        if (previous) {
-          active.shell = undefined;
-          previous.removeAllListeners();
-          try {
-            previous.destroy();
-          } catch {
-            /* 忽略关闭异常 */
+        return await serialShellStart(connId, async () => {
+          // 排队期间连接可能已被销毁：进入临界区后重新取一次，避免在死 client 上建 shell
+          const session = getActive(connId);
+          if (!session) return { ok: false, error: 'SSH 连接未建立' };
+          // 关闭旧会话：先摘除引用并移除监听再销毁，静默关闭——
+          // 否则旧 shell 的 close 回调会误推 exit（UI 误判断线）或让新 shell 建立失败时残留已销毁引用
+          const previous = session.shell;
+          if (previous) {
+            session.shell = undefined;
+            previous.removeAllListeners();
+            try {
+              previous.destroy();
+            } catch {
+              /* 忽略关闭异常 */
+            }
           }
-        }
-        // 套用最近一次缓存的终端尺寸：初始 resize 与 shell 建立存在时序竞态
-        // （渲染层挂载即发 resize，此刻 shell 可能尚未创建），且自动重连重建 shell 时
-        // ResizeObserver 不会触发——不缓存则重连后远端 pty 恒为 80×24
-        const size = active.shellSize ?? { rows: 24, cols: 80 };
-        const shell = await withTimeout(
-          () =>
-            new Promise<ClientChannel>((resolve, reject) => {
-              active.client.shell(
-                { term: 'xterm-256color', cols: size.cols, rows: size.rows },
-                (err, stream) => {
-                  if (err) return reject(err);
-                  resolve(stream);
-                }
-              );
-            }),
-          'shell 会话启动'
-        );
-        active.shell = shell;
-        // 流式解码：UTF-8 多字节字符跨 chunk 保持解码状态，分块边界不乱码（渲染层拿到的是已解码字符串）。
-        // 输出经 emitShellData 合并（16ms 一帧一次 IPC）：逐块直发在高频输出时会洪泛 IPC
-        const decoder = new StringDecoder('utf8');
-        shell.on('data', (d: Buffer) => emitShellData(target, connId, decoder.write(d)));
-        shell.on('close', () => {
-          // 冲刷解码器残留的半个多字节字符（如有），避免流关闭时尾部字节丢失
-          const rest = decoder.end();
-          if (rest) emitShellData(target, connId, rest);
-          // 先冲刷合并缓冲再通报退出：否则「exit」抢在最后一段输出前面到达，终端尾部错位
-          flushShellOutput(connId);
-          if (active.shell === shell) active.shell = undefined;
-          emit(target, connId, 'exit', '会话已关闭');
+          // 套用最近一次缓存的终端尺寸：初始 resize 与 shell 建立存在时序竞态
+          // （渲染层挂载即发 resize，此刻 shell 可能尚未创建），且自动重连重建 shell 时
+          // ResizeObserver 不会触发——不缓存则重连后远端 pty 恒为 80×24
+          const size = session.shellSize ?? { rows: 24, cols: 80 };
+          const shell = await withTimeout(
+            () =>
+              new Promise<ClientChannel>((resolve, reject) => {
+                session.client.shell(
+                  { term: 'xterm-256color', cols: size.cols, rows: size.rows },
+                  (err, stream) => {
+                    if (err) return reject(err);
+                    resolve(stream);
+                  }
+                );
+              }),
+            'shell 会话启动'
+          );
+          session.shell = shell;
+          // 流式解码：UTF-8 多字节字符跨 chunk 保持解码状态，分块边界不乱码（渲染层拿到的是已解码字符串）。
+          // 输出经 emitShellData 合并（16ms 一帧一次 IPC）：逐块直发在高频输出时会洪泛 IPC
+          const decoder = new StringDecoder('utf8');
+          shell.on('data', (d: Buffer) => emitShellData(target, connId, decoder.write(d)));
+          shell.on('close', () => {
+            // 冲刷解码器残留的半个多字节字符（如有），避免流关闭时尾部字节丢失
+            const rest = decoder.end();
+            if (rest) emitShellData(target, connId, rest);
+            // 先冲刷合并缓冲再通报退出：否则「exit」抢在最后一段输出前面到达，终端尾部错位
+            flushShellOutput(connId);
+            if (session.shell === shell) session.shell = undefined;
+            emit(target, connId, 'exit', '会话已关闭');
+          });
+          shell.on('error', (e: Error) => {
+            // 与 close 同理：错误提示必须排在已有输出之后
+            flushShellOutput(connId);
+            emit(target, connId, 'error', friendlySshError(e));
+          });
+          return { ok: true };
         });
-        shell.on('error', (e: Error) => {
-          // 与 close 同理：错误提示必须排在已有输出之后
-          flushShellOutput(connId);
-          emit(target, connId, 'error', friendlySshError(e));
-        });
-        return { ok: true };
       } catch (error) {
         return { ok: false, error: friendlySshError(error) };
       }
@@ -646,21 +674,8 @@ export function registerSshHandlers(): void {
         return { ok: false, error: '内容过大（>2MB），请使用上传功能' };
       }
       try {
-        const sftp = await getSftp(active);
-        // 无活动超时：写流有数据写出（drain）即重置计时；挂起时销毁流并报错，UI 不被无限 busy
-        let stream: ReturnType<SFTPWrapper['createWriteStream']> | undefined;
-        await withTimeout(
-          (notifyActivity) =>
-            new Promise<void>((resolve, reject) => {
-              stream = sftp.createWriteStream(path, { encoding: 'utf8' });
-              stream.on('drain', notifyActivity);
-              stream.on('close', resolve);
-              stream.on('error', reject);
-              stream.end(content);
-            }),
-          '写入文件',
-          () => stream?.destroy()
-        );
+        // 原子写：临时文件 + 备份替换（失败回滚），不再直接截断目标文件
+        await writeRemoteFile(active, path.trim(), content);
         return { ok: true, data: null };
       } catch (error) {
         return { ok: false, error: friendlySftpError(error) };

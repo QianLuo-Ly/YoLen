@@ -167,23 +167,21 @@ export default function ModuleContent({
     ) : null;
 
   /**
-   * 标签视图顶部信息条（表视图与控制台共用同一结构）：只放「连接徽章 + 表注释」。
-   * 对象名已在标签栏上，这里不重复；两个分支结构一致，切标签时这一条始终在、不跳动。
+   * 标签视图顶部信息条（表视图与控制台共用同一结构）：**只放连接徽章**。
+   * 对象名与表注释都已在标签栏的标签上（注释是标签里的次要文字），这里再放一遍
+   * 同一句话就是重复占宽，还会把徽章挤到换行，故不再渲染注释。
    */
-  const renderTabHeader = (connId: string, comment?: string) => {
+  const renderTabHeader = (connId: string) => {
     const conn = loadConnectionById(connId);
     const kind = conn?.kind;
-    if (!conn?.name && !comment) return null;
+    if (!conn?.name) return null;
     return (
       <header className="table-view-header">
         <div className="table-view-title">
-          {conn?.name && (
-            <span className={`db-kind-badge db-kind--${kind}`}>
-              {kind && <DbBrandIcon kind={kind} size={20} />}
-              {conn.name}
-            </span>
-          )}
-          {comment && <span className="table-view-desc">{comment}</span>}
+          <span className={`db-kind-badge db-kind--${kind}`}>
+            {kind && <DbBrandIcon kind={kind} size={20} />}
+            {conn.name}
+          </span>
         </div>
       </header>
     );
@@ -191,12 +189,53 @@ export default function ModuleContent({
 
   /** 非终端会话内容（数据库标签视图 / 模块自定义视图 / 叶子视图 / 空状态） */
   const renderRest = () => {
-    // SQL 控制台标签：大编辑区 + 结果区（无表名标题行）
-    if (activeTab?.type === 'console') {
+    // 每个 pane 各自按所属连接的 family 分发：不同标签可能来自不同类型的连接，
+    // 不能沿用「全局 activeTab 的 family」一次性决定（保活后同时存在多个视图）
+    const renderTabView = (tab: TableTab) => {
+      const tabKind = loadConnectionById(tab.connId)?.kind;
+      const tabFamily = tabKind ? dbKindCapabilities(tabKind).family : 'relational';
+      if (tabFamily === 'redis') {
+        return (
+          <RedisKeyView connectionId={tab.connId} database={tab.database} keyName={tab.table} />
+        );
+      }
+      if (tabFamily === 'doc' && (tabKind === 'mongodb' || tabKind === 'es')) {
+        return (
+          <DocCollectionView
+            connectionId={tab.connId}
+            kind={tabKind}
+            database={tab.database}
+            resource={tab.table}
+          />
+        );
+      }
+      if (tabFamily === 'ts' && tabKind === 'influxdb') {
+        return (
+          <MeasurementView connectionId={tab.connId} database={tab.database} table={tab.table} />
+        );
+      }
+      if (tabFamily === 'relational') {
+        return (
+          <TableDataView
+            connectionId={tab.connId}
+            database={tab.database}
+            schema={tab.schema}
+            table={tab.table}
+          />
+        );
+      }
+      return null;
+    };
+
+    if (activeTab) {
+      // 控制台与表/集合两类 pane **同时常驻**：此前按 activeTab.type 二选一 return，
+      // 跨类型切换（表 ⇄ 控制台）会卸载另一类的整棵子树——表里待提交的单元格改动、
+      // 排序、已加载行全部静默丢失并重新查询。现在只切换 active 类名，子树不动。
+      const isConsole = activeTab.type === 'console';
       return (
         <ViewSuspense>
           <section className="module-page module-page--full">
-            {/* 顶部信息条与标签栏同一行：表标签 ⇄ 控制台标签切换时这一条始终在，不会消失或跳动。
+            {/* 顶部信息条与标签栏同一行：切换标签时这一条始终在，不会消失或跳动。
                 顺序固定为「信息条 → 标签栏 → 内容」 */}
             <TabBar
               leading={renderTabHeader(activeTab.connId)}
@@ -208,14 +247,14 @@ export default function ModuleContent({
               onCloseAll={onCloseAll}
               onOverflow={closeEarliestTab}
             />
-            {/* 控制台同样保活：切标签不丢未执行的 SQL 草稿、已执行结果与滚动位置 */}
+            {/* 两类视图均保活：控制台不丢 SQL 草稿与结果，表不丢排序/分页/已加载行 */}
             <div className="keepalive-panes">
               {tabs
                 .filter((t) => t.type === 'console')
                 .map((tab) => (
                   <div
                     key={tab.id}
-                    className={`keepalive-pane${tab.id === activeTab.id ? ' active' : ''}`}
+                    className={`keepalive-pane${isConsole && tab.id === activeTab.id ? ' active' : ''}`}
                   >
                     <SqlConsoleView
                       connectionId={tab.connId}
@@ -226,72 +265,12 @@ export default function ModuleContent({
                     />
                   </div>
                 ))}
-            </div>
-          </section>
-        </ViewSuspense>
-      );
-    }
-
-    if (activeTab) {
-      // 每个 pane 各自按所属连接的 family 分发：不同标签可能来自不同类型的连接，
-      // 不能沿用「全局 activeTab 的 family」一次性决定（保活后同时存在多个视图）
-      const renderTabView = (tab: TableTab) => {
-        const tabKind = loadConnectionById(tab.connId)?.kind;
-        const tabFamily = tabKind ? dbKindCapabilities(tabKind).family : 'relational';
-        if (tabFamily === 'redis') {
-          return (
-            <RedisKeyView connectionId={tab.connId} database={tab.database} keyName={tab.table} />
-          );
-        }
-        if (tabFamily === 'doc' && (tabKind === 'mongodb' || tabKind === 'es')) {
-          return (
-            <DocCollectionView
-              connectionId={tab.connId}
-              kind={tabKind}
-              database={tab.database}
-              resource={tab.table}
-            />
-          );
-        }
-        if (tabFamily === 'ts' && tabKind === 'influxdb') {
-          return (
-            <MeasurementView connectionId={tab.connId} database={tab.database} table={tab.table} />
-          );
-        }
-        if (tabFamily === 'relational') {
-          return (
-            <TableDataView
-              connectionId={tab.connId}
-              database={tab.database}
-              schema={tab.schema}
-              table={tab.table}
-            />
-          );
-        }
-        return null;
-      };
-      return (
-        <ViewSuspense>
-          <section className="module-page module-page--full">
-            {/* 表名标题行与标签栏同一行：与控制台分支同一顺序（信息条 → 标签栏 → 内容） */}
-            <TabBar
-              leading={renderTabHeader(activeTab.connId, activeTab.comment)}
-              tabs={tabs.map(toTabMeta)}
-              activeId={activeTabId}
-              onActivate={onActivateTab}
-              onClose={onCloseTab}
-              onCloseOthers={onCloseOthers}
-              onCloseAll={onCloseAll}
-              onOverflow={closeEarliestTab}
-            />
-            {/* 表/集合视图保活：切标签不丢排序、分页、已加载行，也不再重新建连重查 */}
-            <div className="keepalive-panes">
               {tabs
                 .filter((t) => t.type !== 'console')
                 .map((tab) => (
                   <div
                     key={tab.id}
-                    className={`keepalive-pane${tab.id === activeTab.id ? ' active' : ''}`}
+                    className={`keepalive-pane${!isConsole && tab.id === activeTab.id ? ' active' : ''}`}
                   >
                     {renderTabView(tab)}
                   </div>

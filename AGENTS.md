@@ -26,6 +26,8 @@ src/
 │       ├── validateCommon.ts # 通用入参校验（checkId / checkPort / isPlainObject）
 │       ├── security/    # trust（IPC 来源守卫）· tls / tlsOptions / tlsValidate · sshFingerprint
 │       └── handlers/    # api/ · db/ · mq/ · ssh/ 为子目录，其余一模块一文件
+│                        # db/sqlite/ = SQLite worker 线程（protocol / worker / host / classify），
+│                        #   同步 WASM 必须跑在这里，见 §3「阻塞性执行」
 ├── preload/         # contextBridge：api.ts（受 shared 类型约束）+ index.ts
 └── renderer/src/    # React 渲染进程
     ├── main.tsx · App.tsx（应用壳：布局 + 顶层状态）
@@ -35,7 +37,7 @@ src/
     ├── providers/ hooks/ utils/   # ThemeProvider · 通用 hooks · toast/format/persist/connectionStore
     ├── features/    #   业务模块，一模块一目录（注册见 features/index.ts 的 MODULES）
     │   ├── terminal/    #   SSH 终端 + SFTP + 端口转发 + parseLog 日志联动
-    │   ├── database/    #   14 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES/时序测量 视图
+    │   ├── database/    #   15 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES/时序测量 视图
     │   ├── api-client/  #   HTTP/WS/SSE/Socket.IO/GraphQL + 压测 + 代码生成
     │   ├── mq/          #   RabbitMQ / Kafka / ActiveMQ / RocketMQ（Pulsar 占位未实现）
     │   ├── k8s/         #   ⚠️ 功能完整（Pod/Deployment/Service/日志），未在 MODULES 登记、界面隐藏
@@ -107,6 +109,19 @@ src/
 - **连接生命周期**：主进程常驻连接（SSH / WS / SSE / DB / MQ）在 `main/ipc/lifecycle.ts`
   注册回收回调（`onRendererContextLost` 覆盖关窗/刷新/崩溃；`registerQuitCleanup` 退出时等待
   关闭）。新增常驻连接必须接这两个钩子，❌ 不要自己挂 `webContents.on('destroyed')`。
+- **阻塞性执行不得留在主进程**：同步原生扩展、同步 WASM（sql.js）、CPU 密集超 50ms 的计算
+  一律进 `worker_threads`，否则一条病态查询就能让整个应用失去响应（连取消按钮的 IPC 都收不到）。
+  落地范式见 `main/ipc/handlers/db/sqlite/`（protocol / worker / host / classify 四件套：
+  主线程只管队列与超时，worker 只管执行，纯判定抽 classify 供两端共用）。
+  - worker 脚本要在 `electron.vite.config.mts` 的 main 里加**第二个 rollup 入口**，
+    并在 `electron-builder.yml` 的 `asarUnpack` 里解包（Node 的 Worker **不走** Electron 的
+    asar 补丁，asar 内的脚本读不到）；运行时用 `existsSync` 判断解包版是否存在再决定路径，
+    ❌ 不要为此 `import electron` 判断 `isPackaged`（会让该模块无法单测）。
+  - worker 里 ❌ 不能 `require('electron')`（拿到的是可执行文件路径字符串，`app.getPath()` 直接抛错），
+    路径类参数由主线程算好经 `workerData` 传进去。
+  - 同步执行无法被打断 → 超时/取消只能 `terminate()`。因此**超时必须让连接整体失效**并
+    从 `connections` 摘除 + 广播（否则状态点假活）；已提交数据靠「写后即时落盘」保证不丢。
+  - worker 侧必须串行处理消息：一旦 `await`（如落盘）就有下一条消息插队的窗口。
 - **凭据**：解密统一走 `main/ipc/secret.ts`；渲染层只传 `enc:` 密文。
 - **错误渠道**：IPC 调用统一经 `preload/api.ts` 的 `invoke()`（内部剥离 Electron 管道前缀），
   新增 preload 方法用 `invoke` 而非裸 `ipcRenderer.invoke`。
@@ -138,7 +153,10 @@ src/
   （shared 类型 + 事件），而不是孤立堆功能。
 - **轻量 + 秒开**：控制依赖体积（大依赖 `React.lazy`、驱动运行时直装）；
   查询/渲染设上限防冻结（SQL 1000 行、表格 500 行、BLOB 64KB）。
-  **安装包已逼近 Gitee 100MB 附件上限，新增依赖前先量体积。**
+  **安装包紧贴 Gitee 100MB 附件上限，新增依赖前先量体积。** 当前 97.3MB（余量 ~2.7MB），
+  已通过 `scripts/afterPack.cjs` 剔除 WebGPU/Vulkan 二进制（-7MB）与依赖包文档；
+  再要腾空间只剩「降 Electron 版本」或「换分发渠道」两条，压缩参数（7z `-mx=9` + NSIS 原样存储）
+  没有余量。**发版前必须 `ls -l dist/*.exe` 复量。**
 - **统一配置**：连接/凭据/环境变量集中存储、统一加密（safeStorage），一套配置处处可用。
 - **每模块交付前自问**：「它比 VS Code + 对应插件强在哪？」强在联动/轻量/统一，不深不做。
 
@@ -354,13 +372,13 @@ export function doSomething(a: string, b?: number): Foo
 
 > 只列「改代码前必须知道的分层」。**db 模块是模板，新模块对齐这个模式。**
 
-### db/（14 类型）
+### db/（15 类型）
 
 | 层 | 文件 | 职责 |
 |---|---|---|
 | 注册中心 | `index.ts` | 驱动管理 / 连接生命周期 / 凭据加解密安全通道（跨模块共用） |
 | 分发 | `meta.ts` / `ops.ts` | 元数据 / 执行 / 写操作的 IPC 薄分发（无业务逻辑，先过 validate） |
-| 连接 | `conn.ts` + `conn<Kind>.ts` × 10 | kind → 实现的分发（协议兼容走 `isMysqlFamily`）；每类一个建连/query 文件 |
+| 连接 | `conn.ts` + `conn<Kind>.ts` × 11 | kind → 实现的分发（协议兼容走 `isMysqlFamily`）；每类一个建连/query 文件 |
 | 生命周期 | `util.ts` · `tunnel.ts` · `queryRegistry.ts` | 连接池 / SSH 隧道 / 取消查询（依赖 electron） |
 | 纯函数 | `errors` / `serialize` / `sqlClassify` / `validate` / `import*` | **无 electron 依赖，全部可单测** |
 | 适配器 | `adapters/` | `base.ts`（接口+兜底，独立存放避免循环依赖）· `index.ts`（`Record` 编译期穷尽）· 每协议族一个 · `dialect.ts` |
@@ -372,6 +390,8 @@ export function doSomething(a: string, b?: number): Foo
 `DB_KIND_CAPABILITIES` → ② `drivers/registry.ts` 的 `DB_DRIVERS` → ③ `connXxx.ts` + `conn.ts`
 分发（兼容则进 `MYSQL_FAMILY_KINDS`）→ ④ `adapters/xxx.ts` + `adapters/index.ts` 登记 →
 ⑤ 渲染层一般免改，确认 `DbBrandIcon` / `connectionString` 有覆盖。
+> 达梦（dm）是个反例提醒：**协议不同但占位符同为 `?`**，别顺手塞进 `isMysqlFamily`——
+> 它的事务、`SET SCHEMA`、日期取数都与 mysql 链路不同，独立 `connDm.ts` + `dm.ts` 适配器反而更省事。
 **新 family（非 SQL 方言）额外动**：`DbFamily` 联动 `CANCELABLE_DB_KINDS` /
 `DB_KIND_CAPABILITIES.canSqlConsole` 门控（见 db.test.ts 的族一致性断言）+ `ModuleContent.tsx`
 视图分发 + 专属视图组件（参照 InfluxDB 的 `MeasurementView`：Flux 结果转表后复用 `ResultTable`）。

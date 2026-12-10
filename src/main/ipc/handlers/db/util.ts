@@ -75,8 +75,11 @@ export interface ActiveConnection {
    * 改在 query 内经 DbQueryCancelHooks 注册「本次查询专属」的取消回调——
    * 并发查询各自持有取消句柄，取消按发起方精确定位。
    *
-   * 两者都未提供 = 该类型不支持中断（SQLite 同步执行、Redis 无单命令撤销，
+   * 两者都未提供 = 该类型不支持中断（Redis 无单命令撤销，
    * 见 shared 的 CANCELABLE_DB_KINDS）；取消请求时返回明确提示而非静默失败。
+   *
+   * SQLite 用**请求级**通道：注册的回调会终止承载该查询的 worker 线程
+   * （同步 WASM 无语句级中断手段），连接随之失效、需重连。
    */
   cancelQuery?: () => void | Promise<void>;
   query: (

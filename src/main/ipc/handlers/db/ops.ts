@@ -223,7 +223,8 @@ export function registerDbOpsHandlers(): void {
   );
 
   // 中断正在执行的查询（按连接 + 发起方定位）。
-  // 不支持中断的类型（SQLite 同步执行 / Redis 无单命令撤销）返回明确提示，而非静默失败。
+  // 不支持中断的类型（Redis 无单命令撤销）返回明确提示，而非静默失败。
+  // 注意 SQLite 的中断有副作用：终止 worker 线程，连接随之失效需重连（见 shared 的类型清单注释）。
   ipcMain.handle(
     IpcChannels.DB_CANCEL_QUERY,
     async (event, id: string, owner?: string): Promise<{ ok: boolean; error?: string }> => {

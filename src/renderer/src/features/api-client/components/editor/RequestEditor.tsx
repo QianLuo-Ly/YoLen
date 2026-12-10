@@ -113,20 +113,29 @@ export function RequestEditor({ request }: Props) {
   // （替代 effect 内 setState，避免触发 set-state-in-effect 规则与额外渲染）
   const [prevRequest, setPrevRequest] = useState(request);
   if (prevRequest !== request) {
+    // 只有「切换到另一条请求」才重置编辑器与响应区。同一条请求的引用变化来自
+    // saveRequest（persist 换掉 store 缓存对象）：照旧全量重置的话，用户点「保存」
+    // 的瞬间刚拿到的响应与断言结果就被清空，表现为「保存一下结果就没了」。
+    const switched = prevRequest.id !== request.id;
     setPrevRequest(request);
-    setName(request.name);
-    setMethod(request.method);
-    setUrl(request.url);
-    setParams(request.params);
-    setHeaders(request.headers);
-    setBody(request.body);
-    setAuth(request.auth ?? { type: 'none' });
-    setTests(request.tests ?? []);
-    setPreScript(request.preScript ?? '');
-    setPostScript(request.postScript ?? '');
-    setExtract(request.extract ?? []);
-    setResult(null);
-    setAssertionResults([]);
+    if (switched) {
+      setName(request.name);
+      setMethod(request.method);
+      setUrl(request.url);
+      setParams(request.params);
+      setHeaders(request.headers);
+      setBody(request.body);
+      setAuth(request.auth ?? { type: 'none' });
+      setTests(request.tests ?? []);
+      setPreScript(request.preScript ?? '');
+      setPostScript(request.postScript ?? '');
+      setExtract(request.extract ?? []);
+      setResult(null);
+      setAssertionResults([]);
+    } else if (prevRequest.name !== request.name && name === prevRequest.name) {
+      // 同一条请求被侧栏重命名：本地没有正在修改名称时才同步，避免打断输入
+      setName(request.name);
+    }
   }
 
   // 当前请求快照（供生成代码 / 导出 / 发送记录用）

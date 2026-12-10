@@ -1763,15 +1763,37 @@
 }
 
 /* 官方包名（次级列，等宽字体）：180px 装得下最长的 @influxdata/influxdb-client（27 字符）。
-   窄格时这一列先缩（min-width 90px 保底），实在放不下才走 ellipsis + title 悬停 */
+   窄格时这一列先缩（min-width 90px 保底），实在放不下才走 ellipsis + title 悬停。
+   行内 flex 是为了容纳「共用 N」标记：包名本体允许省略，标记本身不缩 */
 .drvlist-row-pkg {
   flex: 0 1 180px;
   min-width: 90px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   font-family: var(--font-mono);
   color: var(--fg-dim);
+}
+
+.drvlist-row-pkg-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 「共用 N」标记：多个协议映射到同一官方包（mysql2 供 MySQL 系 5 种协议），
+   磁盘与下载都只有一份——更新任意一行即更新整包 */
+.drvlist-share-tag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--fg-dim);
+  background: color-mix(in srgb, var(--fg-dim) 14%, transparent);
   white-space: nowrap;
 }
 

@@ -19,6 +19,7 @@ const ALL_KINDS: DbKind[] = [
   'doris',
   'postgres',
   'oracle',
+  'dm',
   'mssql',
   'clickhouse',
   'sqlite'
@@ -33,8 +34,8 @@ describe('escapeSql（按类型转义字符串字面量）', () => {
       expect(escapeSql(kind, "a\\b'c")).toBe("a\\\\b''c");
     }
   });
-  it('PG / SQLite / MSSQL / Oracle：仅单引号双写，反斜杠是字面量', () => {
-    for (const kind of ['postgres', 'sqlite', 'mssql', 'oracle'] as const) {
+  it('PG / SQLite / MSSQL / Oracle / 达梦：仅单引号双写，反斜杠是字面量', () => {
+    for (const kind of ['postgres', 'sqlite', 'mssql', 'oracle', 'dm'] as const) {
       expect(escapeSql(kind, "O'Brien")).toBe("O''Brien");
       expect(escapeSql(kind, 'a\\b')).toBe('a\\b');
     }
@@ -65,6 +66,9 @@ describe('tableRef（按类型拼表引用）', () => {
   });
   it('Oracle：schema 即 owner，"库"."表"', () => {
     expect(tableRef('oracle', 'db', 't')).toBe('"db"."t"');
+  });
+  it('达梦：schema 即模式，"库"."表"（与 Oracle 同形）', () => {
+    expect(tableRef('dm', 'db', 't')).toBe('"db"."t"');
   });
   it('PostgreSQL："schema"."表"（缺省 public）', () => {
     expect(tableRef('postgres', 'db', 't')).toBe('"public"."t"');
@@ -118,6 +122,11 @@ describe('buildSelectSql（分页查询 SQL 生成）', () => {
   it('Oracle：OFFSET-FETCH（不强制 ORDER BY）', () => {
     expect(buildSelectSql('oracle', 'db', 't', '', null, 0)).toBe(
       'SELECT * FROM "db"."t" OFFSET 0 ROWS FETCH NEXT 200 ROWS ONLY'
+    );
+  });
+  it('达梦：LIMIT/OFFSET（实测 DM8 支持，不走 Oracle 的 OFFSET-FETCH）', () => {
+    expect(buildSelectSql('dm', 'db', 't', '', null, 0)).toBe(
+      'SELECT * FROM "db"."t" LIMIT 200 OFFSET 0'
     );
   });
   it('WHERE / 排序 / 分页组合', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SettingKeys } from '@shared/types/settings';
-import { proxyUri, toProxyConfig } from './proxy';
+import { proxyUri, toProxyConfig, isValidProxyHost } from './proxy';
 
 describe('proxyUri', () => {
   it('无凭据时原样返回代理地址', () => {
@@ -81,5 +81,27 @@ describe('toProxyConfig', () => {
       [SettingKeys.PROXY_PORT]: 3128.7
     });
     expect(config?.url).toBe('http://proxy.corp:3129');
+  });
+});
+
+describe('isValidProxyHost（端口必须是独立字段）', () => {
+  it('域名 / IPv4 合法', () => {
+    expect(isValidProxyHost('proxy.corp')).toBe(true);
+    expect(isValidProxyHost('127.0.0.1')).toBe(true);
+  });
+
+  it('host:port 误填被拒绝（否则拼出 http://h:8080:8080，new URL 直接抛错）', () => {
+    expect(isValidProxyHost('proxy.corp:8080')).toBe(false);
+  });
+
+  it('IPv6 字面量合法（方括号形式与多冒号简写都不误伤）', () => {
+    expect(isValidProxyHost('[::1]')).toBe(true);
+    expect(isValidProxyHost('fe80::1')).toBe(true);
+  });
+
+  it('非法字符 / 空值 / 超长一律拒绝', () => {
+    expect(isValidProxyHost('')).toBe(false);
+    expect(isValidProxyHost('http://proxy.corp')).toBe(false);
+    expect(isValidProxyHost('a'.repeat(254))).toBe(false);
   });
 });

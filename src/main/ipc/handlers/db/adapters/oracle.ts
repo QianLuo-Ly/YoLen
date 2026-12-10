@@ -1,5 +1,5 @@
 import { BASE_ADAPTER, type DbMetaAdapter } from './base';
-import { buildOracleDdl, normalizeFieldRows } from './dialect';
+import { buildSimpleDdl, normalizeFieldRows } from './dialect';
 
 /**
  * Oracle 适配器：schema 即用户（database 参数为 owner，表名大小写不敏感，默认大写存储），
@@ -94,7 +94,7 @@ export const oracleAdapter: DbMetaAdapter = {
       [owner, table.toUpperCase()]
     );
     const pkCols = new Set(pkRes.rows.map((r) => String(r['name'] ?? '')));
-    return buildOracleDdl(columns, pkCols, owner, table);
+    return buildSimpleDdl('oracle', columns, owner, table, { notNullFlag: 'N', pkCols });
   },
 
   async createDatabase() {

@@ -56,9 +56,7 @@ export function createMainWindow(theme: ResolvedTheme): BrowserWindow {
     // 自定义标题栏：隐藏系统标题栏，由渲染层自绘（保留系统窗口按钮 overlay）
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     titleBarOverlay:
-      process.platform === 'win32'
-        ? { ...TITLEBAR_OVERLAY_COLORS[theme], height: 40 }
-        : undefined,
+      process.platform === 'win32' ? { ...TITLEBAR_OVERLAY_COLORS[theme], height: 40 } : undefined,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

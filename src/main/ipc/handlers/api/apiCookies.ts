@@ -66,6 +66,46 @@ function normalizeDomain(domain: string): string {
 }
 
 /**
+ * 常见公共后缀（保守清单，**不是完整 PSL**）。
+ *
+ * 为什么需要它：`domainMatches` 只校验「域是主机的域或父域」，`a.com` 返回
+ * `Set-Cookie: Domain=com` 能通过（`com` 是 `a.com` 的父域），于是这条 cookie 以
+ * `hostOnly=false` 入库，之后访问 `bank.com` 会被 `selectCookiesForUrl` 回填——一次
+ * 恶意响应即可向同一 TLD 下的所有站点注入凭据。浏览器靠 PSL 拒绝这类 Domain，
+ * 这里用「单标签一律拒绝 + 常见多级后缀清单」挡住绝大多数形态；不在清单里的冷门后缀仍会漏。
+ */
+const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'ltd.uk', 'plc.uk',
+  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
+  'co.kr', 'or.kr', 'ne.kr',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
+  'com.hk', 'org.hk', 'net.hk', 'edu.hk', 'gov.hk',
+  'com.tw', 'org.tw', 'net.tw', 'edu.tw', 'gov.tw',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.nz', 'net.nz', 'org.nz', 'govt.nz',
+  'co.za', 'org.za', 'web.za',
+  'com.br', 'net.br', 'org.br', 'gov.br',
+  'com.mx', 'org.mx', 'gob.mx',
+  'co.in', 'net.in', 'org.in', 'gov.in',
+  'com.sg', 'net.sg', 'org.sg', 'gov.sg',
+  'com.my', 'net.my', 'org.my', 'gov.my',
+  'co.id', 'or.id', 'web.id', 'go.id',
+  'com.tr', 'net.tr', 'org.tr', 'gov.tr',
+  'com.sa', 'net.sa', 'org.sa', 'gov.sa',
+  'co.il', 'org.il', 'net.il', 'gov.il',
+  'com.ar', 'net.ar', 'org.ar', 'gob.ar'
+]);
+
+/** 该域是否「公共后缀」本身（不能用作 cookie 的 Domain 属性） */
+export function isPublicSuffix(domain: string): boolean {
+  const d = normalizeDomain(domain);
+  if (!d) return true;
+  // 单标签（com / io / localhost）一律不可作为域 cookie 的 Domain
+  if (!d.includes('.')) return true;
+  return MULTI_LABEL_PUBLIC_SUFFIXES.has(d);
+}
+
+/**
  * 解析单条 `Set-Cookie` 头。
  * - 按 `;` 切分（`Expires` 内只有逗号没有分号，切分安全）
  * - Max-Age 优先于 Expires（RFC 6265 §5.3）
@@ -141,6 +181,8 @@ export function parseSetCookie(
     const normalized = normalizeDomain(domainAttr);
     // 必须是请求主机的域或子域，否则该 cookie 非法（防第三方域注入）
     if (!normalized || !domainMatches(normalized, hostname)) return null;
+    // 公共后缀本身不能当 Domain：否则 `.com` 级别的 cookie 会泄漏给同 TLD 的所有站点
+    if (isPublicSuffix(normalized)) return null;
     domain = normalized;
     hostOnly = false;
   }

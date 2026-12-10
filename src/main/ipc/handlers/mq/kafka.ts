@@ -145,6 +145,24 @@ function buildTailSeekOffsets(
   return parts.map((p, i) => ({ partition: p.partition, seek: p.end - shares[i] }));
 }
 
+/** admin 握手超时：kafkajs 的 retry 在 broker 慢启动时会拖很久（外层 10s 兜底前就该收手） */
+const ADMIN_CONNECT_TIMEOUT_MS = 8_000;
+
+/** 带清理的本地超时（与外层 withMqTimeout 的区别：这里超时后由调用方真正断开底层） */
+async function withLocalTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
   const { Kafka, logLevel } = loadMqDriver('kafka') as typeof Kafkajs;
   // TLS 校验策略与证书链统一解析（含自定义 CA / 客户端证书，PEM 在主进程内解密）：
@@ -182,7 +200,14 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
   // 无常驻 socket 可监控断线——连接池中的 Kafka 条目是「配置 + 客户端实例」，
   // broker 宕机时由后续操作报错反馈（与 RabbitMQ/ActiveMQ 的长连接断线推送机制不同）。
   const admin = kafka.admin();
-  await admin.connect();
+  try {
+    await withLocalTimeout(admin.connect(), ADMIN_CONNECT_TIMEOUT_MS, 'Kafka 管理连接超时');
+  } catch (error) {
+    // 超时/失败时 connect 可能仍在后台重试：主动断一次。否则外层 withMqTimeout 已经
+    // 给用户报失败，迟到的 admin 仍会连上并长期占着一组 socket（无人再 disconnect）。
+    void Promise.resolve(admin.disconnect()).catch(() => undefined);
+    throw error;
+  }
   await admin.disconnect();
 
   return {
@@ -282,6 +307,11 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
           consumer.on(consumer.events.CRASH, (e) => {
             const err = e.payload?.error;
             crashError = err instanceof Error ? err : new Error(safeString(err) ?? '消费组异常');
+            // 必须在这里主动结算：CRASH 表示消费循环已停，eachMessage 再也不会被调用，
+            // 光记 crashError 只会让定时器到期时把「消费中断」当成「队列就这些消息」静默返回。
+            finish(() =>
+              reject(new Error(`消费组异常：${crashError?.message ?? '未知原因'}`))
+            );
           });
           void (async () => {
             try {
@@ -551,9 +581,7 @@ export async function connectKafka(cfg: MqConnectionConfig): Promise<MqDriver> {
             metrics: [
               metric('Broker 数', formatCount(cluster.brokers.length), {
                 // broker 列表放 hint：节点不多时比单独一列更好读
-                hint: cluster.brokers
-                  .map((b) => `${b.nodeId}（${b.host}:${b.port}）`)
-                  .join('、')
+                hint: cluster.brokers.map((b) => `${b.nodeId}（${b.host}:${b.port}）`).join('、')
               }),
               metric('集群 ID', cluster.clusterId ?? '—')
             ]

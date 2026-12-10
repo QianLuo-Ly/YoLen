@@ -5,7 +5,7 @@ import type { TlsVerifyMode } from './types/tls';
 /**
  * 按数据库类型引用标识符（表名 / 列名 / 库名），标识符内的引号双写转义。
  * 引用符：MySQL 协议族（mysql / mariadb / doris）与 ClickHouse 用反引号（ClickHouse 双引号
- * 在部分设置下被当字符串字面量），PostgreSQL / SQLite / Oracle 用双引号，SQL Server 用方括号。
+ * 在部分设置下被当字符串字面量），PostgreSQL / SQLite / Oracle / 达梦 用双引号，SQL Server 用方括号。
  * 主进程（DDL / SHOW 拼接）与渲染进程（SQL 生成）共用；协议族判定复用 isMysqlFamily。
  * @param kind 数据库类型；无 SQL 标识符语义的类型（redis / mongodb / es / influxdb）抛错
  * @param name 原始标识符，不做大小写转换
@@ -14,8 +14,8 @@ import type { TlsVerifyMode } from './types/tls';
 export function quoteIdent(kind: DbKind, name: string): string {
   if (isMysqlFamily(kind) || kind === 'clickhouse') return `\`${name.replace(/`/g, '``')}\``;
   if (kind === 'mssql') return `[${name.replace(/]/g, ']]')}]`;
-  // SQLite / PostgreSQL / Oracle 用双引号包裹标识符（SQLite 也兼容反引号，双引号更符合标准 SQL）
-  if (kind === 'postgres' || kind === 'sqlite' || kind === 'oracle') {
+  // SQLite / PostgreSQL / Oracle / 达梦 用双引号包裹标识符（SQLite 也兼容反引号，双引号更符合标准 SQL）
+  if (kind === 'postgres' || kind === 'sqlite' || kind === 'oracle' || kind === 'dm') {
     return `"${name.replace(/"/g, '""')}"`;
   }
   // redis / mongodb / es / influxdb 无 SQL 标识符语义，此前静默落进双引号分支，

@@ -1,78 +1,31 @@
-import { readFile, writeFile, rename, rm } from 'fs/promises';
 import { existsSync, statSync } from 'fs';
-import { resolve, dirname, basename, isAbsolute, join } from 'path';
+import { dirname, isAbsolute, resolve } from 'path';
 import type { DbConnectionConfig } from '@shared/types';
-import { loadDriver, type ActiveConnection } from './util';
-import { QUERY_ROW_LIMIT, sanitize } from './serialize';
 import { messageOf } from '@shared/utils';
+import { broadcastConnectedIds, connections, type ActiveConnection } from './util';
+import { SqliteHost } from './sqlite/host';
+import { isReadStatement } from './sqlite/classify';
+import { driversNodeModulesDir } from '../../../drivers/install';
 
 /**
- * 职责：SQLite 驱动（sql.js 纯 JS/WASM 实现）。
- * 限制（sql.js 设计决定，非 YoLen 实现）：
+ * 职责：SQLite 驱动（sql.js 纯 JS/WASM 实现），**全部数据库操作在 worker 线程执行**。
+ *
+ * 为什么必须搬进 worker：sql.js 是同步 WASM，一条全表扫描或无限递归 CTE 会把执行线程
+ * 一直占住，期间事件循环完全停摆。放在主进程里等于整个应用卡死——连「取消」按钮的 IPC
+ * 都收不到，除了强杀进程没有任何办法。搬进 worker 后主进程永远可响应，
+ * 且 terminate 成为真正可行的中断手段（同步 WASM 没有别的打断方式）。
+ *
+ * 该驱动的固有限制（sql.js 设计决定，非 YoLen 实现）：
  * - 全内存：连接时完整加载到内存、关闭时写回磁盘，大文件（>100MB）不适合生产级场景。
  * - 单连接独占：同一 .db 的多个连接各持独立内存副本，A 的写入对 B 不可见直到 B 重连。
  * - 写后持久化：每次写操作与关闭连接时导出写回文件。
- * - 无超时中断：同步 WASM 执行，无法设语句超时；无限递归 CTE 之类会阻塞主进程。
+ * - 查询超时 / 取消 = **终止 worker 并让连接失效**，用户需重新连接（已提交数据不丢：
+ *   写操作后立即落盘）。这是同步 WASM 的唯一可行中断方式，见 sqlite/host.ts。
  */
-interface SqlJsDatabase {
-  close: () => void;
-  /** sql.js 的 run 不返回受影响行数（返回数据库内部对象），写影响数须用 getRowsModified() */
-  run: (sql: string, params?: unknown[]) => void;
-  /** 最近一次 INSERT/UPDATE/DELETE 影响的行数 */
-  getRowsModified: () => number;
-  exec: (sql: string) => Array<{
-    columns: string[];
-    values: unknown[][];
-  }>;
-  prepare: (sql: string) => {
-    bind: (params: unknown[]) => boolean;
-    step: () => boolean;
-    getAsObject: () => Record<string, unknown>;
-    get: () => unknown[];
-    free: () => void;
-  };
-  export: () => Uint8Array;
-}
 
-interface SqlJsModule {
-  Database: new (data?: Uint8Array) => SqlJsDatabase;
-}
-
-/**
- * 判定 `WITH ...` 语句的主语句是否为写操作（写 CTE）。
- *
- * 不能用 `/\b(insert|update|...)\b/` 整体匹配：CTE 正文、列名、字符串字面量里出现
- * 这些词（`msg LIKE '%delete%'`、`inserted_at`）会造成误判，把合法读 CTE 送进 db.run
- * （结果被丢弃还触发无谓落盘）。做法：先剥掉注释与字符串/引号字面量，再对 CTE 的
- * 括号组做配平扫描——跳过每个 `name [(cols)] AS (...)` 平衡组，首个组外的关键字即主语句。
- */
-export function isWriteCteStatement(sql: string): boolean {
-  const s = sql
-    .replace(/--[^\n]*/g, ' ')
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/'(?:[^']|'')*'/g, "''")
-    .replace(/"(?:[^"]|"")*"/g, '""');
-  const start = s.search(/\S/);
-  if (start === -1 || !/^with\b/i.test(s.slice(start))) return false;
-  let depth = 0;
-  let sawGroup = false; // 已完整越过至少一个 `(...)` 平衡组
-  for (let i = start; i < s.length; i += 1) {
-    const c = s[i];
-    if (c === '(') depth += 1;
-    else if (c === ')') {
-      depth -= 1;
-      if (depth === 0) sawGroup = true;
-    } else if (depth === 0 && sawGroup && !/\s/.test(c)) {
-      // 括号组外首个非空白字符：逗号 = 还有下一个 CTE，其余即主语句关键字
-      if (c === ',') {
-        sawGroup = false;
-        continue;
-      }
-      return /^(insert|update|delete|replace)\b/i.test(s.slice(i));
-    }
-  }
-  return false; // 结构异常（未闭合等）按读路径处理，保持旧行为
-}
+// 测试与外部调用沿用 connSqlite 的导入路径：实际判定逻辑在 sqlite/classify.ts
+// （worker 也要用，不能留在依赖 electron 的本文件里）
+export { isReadStatement, isWriteCteStatement } from './sqlite/classify';
 
 /** 创建 SQLite 连接：文件路径作为 database，全部数据在内存中操作，写入后持久化 */
 export async function createSqliteConnection(
@@ -110,126 +63,84 @@ export async function createSqliteConnection(
     }
   }
 
-  const driver = (await loadSqliteDriver()) as SqlJsModule;
-  const data = existsSync(filePath) ? await readFile(filePath) : undefined;
-  const db = new driver.Database(data);
+  // 驱动目录在主线程算好传给 worker（worker 里拿不到 electron.app）
+  const host = await SqliteHost.open({
+    driverDir: driversNodeModulesDir(),
+    filePath
+  });
 
-  return {
+  /**
+   * host 失效（超时 / 取消 / 线程崩溃）后把连接从池里摘掉并广播。
+   *
+   * 必须摘：连接对象只是 host 的一层壳，host 死了它还留在 connections 里就是「假活」——
+   * 侧栏状态点继续亮着，用户对着一条死连接反复操作，每次都要撞一次超时才明白发生了什么。
+   * 摘掉后状态点实时熄灭，下一次 DB_CONNECT 会按「未连接」正常重建。
+   * （引用比对防误删：同一 id 可能已被新连接顶替）
+   */
+  let self: ActiveConnection | null = null;
+  const dropIfFailed = (): void => {
+    if (!host.failed || !self || connections.get(config.id) !== self) return;
+    connections.delete(config.id);
+    broadcastConnectedIds();
+  };
+
+  self = {
     kind: 'sqlite',
     host: filePath,
     // SQLite 无端口概念， port 复用为 0
     port: 0,
     close: async () => {
-      // 关闭前将内存数据库写回文件，避免用户编辑后断开连接丢失未保存的修改
+      // 关闭前将内存数据库写回文件，避免用户编辑后断开连接丢失未保存的修改。
+      // host.close 保证线程一定被终止，失败原因在此留痕（调用方 disconnect 会吞掉异常）
       try {
-        await persistSqlite(db, filePath);
+        await host.close();
       } catch (error) {
-        // 持久化失败不阻断关闭（文件可能被外部删除/锁定），但必须留痕——静默吞掉 = 用户改动丢失无感知
         console.error(`[sqlite] 关闭前持久化失败（${filePath}）:`, messageOf(error));
       }
-      db.close();
     },
     ping: async () => {
-      db.exec('SELECT 1');
+      // 顺带验证 worker 仍然活着：超时 / 取消后 host 已失效，这里会立刻抛错，
+      // 让 DB_CONNECT 的幂等探测走「断开重建」而不是复用一条死连接
+      await host.query('SELECT 1', []);
     },
-    query: async (sql, params) => {
-      const trimmed = sql.trim().toLowerCase();
-      const isExplain = trimmed.startsWith('explain');
-      // WITH ... INSERT/UPDATE/DELETE 是**写语句**（写 CTE），必须走 db.run 落盘——
-      // 只按前缀 startsWith('with') 判读会把写 CTE 当查询执行后跳过持久化，改动静默丢失
-      const isSelect =
-        !isExplain &&
-        (trimmed.startsWith('select') || (trimmed.startsWith('with') && !isWriteCteStatement(sql)));
-      if (isSelect || isExplain) {
-        const stmt = db.prepare(sql);
-        try {
-          stmt.bind((params ?? []) as unknown[]);
-          const rows: Record<string, unknown>[] = [];
-          const keys = new Set<string>();
-          // 行数上限：与关系型驱动（QUERY_ROW_LIMIT = 1000）一致，
-          // 防大表全量拉取冻结内存/UI（sql.js 全内存运行，大结果集代价更高）
-          // 长度判断必须在左：&& 短路求值，若把 step() 放左侧，每轮会先消耗一行再判断上限，
-          // 恰好 QUERY_ROW_LIMIT+1 行时第 LIMIT+1 行被 step 掉却不入 rows，
-          // 随后的 hasMore 探测取到的是第 LIMIT+2 行（不存在）→ 误报 hasMore=false 且静默丢行。
-          while (rows.length < QUERY_ROW_LIMIT && stmt.step()) {
-            const row = stmt.getAsObject();
-            rows.push(row);
-            Object.keys(row).forEach((k) => keys.add(k));
-          }
-          // 是否还有更多：上限处再探测一次（与 mysql/pg 的 normalizeRows hasMore 语义一致）
-          const hasMore = rows.length >= QUERY_ROW_LIMIT && stmt.step();
-          return {
-            fields: [...keys],
-            rows: sanitize(rows) as Record<string, unknown>[],
-            rowCount: rows.length,
-            hasMore
-          };
-        } finally {
-          // 异常路径也必须释放 statement，否则 sql.js 的 WASM 内存持续泄漏
-          stmt.free();
+    query: async (sql, params, _options, cancelHooks) => {
+      // 中断 = 终止 worker（同步 WASM 无法打断在途语句），连接随之失效。
+      // 注册到本次查询专属的取消钩子：并发查询各自持有句柄，取消不会误伤别人的查询
+      cancelHooks?.registerCancel(() => {
+        host.abort('查询已取消');
+      });
+
+      const bound = (params ?? []) as unknown[];
+      try {
+        if (isReadStatement(sql)) {
+          return await host.query(sql, bound);
         }
+        // 写路径：先执行，再单独落盘——落盘的超时预算与查询不同（导出大库可能远慢于 30s）
+        const { rowCount } = await host.exec(sql, bound);
+        await host.persist();
+        return { fields: [], rows: [], rowCount };
+      } catch (error) {
+        // 失败原因是 host 失效（而非 SQL 本身有错）：摘连接，让 UI 立刻反映真实状态
+        dropIfFailed();
+        throw error;
       }
-      db.run(sql, (params ?? []) as unknown[]);
-      // 写操作后持久化到文件（SQLite 在内存中运行，显式保存避免数据丢失）
-      await persistSqlite(db, filePath);
-      // 受影响行数：sql.js 的 db.run 不返回 { changes }（返回数据库内部对象），
-      // 正确 API 是 getRowsModified()（最近一次 INSERT/UPDATE/DELETE 影响的行数）
-      return { fields: [], rows: [], rowCount: db.getRowsModified() };
     },
     listDatabases: async () => {
       // SQLite 文件即数据库；侧栏「库」层展示固定主库名 main
       return ['main'];
     },
     listTables: async () => {
-      const res = db.exec(
-        `SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name <> 'sqlite_sequence' ORDER BY name`
-      );
-      if (!res.length) return [];
-      return res[0].values.map((row) => String(row[0]));
+      try {
+        return await host.listTables();
+      } catch (error) {
+        dropIfFailed();
+        throw error;
+      }
     },
     createDatabase: async () => {
-      // SQLite 建库即创建/打开文件，已在连接时完成；这里只刷新文件句柄
-      await persistSqlite(db, filePath);
+      // SQLite 建库即创建/打开文件，已在连接时完成；这里只刷新文件
+      await host.persist();
     }
   };
-}
-
-/** 加载 sql.js 驱动（CJS 入口返回 Promise 化的 init 结果） */
-async function loadSqliteDriver(): Promise<unknown> {
-  try {
-    const mod = loadDriver('sqlite');
-    // sql.js CJS 入口 exports 一个函数，调用后返回 { Database }
-    if (typeof mod === 'function') {
-      return (mod as () => Promise<unknown>)();
-    }
-    return mod;
-  } catch (error) {
-    throw new Error(
-      `SQLite 驱动加载失败：${messageOf(error)}。请确认 sql.js 已正确安装（WASM 文件需与主模块同目录）。`,
-      { cause: error }
-    );
-  }
-}
-
-/**
- * 把内存数据库写回文件。
- *
- * 必须原子写（同目录临时文件 + rename）：这是用户的真实 .db 文件，
- * 直接 writeFile 覆盖时写一半崩溃/断电 = 库文件永久损坏——数据库工具最不能踩的雷。
- * 同目录保证 rename 不跨卷（跨卷 rename 会退化为 copy，失去原子性）。
- */
-async function persistSqlite(db: SqlJsDatabase, filePath: string): Promise<void> {
-  const data = db.export();
-  const tmpPath = join(
-    dirname(filePath),
-    `.${basename(filePath)}.tmp-${process.pid}-${Date.now()}`
-  );
-  try {
-    await writeFile(tmpPath, data);
-    await rename(tmpPath, filePath);
-  } catch (error) {
-    // 落盘失败清理临时文件，不留垃圾；原文件未被触碰（rename 未执行或失败时）
-    await rm(tmpPath, { force: true }).catch(() => {});
-    throw error;
-  }
+  return self;
 }

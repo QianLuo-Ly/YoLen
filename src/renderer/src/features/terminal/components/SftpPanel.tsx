@@ -39,6 +39,12 @@ function parentOf(path: string): string {
  */
 export function SftpPanel({ connId }: Props) {
   const [path, setPath] = useState('/');
+  // 目录的实时镜像：传输是异步的，完成时不能再读 run() 闭包里的旧 path，
+  // 否则「传输中用户进了子目录」会被强制跳回原目录（列表与位置一起丢）
+  const pathRef = useRef(path);
+  useEffect(() => {
+    pathRef.current = path;
+  }, [path]);
   const [items, setItems] = useState<SftpItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -134,7 +140,8 @@ export function SftpPanel({ connId }: Props) {
     try {
       const achieved = await action();
       if (achieved !== false) showToast(successMsg);
-      loadDir(path);
+      // 刷新「当前」目录而非点击时的目录：传输期间用户可以继续浏览
+      loadDir(pathRef.current);
       return achieved !== false;
     } catch (e) {
       setError(messageOf(e));

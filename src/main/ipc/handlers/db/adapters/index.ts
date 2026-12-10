@@ -2,6 +2,7 @@ import type { DbKind } from '@shared/types';
 import { mysqlFamilyAdapter } from './mysqlFamily';
 import { postgresAdapter } from './postgres';
 import { oracleAdapter } from './oracle';
+import { dmAdapter } from './dm';
 import { mssqlAdapter } from './mssql';
 import { clickhouseAdapter } from './clickhouse';
 import { influxdbAdapter } from './influxdb';
@@ -39,6 +40,7 @@ const ADAPTERS: Record<DbKind, DbMetaAdapter> = {
   oceanbase: mysqlFamilyAdapter,
   postgres: postgresAdapter,
   oracle: oracleAdapter,
+  dm: dmAdapter,
   mssql: mssqlAdapter,
   clickhouse: clickhouseAdapter,
   influxdb: influxdbAdapter,

@@ -35,6 +35,9 @@ export const DB_DRIVERS: Record<DbKind, DriverSpec> = {
   postgres: { package: 'pg', version: '^8.22.0' },
   // oracledb@6 thin 模式纯 JS，无需 Oracle Client；版本范围与 package.json devDependencies 同步维护
   oracle: { package: 'oracledb', version: '^6.10.0' },
+  // 达梦 DM8 官方 Node 驱动：纯 JS 实现（包内无 .node / DLL，不依赖本机安装达梦客户端），
+  // 与本项目「运行时直装官方包」的模型完全兼容；版本号形如 1.0.yyyyMMdd，故范围为整主版本
+  dm: { package: 'dmdb', version: '^1.0.52452' },
   redis: { package: 'ioredis', version: '^6.0.0' },
   mongodb: { package: 'mongodb', version: '^7.5.0' },
   es: { package: '@elastic/elasticsearch', version: '^9.5.0' },
