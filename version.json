@@ -1,6 +1,6 @@
 {
   "version": "1.10.3",
   "notes": "服务器监控升级：支持多分区磁盘用量与容量告警、网络累计流量、折线图刻度自适应；彻底移除 K8s 模块，依赖与安装包更精简；修复 SSH 错误提示为空等一批问题",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.2/YoLen-1.10.2-setup.exe",
-  "sha512": "y8O84LNOLSWKXeEP4EmaQsqJgEG35kn5aPAerEtO16JVmUZgqReeyIMyMTYhWkeQuz31QVu08aXe8GwLlbVDMw=="
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.3/YoLen-1.10.3-setup.exe",
+  "sha512": "O5PfhcWvavgGFI92UQt12n2YqMFkDBpbrvnCGI6Twl7CnRQPhOpcOJdTGd5zPdwG0JhZAsodIXW+PA4QLlJFuw=="
 }
