@@ -1,6 +1,6 @@
 {
   "name": "yolen",
-  "version": "1.10.2",
+  "version": "1.10.3",
   "description": "YoLen - 一站式开发者工具箱（终端 / 数据库 / API 客户端 / 消息队列面板）",
   "main": "./out/main/index.js",
   "author": "YoLen",
@@ -39,7 +39,6 @@
     "@elastic/elasticsearch": "^9.5.0",
     "@eslint/js": "^10.0.1",
     "@influxdata/influxdb-client": "^1.35.0",
-    "@kubernetes/client-node": "^1.4.0",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.7",

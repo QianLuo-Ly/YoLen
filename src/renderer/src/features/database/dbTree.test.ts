@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { DbKind } from '@shared/types';
 import { decodeIdPart } from '../types';
-import { dbNodeId, parseTableEntries, schemaNodeId, tableNodeId } from './dbTree';
+import { dbNodeId, hintItem, parseTableEntries, schemaNodeId, tableNodeId } from './dbTree';
+
+describe('hintItem（树内提示节点）', () => {
+  it('不可展开、不可选中：模块有 loadChildren 时否则会渲染出箭头，看起来像能下钻的空节点', () => {
+    const item = hintItem('hint|c1|0', '连接失败', '请检查连接配置后重试');
+    expect(item.expandable).toBe(false);
+    expect(item.selectable).toBe(false);
+    expect(item.name).toBe('连接失败');
+    expect(item.subtitle).toBe('请检查连接配置后重试');
+  });
+});
 
 describe('树节点 id 组成（dbNodeId / schemaNodeId / tableNodeId）', () => {
   it('round-trip：名称含 | % 中文时各段可还原且不歧义', () => {

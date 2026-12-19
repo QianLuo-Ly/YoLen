@@ -48,6 +48,25 @@ describe('friendlySshError（SSH/SFTP 错误友好化）', () => {
     expect(out.length).toBe(121);
     expect(out.endsWith('…')).toBe(true);
   });
+
+  it('空/纯空白错误消息不返回空文案（否则界面只剩空红框）', () => {
+    // 三种实际出现过的形态：空串、空白串、空 message 的 Error
+    for (const empty of ['', '   ', '\r\n', new Error(''), { message: '' }]) {
+      const out = friendlySshError(empty);
+      expect(out.trim().length).toBeGreaterThan(0);
+      expect(out).toContain('SSH 连接失败');
+    }
+  });
+
+  it('空消息但有错误标识时把标识带出来（便于定位）', () => {
+    const err = new Error('');
+    err.name = 'ProtocolError';
+    (err as Error & { level?: string }).level = 'protocol';
+    const out = friendlySshError(err);
+    expect(out).toContain('SSH 连接失败');
+    expect(out).toContain('ProtocolError');
+    expect(out).toContain('protocol');
+  });
 });
 
 describe('friendlySftpError（SFTP 操作场景错误）', () => {

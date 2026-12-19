@@ -212,28 +212,6 @@ export const IpcChannels = {
   MQ_METRICS: 'mq:metrics',
   /** MQ 连接池变化广播（负载为当前在线连接 id 列表，主进程 → 渲染层） */
   MQ_CONNECTED_CHANGED: 'mq:connected-changed',
-  /** 下载 Kubernetes 驱动（用户点击触发；从官方 npm registry 下载） */
-  K8S_ENSURE_DRIVER: 'k8s:ensure-driver',
-  /** 检查 Kubernetes 驱动是否已安装 */
-  K8S_DRIVER_READY: 'k8s:driver-ready',
-  /** 读取 kubeconfig 中的上下文列表 */
-  K8S_LIST_CONTEXTS: 'k8s:list-contexts',
-  /** 切换当前上下文 */
-  K8S_SET_CONTEXT: 'k8s:set-context',
-  /** 获取集群信息（版本/server） */
-  K8S_CLUSTER_INFO: 'k8s:cluster-info',
-  /** 列出命名空间 */
-  K8S_LIST_NAMESPACES: 'k8s:list-namespaces',
-  /** 列出 Pod */
-  K8S_LIST_PODS: 'k8s:list-pods',
-  /** 列出 Deployment */
-  K8S_LIST_DEPLOYMENTS: 'k8s:list-deployments',
-  /** 列出 Service */
-  K8S_LIST_SERVICES: 'k8s:list-services',
-  /** 读取 Pod 日志 */
-  K8S_POD_LOGS: 'k8s:pod-logs',
-  /** 删除 Pod */
-  K8S_DELETE_POD: 'k8s:delete-pod',
   /** 检查 DB/MQ 驱动更新（官方 npm 元数据比对磁盘版本；设置页驱动管理用） */
   DRIVER_CHECK_UPDATES: 'drivers:check-updates',
   /** 更新单个驱动到范围内最高版本（force 重装；module ∈ db/mq，kind 为对应 DbKind/MqKind） */
@@ -346,7 +324,7 @@ export interface UpdateDownloadResult {
   error?: string;
 }
 
-/** 驱动归属模块（设置页驱动管理清单；K8s 模块已隐藏、无品牌图标，不在清单内） */
+/** 驱动归属模块（设置页驱动管理清单，只有数据库 / 消息队列两类） */
 export type DriverModule = 'db' | 'mq';
 
 /** 单个驱动在官方 npm 源上的版本状态（清单一条） */

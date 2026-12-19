@@ -24,6 +24,17 @@ export function tableNodeId(
 }
 
 /**
+ * 树内提示节点（连接失败 / 未连接 / 列表截断等）。
+ *
+ * `expandable: false` 必须有：模块注册了 loadChildren 后，任何没有静态 children 的节点都会
+ * 渲染出展开箭头——提示行会变成「看起来可以下钻」的假节点（点开还是它自己）。
+ * `selectable: false`：提示行没有对应的右侧内容，单击不应把它当成选中项高亮。
+ */
+export function hintItem(id: string, name: string, subtitle = ''): ModuleItem {
+  return { id, name, subtitle, description: '', expandable: false, selectable: false };
+}
+
+/**
  * 解析表列表条目（无 schema 层级的类型为纯名；PostgreSQL / SQL Server 返回 "schema|table"，
  * 兼容旧缓存纯表名回退到能力矩阵登记的默认 schema）。
  */
@@ -77,7 +88,7 @@ export async function loadTablesOf(
   connected: boolean
 ): Promise<ModuleItem[]> {
   const hint = (name: string, subtitle: string): ModuleItem[] => [
-    { id: `hint|${connId}|${database}`, name, subtitle, description: '' }
+    hintItem(`hint|${connId}|${database}`, name, subtitle)
   ];
   const conn = loadConnection(connId);
   const kind = conn?.kind ?? 'mysql';
@@ -119,12 +130,11 @@ export async function loadTablesOf(
             ? '可在控制台用 SCAN 精确浏览'
             : '可在 SQL 控制台用查询条件缩小范围';
       truncatedHint = [
-        {
-          id: `hint|${connId}|${database}|list-truncated`,
-          name: `仅显示前 ${result.items.length} 个${caps.tableNodeName}`,
-          subtitle: `${caps.tableNodeName}较多已截断，${browseTip}`,
-          description: ''
-        }
+        hintItem(
+          `hint|${connId}|${database}|list-truncated`,
+          `仅显示前 ${result.items.length} 个${caps.tableNodeName}`,
+          `${caps.tableNodeName}较多已截断，${browseTip}`
+        )
       ];
     }
   } else {
@@ -151,10 +161,11 @@ export async function loadTablesOf(
       if (!chosen.includes(key)) groups.delete(key);
     }
   }
-  const kindCaps = dbKindCapabilities(kind);
   if (groups.size === 0) {
-    // 术语按类型族（InfluxDB 是 Bucket / Measurement，Redis 是库 / Key）
-    return hint(`该${kindCaps.dbNodeName}下没有${kindCaps.tableNodeName}`, '');
+    // 确实是空的（服务器上没有任何表/Key，或选中的 schema 全被过滤掉）：返回空子节点，
+    // 展开后什么都不显示。此前这里塞一条「该库下没有 Key」的提示节点，它带展开箭头、
+    // 单击还会被选中，看起来像一个能继续下钻的空 Key，比空白更容易误导
+    return [];
   }
   // 有 schema 层级概念的类型（PostgreSQL / SQL Server），即使只有一个 schema 也要展示；
   // 其余类型无 schema 概念，单 schema 时平铺表节点

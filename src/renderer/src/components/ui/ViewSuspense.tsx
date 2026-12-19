@@ -10,7 +10,7 @@ export function ViewSuspense({ children }: { children: ReactNode }) {
     <Suspense
       fallback={
         <div className="module-page module-page--full">
-          <div className="k8s-loading">加载中…</div>
+          <div className="module-loading">加载中…</div>
         </div>
       }
     >

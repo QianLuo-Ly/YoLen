@@ -2,9 +2,9 @@
 
 把终端、数据库客户端、API 调试工具整合进一个桌面应用，**少装软件**、减少开发过程中频繁切换软件。
 
-> **当前状态（v1.10.2）** —— 终端 / 数据库 / API 客户端 / 消息队列 / 设置五个模块可用，
+> **当前状态（v1.10.3）** —— 终端 / 数据库 / API 客户端 / 消息队列 / 设置五个模块可用，
 > 驱动运行时按需下载；跨模块联动已打通两条闭环：**终端日志 → 复现 API 请求**、
-> **日志行定位值 → SQL 控制台预填**。K8s 模块代码完整保留，但已从界面隐藏（使用率低）。
+> **日志行定位值 → SQL 控制台预填**。
 
 ## 界面预览
 
@@ -76,11 +76,11 @@ npm run dev        # 启动开发模式（热更新）
   启动只解析应用壳 + 当前模块代码——主 bundle 约 **155KB**，xterm / codemirror 等大依赖不用不下载
 - **数据防爆**：SQL 查询行数上限 1000、表格渲染上限 500 行、API 历史上限 50 条、
   Redis SCAN 分页、BLOB 64KB 截断，杜绝大表/大响应冻结内存
-- **驱动不预装**：DB / MQ / K8s 驱动不进安装包，首次使用时按需直装
+- **驱动不预装**：DB / MQ 驱动不进安装包，首次使用时按需直装
 
 ## 驱动按需下载
 
-DB / MQ / K8s 使用的 npm 驱动**不随安装包分发**，首次使用时从官方 npm registry 下载到
+DB / MQ 使用的 npm 驱动**不随安装包分发**，首次使用时从官方 npm registry 下载到
 `userData/drivers/`（含 sha512 完整性校验）；设置页「驱动管理」可查看安装状态、更新到范围内
 最新版本，官方源连不上时可一键切到国内镜像，也可用环境变量 `YOLEN_NPM_REGISTRY` 指向内网镜像。
 驱动版本范围锁定在 `src/main/drivers/registry.ts`，只升不降、只用官方包。
@@ -102,7 +102,7 @@ src/
     ├── app/         # TopNav / Sidebar / ModuleContent
     ├── components/  # icons/（SVG 图标库）· ui/（通用组件）
     ├── providers/ hooks/ utils/
-    ├── features/    # 业务模块：terminal · database · api-client · mq · k8s · settings
+    ├── features/    # 业务模块：terminal · database · api-client · mq · settings
     └── styles/      # global.css（18 个分片 @import 汇总）
 ```
 

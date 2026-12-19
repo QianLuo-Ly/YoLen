@@ -11,12 +11,48 @@ const KEY_ERROR_RE =
 const MAX_ERROR_LEN = 120;
 
 /**
+ * 错误自身标识（name / code / level 里能取到的部分）。
+ *
+ * 用途：驱动层报错**可能没有可读文案**——`new Error('')`、服务端 DISCONNECT 带空白描述、
+ * 或干脆 emit 一个非 Error 对象。此时 `messageOf` 得到空串，界面就只剩一个没有任何文字的红框
+ * （SSH 连接弹窗出现过：红框高度恰好等于空内容的 18px，用户完全无从下手）。
+ * 有标识就写标识、没标识也要说清「底层没给信息」，绝不让空串成为最终文案。
+ */
+function errorIdentity(error: unknown): string {
+  if (error === null || error === undefined) return '';
+  if (typeof error !== 'object') return typeof error;
+  const { name, code, level } = error as { name?: unknown; code?: unknown; level?: unknown };
+  const parts: string[] = [];
+  // 'Error' 是默认名，等于没信息；普通对象没有 name，退回构造器名（Object 除外）
+  const ctor = (error as { constructor?: { name?: unknown } }).constructor?.name;
+  const label = typeof name === 'string' && name.trim() ? name.trim() : '';
+  if (label && label !== 'Error') parts.push(label);
+  else if (typeof ctor === 'string' && ctor && ctor !== 'Object') parts.push(ctor);
+  if (typeof code === 'string' && code.trim()) parts.push(code.trim());
+  else if (typeof code === 'number') parts.push(`code ${code}`);
+  if (typeof level === 'string' && level.trim()) parts.push(level.trim());
+  return parts.join(' / ');
+}
+
+/**
  * SSH/SFTP 错误友好化：把 ssh2 / Node 网络层的英文原始错误翻译为可操作的中文提示；
  * 未匹配的错误截断后透传原消息。连接/命令/SFTP 类错误一律走本函数，
  * 禁止裸 messageOf 透传驱动错误（错误脱敏）。
+ *
+ * 空文案一律兜底：空白消息按「无错误信息」处理（否则界面会出现空红框，见 errorIdentity）。
  */
 export function friendlySshError(error: unknown): string {
-  const message = messageOf(error);
+  // trim 判定：纯空白消息在块级元素里不产生行盒，视觉上同样是空红框
+  const message = messageOf(error).trim();
+  // 无可用文案：空串 / 纯空白 / 非 Error 对象被 String 化后的 "[object Object]"
+  // （ssh2 有若干 emit 非 Error 对象的分支，都属这一类）。提前返回，别让空串混进下面的映射
+  if (!message || /^\[object \w+\]$/.test(message)) {
+    const identity = errorIdentity(error);
+    return (
+      `SSH 连接失败：底层未返回可读的错误信息${identity ? `（${identity}）` : ''}，` +
+      '请确认目标主机在线、sshd 已启动、端口（含虚拟机端口转发）指向正确的转发目标'
+    );
+  }
   if (HANDSHAKE_TIMEOUT_RE.test(message)) {
     return 'SSH 握手超时：15 秒内未完成连接握手，请检查主机地址、端口与网络连通性';
   }

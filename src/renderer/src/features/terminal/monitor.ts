@@ -17,14 +17,29 @@ export interface NetworkSample {
   txBytes: number;
 }
 
+/** 单个挂载点的磁盘用量（df -kP 一行，伪文件系统已过滤） */
+export interface DiskUsage {
+  /** 挂载点（如 /、/var、/data） */
+  mount: string;
+  /** 已用容量（KB，df 的 Used 列） */
+  usedKb: number;
+  /** 总容量（KB，df 的 1024-blocks 列） */
+  totalKb: number;
+  /**
+   * 使用率（0-100）。取 df 的 Capacity 列而非 used/total 自算：
+   * ext4 等预留块会让自算值低于 df 显示的 Use%，两边对不上时用户只会信 df
+   */
+  pct: number;
+}
+
 /** 一次轮询解析出的监控指标（null = 该项暂不可用） */
 export interface MonitorStats {
   /** CPU 使用率（0-100，需要两次采样差值，首次为 null） */
   cpuPct: number | null;
   memUsedMb: number | null;
   memTotalMb: number | null;
-  diskUsedKb: number | null;
-  diskTotalKb: number | null;
+  /** 各挂载点用量（根分区在前、其余按使用率降序；空数组 = 无数据） */
+  disks: DiskUsage[];
   load1: number | null;
   load5: number | null;
   load15: number | null;
@@ -34,6 +49,10 @@ export interface MonitorStats {
   netRxRate: number | null;
   /** 网络发送速率（字节/秒，需要两次采样差值，首次为 null） */
   netTxRate: number | null;
+  /** 网络累计接收字节（自本次启动；/proc/net/dev 计数器，重启清零） */
+  netRxBytes: number | null;
+  /** 网络累计发送字节（自本次启动） */
+  netTxBytes: number | null;
   /** 主机名 */
   hostname: string | null;
   /** 内核版本 */
@@ -57,7 +76,10 @@ export interface MonitorSample {
 export const MONITOR_CMD = [
   "echo '--cpu--'; head -1 /proc/stat",
   "echo '--mem--'; grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree' /proc/meminfo 2>/dev/null",
-  "echo '--df--'; df -kP / 2>/dev/null | tail -1",
+  // 磁盘：df 全量挂载点（只看 / 会漏掉真正先写满的 /var、/data）。
+  // 必须加 timeout：df 会 statfs 每个挂载点，遇到失联的 NFS/CIFS 会一直阻塞，
+  // 整条轮询命令随之挂死（SSH 侧无输出超时后整批指标全丢）；3s 未完成则退回只查根分区
+  "echo '--df--'; timeout 3 df -kP 2>/dev/null || df -kP / 2>/dev/null",
   "echo '--load--'; cat /proc/loadavg 2>/dev/null",
   "echo '--uptime--'; cut -d. -f1 /proc/uptime 2>/dev/null",
   "echo '--net--'; cat /proc/net/dev 2>/dev/null",
@@ -108,14 +130,87 @@ export function parseMeminfo(text: string): { totalMb: number; availableMb: numb
   return { totalMb: Math.round(total / 1024), availableMb: Math.round(available / 1024) };
 }
 
-/** 解析 df -kP 输出行的根分区行（1024-blocks Used）→ KB；格式不合法返回 null */
-export function parseDfKb(line: string): { usedKb: number; totalKb: number } | null {
-  const parts = line.trim().split(/\s+/);
-  if (parts.length < 5) return null;
-  const total = Number(parts[1]);
-  const used = Number(parts[2]);
-  if (Number.isNaN(total) || Number.isNaN(used) || total <= 0) return null;
-  return { usedKb: used, totalKb: total };
+/**
+ * 伪文件系统设备名（df -kP 不输出文件系统类型，只能按设备名排除）。
+ * 混进「磁盘快满」列表只会造成误报：tmpfs 的用量其实是内存占用，snap 的 squashfs 恒为 100%，
+ * 内核虚拟盘（proc/sysfs/cgroup 等）容量无意义。
+ */
+const PSEUDO_FS_NAMES = new Set([
+  'tmpfs',
+  'devtmpfs',
+  'udev',
+  'none',
+  'shm',
+  'squashfs',
+  'ramfs',
+  'proc',
+  'sysfs',
+  'devpts',
+  'cgroup',
+  'cgroup2',
+  'mqueue',
+  'hugetlbfs',
+  'debugfs',
+  'tracefs',
+  'securityfs',
+  'pstore',
+  'bpf',
+  'configfs',
+  'fusectl',
+  'autofs',
+  'binfmt_misc',
+  'nsfs',
+  'efivarfs',
+  'sunrpc',
+  'selinuxfs',
+  'rpc_pipefs'
+]);
+
+/** 循环设备（snap 等 squashfs 镜像挂载）不是真实容量，排除 */
+const LOOP_DEVICE_RE = /^\/dev\/loop\d+$/;
+
+/**
+ * 解析 `df -kP` 输出 → 真实文件系统列表（根分区在前，其余按使用率降序）。
+ * - 无 schema 的容器/精简系统里 df 可能为空 → 返回空数组（调用方显示「暂无数据」）
+ * - 同一设备被 bind mount 多次时只保留首个，避免同一块盘在列表里重复出现
+ * - 挂载点允许含空格（-P 保证一行一个文件系统，末尾用 (.+) 整体捕获）
+ */
+export function parseDfList(text: string): DiskUsage[] {
+  // 设备 → 已收录下标：同一设备 bind mount 多次时只保留一个挂载点，
+  // 且优先保留路径更短的那个（`/` 一定短于 `/data`，不会被 bind mount 顶掉根分区）
+  const deviceIndex = new Map<string, number>();
+  const disks: DiskUsage[] = [];
+  for (const line of text.split('\n')) {
+    const m = line.match(/^(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)%\s+(.+)$/);
+    if (!m) continue;
+    const [, device, totalRaw, usedRaw, , capRaw, mountRaw] = m;
+    const totalKb = Number(totalRaw);
+    const usedKb = Number(usedRaw);
+    if (!Number.isFinite(totalKb) || totalKb <= 0 || !Number.isFinite(usedKb)) continue;
+    if (PSEUDO_FS_NAMES.has(device) || LOOP_DEVICE_RE.test(device)) continue;
+    const mount = mountRaw.trim();
+    if (!mount) continue;
+    const cap = Number(capRaw);
+    const pct = Number.isFinite(cap)
+      ? Math.min(100, Math.max(0, cap))
+      : Math.round((usedKb / totalKb) * 100);
+    const seenAt = deviceIndex.get(device);
+    if (seenAt !== undefined) {
+      if (mount.length < disks[seenAt].mount.length) {
+        disks[seenAt] = { mount, usedKb, totalKb, pct };
+      }
+      continue;
+    }
+    deviceIndex.set(device, disks.length);
+    disks.push({ mount, usedKb, totalKb, pct });
+  }
+  // 根分区固定首位（运维第一眼看的基线），其余按使用率降序：快满的排前面，
+  // 卡片只展示前几条时不会把真正告警的分区挤到「另有 N 个」里
+  return disks.sort((a, b) => {
+    if (a.mount === '/') return b.mount === '/' ? 0 : -1;
+    if (b.mount === '/') return 1;
+    return b.pct - a.pct;
+  });
 }
 
 /** 解析 /proc/loadavg 前三个字段 → 1/5/15 分钟平均负载 */
@@ -199,7 +294,7 @@ export function parseMonitorOutput(
   const sections = splitSections(raw);
   const cpuLine = sections.get('cpu')?.trim();
   const memText = sections.get('mem');
-  const dfLine = sections.get('df')?.trim();
+  const dfText = sections.get('df');
   const loadLine = sections.get('load')?.trim();
   const uptimeLine = sections.get('uptime')?.trim();
   const netText = sections.get('net');
@@ -208,11 +303,11 @@ export function parseMonitorOutput(
   const coresLine = sections.get('cores')?.trim();
   const osLine = sections.get('os')?.trim();
   const archLine = sections.get('arch')?.trim();
-  if (!cpuLine && !memText && !dfLine && !loadLine) return null;
+  if (!cpuLine && !memText && !dfText?.trim() && !loadLine) return null;
 
   const cpu = cpuLine ? parseCpuSample(cpuLine) : null;
   const mem = memText ? parseMeminfo(memText) : null;
-  const disk = dfLine ? parseDfKb(dfLine) : null;
+  const disks = dfText ? parseDfList(dfText) : [];
   const load = loadLine ? parseLoadavg(loadLine) : null;
   const uptimeSec = uptimeLine ? parseUptimeSec(uptimeLine) : null;
   const net = netText ? parseNetDev(netText) : null;
@@ -229,14 +324,15 @@ export function parseMonitorOutput(
     cpuPct: prevCpu && cpu ? cpuUsage(prevCpu, cpu) : null,
     memUsedMb: mem ? mem.totalMb - mem.availableMb : null,
     memTotalMb: mem ? mem.totalMb : null,
-    diskUsedKb: disk ? disk.usedKb : null,
-    diskTotalKb: disk ? disk.totalKb : null,
+    disks,
     load1: load?.load1 ?? null,
     load5: load?.load5 ?? null,
     load15: load?.load15 ?? null,
     uptimeSec,
     netRxRate: netRates.rxRate,
     netTxRate: netRates.txRate,
+    netRxBytes: net ? net.rxBytes : null,
+    netTxBytes: net ? net.txBytes : null,
     hostname,
     kernel,
     cpuCores: Number.isFinite(cpuCores) ? cpuCores : null,
@@ -313,57 +409,55 @@ export function rateAxis(peakBytes: number | null | undefined): ChartAxis {
 }
 
 // ── 折线图几何（viewBox 单位） ──
-// 刻度标签与折线必须分属两个区域：早前标签画在绘图区内、折线又横跨全宽，
-// 折线会压住/穿过刻度文字（后绘制者在上），故改为「左侧独立刻度栏 + 右侧绘图区」。
+// 刻度标签不再画在 SVG 内：SVG 用 preserveAspectRatio="none" 填满卡片，纵向被拉伸
+// （卡片高 / viewBox 高 ≈ 1.5~1.8 倍），画在里面的文字会随之纵向变形，且固定比例的
+// 刻度栏在短标签（"100%"）旁留下大片空白。现改为「HTML 刻度列（宽度随最长标签自适应）
+// + 占满整宽的 SVG 绘图区」，标签与折线天然分属两个 DOM 区域，不存在压字问题。
 const SPARK_WIDTH = 300;
 const SPARK_HEIGHT = 120;
-/**
- * 左侧刻度栏宽度：标签在栏内水平居中，故宽度需 ≥ 最长标签 + 两侧留白。
- * 最长标签为速率轴的 "1000 MB/s"（9 字符，mono 9px 约 0.6em/字符 ≈ 49），两侧各留约 5。
- */
-const SPARK_AXIS_GUTTER = 60;
-/** 绘图区上下留白：最高/最低刻度线不贴边、标签文字不被视口裁切 */
+/** 绘图区上下留白：最高/最低刻度线不贴边、折线不被视口裁切 */
 const SPARK_PAD_Y = 6;
 
-/** 折线图布局（刻度栏 + 绘图区 + 折线点位） */
+/** 折线图布局（绘图区 + 折线点位 + 网格线） */
 export interface SparkLayout {
   /** SVG 视口尺寸（viewBox 用） */
   width: number;
   height: number;
-  /** 绘图区左右边界：折线与网格线只在此区间内绘制 */
-  plotLeft: number;
-  plotRight: number;
   /** 折线点位（"x,y"，可直接用于 <polyline points>） */
   points: string[];
   /** 各刻度对应的水平网格线 y（与 axis.ticks 同序） */
   gridYs: number[];
-  /** 刻度标签中心 x（刻度栏内水平居中；纵向由调用方与刻度线对齐） */
-  labelCenter: number;
+}
+
+/** 值 → y 坐标（0 贴底、轴顶贴顶；越界值按轴顶/轴底钳制，避免画出视口） */
+function yOfValue(value: number, max: number): number {
+  const clamped = Math.min(Math.max(value, 0), max);
+  return SPARK_HEIGHT - SPARK_PAD_Y - (clamped / max) * (SPARK_HEIGHT - SPARK_PAD_Y * 2);
 }
 
 /**
- * 计算折线图布局：刻度标签独占左侧刻度栏（栏内水平居中），折线与网格线只画在其右侧——
- * 从几何上保证「折线不压刻度标签」。有效采样点少于 2 个时返回 null（调用方渲染占位）。
+ * 刻度在绘图区内的纵向相对位置（0 = 视口顶、1 = 视口底），供渲染层把 HTML 刻度标签
+ * 定位到与网格线同高的位置。与 sparkLayout 共用 yOfValue，标签与网格线的对齐不靠两处
+ * 各写一份比例维持。
+ */
+export function tickOffsets(axis: ChartAxis): number[] {
+  const max = axis.max > 0 ? axis.max : 1;
+  return axis.ticks.map((tick) => yOfValue(tick.value, max) / SPARK_HEIGHT);
+}
+
+/**
+ * 计算折线图布局：折线与网格线横跨整个 SVG 视口（刻度标签在 SVG 外的 HTML 列里）。
+ * 有效采样点少于 2 个时返回 null（调用方渲染占位）。
  */
 export function sparkLayout(data: Array<number | null>, axis: ChartAxis): SparkLayout | null {
   const nums = data.filter((v): v is number => v != null && Number.isFinite(v));
   if (nums.length < 2) return null;
   const max = axis.max > 0 ? axis.max : 1;
-  /** 值 → y 坐标（0 贴底、轴顶贴顶；越界值按轴顶绘制，避免画出视口） */
-  const yOf = (v: number): number => {
-    const clamped = Math.min(Math.max(v, 0), max);
-    return SPARK_HEIGHT - SPARK_PAD_Y - (clamped / max) * (SPARK_HEIGHT - SPARK_PAD_Y * 2);
-  };
-  const plotLeft = SPARK_AXIS_GUTTER;
-  const plotRight = SPARK_WIDTH;
-  const stepX = (plotRight - plotLeft) / (nums.length - 1);
+  const stepX = SPARK_WIDTH / (nums.length - 1);
   return {
     width: SPARK_WIDTH,
     height: SPARK_HEIGHT,
-    plotLeft,
-    plotRight,
-    points: nums.map((v, i) => `${(plotLeft + i * stepX).toFixed(1)},${yOf(v).toFixed(1)}`),
-    gridYs: axis.ticks.map((tick) => yOf(tick.value)),
-    labelCenter: plotLeft / 2
+    points: nums.map((v, i) => `${(i * stepX).toFixed(1)},${yOfValue(v, max).toFixed(1)}`),
+    gridYs: axis.ticks.map((tick) => yOfValue(tick.value, max))
   };
 }

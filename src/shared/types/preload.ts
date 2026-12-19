@@ -80,14 +80,6 @@ import type {
   MqResetOffsetsResult,
   MqTailResult
 } from './mq';
-import type {
-  K8sActionResult,
-  K8sClusterInfo,
-  K8sContext,
-  K8sDeploymentSummary,
-  K8sPodSummary,
-  K8sServiceSummary
-} from './k8s';
 import type { ConfigExportBundle, ConfigExportResult } from './config-transfer';
 
 /**
@@ -338,21 +330,6 @@ export interface YolenApi extends RuntimeInfo {
   onMqEvent: (listener: (event: MqEvent) => void) => () => void;
   /** 订阅 MQ 连接池变化（负载为当前在线连接 id 列表） */
   onMqConnectedChanged: (listener: (ids: string[]) => void) => () => void;
-  ensureK8sDriver: () => Promise<{ ok: boolean; error?: string }>;
-  isK8sDriverReady: () => Promise<boolean>;
-  listK8sContexts: () => Promise<K8sContext[] | { error: string }>;
-  setK8sContext: (name: string) => Promise<{ ok: boolean; error?: string }>;
-  getK8sClusterInfo: () => Promise<K8sClusterInfo>;
-  listK8sNamespaces: () => Promise<string[]>;
-  listK8sPods: (namespace: string) => Promise<K8sPodSummary[]>;
-  listK8sDeployments: (namespace: string) => Promise<K8sDeploymentSummary[]>;
-  listK8sServices: (namespace: string) => Promise<K8sServiceSummary[]>;
-  getK8sPodLogs: (
-    namespace: string,
-    pod: string,
-    tailLines: number
-  ) => Promise<{ ok: boolean; logs?: string; error?: string }>;
-  deleteK8sPod: (namespace: string, pod: string) => Promise<K8sActionResult>;
   /** 导出全部配置为单个 JSON 文件（保存对话框；凭据按 `enc:` 密文导出，不导出明文） */
   exportAllConfig: (bundle: ConfigExportBundle) => Promise<ConfigExportResult>;
   /** 选择配置文件并返回内容（导入用；格式识别与写入在渲染层完成） */

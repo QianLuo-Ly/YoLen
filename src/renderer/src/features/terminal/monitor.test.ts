@@ -4,7 +4,7 @@ import {
   netRate,
   niceStep,
   parseCpuSample,
-  parseDfKb,
+  parseDfList,
   parseLoadavg,
   parseMeminfo,
   parseMonitorOutput,
@@ -13,6 +13,8 @@ import {
   percentAxis,
   rateAxis,
   sparkLayout,
+  tickOffsets,
+  type ChartAxis,
   type CpuSample,
   type NetworkSample
 } from './monitor';
@@ -53,15 +55,53 @@ describe('parseMeminfo', () => {
   });
 });
 
-describe('parseDfKb', () => {
-  it('解析根分区行', () => {
-    expect(parseDfKb('/dev/sda1 104857600 52428800 52428800 50% /')).toEqual({
-      totalKb: 104857600,
-      usedKb: 52428800
-    });
+describe('parseDfList', () => {
+  const DF = [
+    'Filesystem     1024-blocks     Used Available Capacity Mounted on',
+    '/dev/sda1        104857600 52428800  52428800      50% /',
+    '/dev/sdb1        209715200 188743680 20971520      90% /data',
+    '/dev/sdc1         52428800  5242880  47185920      10% /var',
+    'tmpfs              8192000        0   8192000       0% /dev/shm',
+    'devtmpfs           4000000        0   4000000       0% /dev',
+    '/dev/loop0          129024   129024         0     100% /snap/core/1'
+  ].join('\n');
+
+  it('解析真实文件系统：过滤 tmpfs / devtmpfs / loop 镜像', () => {
+    expect(parseDfList(DF).map((d) => d.mount)).toEqual(['/', '/data', '/var']);
   });
-  it('格式非法返回 null', () => {
-    expect(parseDfKb('short')).toBeNull();
+
+  it('根分区固定首位，其余按使用率降序（快满的排前面）', () => {
+    const disks = parseDfList(DF);
+    expect(disks[0].mount).toBe('/');
+    expect(disks.slice(1).map((d) => d.pct)).toEqual([90, 10]);
+  });
+
+  it('使用率取 df 的 Capacity 列（与终端 df 输出一致，不按 used/total 自算）', () => {
+    // used/total = 50%，Capacity 同为 50%；ext4 预留块场景下两者会不同，此时以 Capacity 为准
+    expect(parseDfList('/dev/sda1 1000 400 600 47% /')[0].pct).toBe(47);
+  });
+
+  it('同一设备 bind mount 多次只保留首个挂载点', () => {
+    const disks = parseDfList('/dev/sda1 1000 500 500 50% /\n/dev/sda1 1000 500 500 50% /data');
+    expect(disks).toHaveLength(1);
+    expect(disks[0].mount).toBe('/');
+  });
+
+  it('bind mount 排在根分区之前时，仍保留路径更短的根分区', () => {
+    const disks = parseDfList('/dev/sda1 1000 500 500 50% /data\n/dev/sda1 1000 500 500 50% /');
+    expect(disks).toHaveLength(1);
+    expect(disks[0].mount).toBe('/');
+  });
+
+  it('挂载点含空格时整体保留（-P 一行一个文件系统）', () => {
+    const disks = parseDfList('/dev/sdd1 1000 200 800 20% /mnt/my disk');
+    expect(disks[0].mount).toBe('/mnt/my disk');
+  });
+
+  it('表头 / 非法行 / 空输出返回空数组', () => {
+    expect(parseDfList('Filesystem 1024-blocks Used Available Capacity Mounted on')).toEqual([]);
+    expect(parseDfList('')).toEqual([]);
+    expect(parseDfList('garbage')).toEqual([]);
   });
 });
 
@@ -126,7 +166,9 @@ describe('parseMonitorOutput', () => {
     'MemTotal:       16384000 kB',
     'MemAvailable:    4096000 kB',
     '--df--',
-    '/dev/sda1 104857600 52428800 52428800 50% /',
+    'Filesystem     1024-blocks     Used Available Capacity Mounted on',
+    '/dev/sda1        104857600 52428800  52428800      50% /',
+    '/dev/sdb1        209715200 188743680 20971520      90% /data',
     '--load--',
     '0.50 0.40 0.30 1/234 1234',
     '--uptime--',
@@ -153,20 +195,25 @@ describe('parseMonitorOutput', () => {
       cpuPct: null,
       memUsedMb: 12000,
       memTotalMb: 16000,
-      diskUsedKb: 52428800,
-      diskTotalKb: 104857600,
       load1: 0.5,
       load5: 0.4,
       load15: 0.3,
       uptimeSec: 12345,
       netRxRate: null,
       netTxRate: null,
+      netRxBytes: 1000,
+      netTxBytes: 2000,
       hostname: 'myhost',
       kernel: '6.1.0',
       cpuCores: 8,
       osRelease: 'Ubuntu 22.04.3 LTS',
       arch: 'x86_64'
     });
+    // 磁盘：根分区在前，其余按使用率降序
+    expect(s!.stats.disks.map((d) => [d.mount, d.pct])).toEqual([
+      ['/', 50],
+      ['/data', 90]
+    ]);
   });
 
   it('二次采样：CPU 与网络速率计算正确', () => {
@@ -235,7 +282,7 @@ describe('折线图纵轴（percentAxis / rateAxis / niceStep）', () => {
   });
 });
 
-describe('sparkLayout（折线图几何：刻度栏与绘图区分离）', () => {
+describe('sparkLayout（折线图几何：折线横跨整个视口）', () => {
   const axis = percentAxis();
 
   it('有效采样点少于 2 个返回 null（调用方渲染占位）', () => {
@@ -244,27 +291,12 @@ describe('sparkLayout（折线图几何：刻度栏与绘图区分离）', () =>
     expect(sparkLayout([null, Number.NaN], axis)).toBeNull();
   });
 
-  it('刻度标签在刻度栏内水平居中', () => {
-    for (const data of [[1, 2, 3], [0, 100], Array.from({ length: 90 }, (_, i) => i % 100)]) {
-      const layout = sparkLayout(data, axis)!;
-      expect(layout.labelCenter).toBe(layout.plotLeft / 2);
-    }
-  });
-
-  it('最宽标签居中后仍不伸入绘图区（折线不可能压住标签）', () => {
-    const layout = sparkLayout([1, 2, 3], axis)!;
-    // 最长刻度文本 "1000 MB/s"（9 字符），mono 9px 字符宽约 0.6em
-    const halfWidth = (9 * 9 * 0.6) / 2;
-    expect(layout.labelCenter + halfWidth).toBeLessThanOrEqual(layout.plotLeft - 5);
-    expect(layout.labelCenter - halfWidth).toBeGreaterThanOrEqual(0);
-  });
-
-  it('折线与网格线只在绘图区内（x 自绘图区左缘起、不越右边界）', () => {
+  it('折线自视口左缘起、到右缘止（刻度标签已移出 SVG，不再预留刻度栏）', () => {
     const layout = sparkLayout([10, 20, 30], axis)!;
     const xs = layout.points.map((p) => Number(p.split(',')[0]));
-    expect(xs[0]).toBe(layout.plotLeft);
-    expect(Math.max(...xs)).toBeCloseTo(layout.plotRight);
-    expect(Math.min(...xs)).toBeGreaterThanOrEqual(layout.plotLeft);
+    expect(xs[0]).toBe(0);
+    expect(Math.max(...xs)).toBeCloseTo(layout.width);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(0);
     expect(layout.gridYs.length).toBe(axis.ticks.length);
   });
 
@@ -273,9 +305,6 @@ describe('sparkLayout（折线图几何：刻度栏与绘图区分离）', () =>
     for (const y of layout.gridYs) {
       expect(y).toBeGreaterThan(0);
       expect(y).toBeLessThan(layout.height);
-      // 字号 9 的标签：基线 y+3 的降部与升部均不出视口
-      expect(y + 3).toBeLessThanOrEqual(layout.height);
-      expect(y - 6).toBeGreaterThanOrEqual(0);
     }
   });
 
@@ -284,5 +313,34 @@ describe('sparkLayout（折线图几何：刻度栏与绘图区分离）', () =>
     const ys = layout.points.map((p) => Number(p.split(',')[1]));
     expect(Math.min(...ys)).toBeGreaterThan(0);
     expect(Math.max(...ys)).toBeLessThan(layout.height);
+  });
+});
+
+describe('tickOffsets（HTML 刻度列的纵向定位比例）', () => {
+  it('与网格线一一对应、值越大越靠上，且首尾都在视口内', () => {
+    const axis = percentAxis();
+    const layout = sparkLayout([0, 100], axis)!;
+    const ratios = tickOffsets(axis);
+    expect(ratios).toHaveLength(layout.gridYs.length);
+    ratios.forEach((r, i) => expect(r * layout.height).toBeCloseTo(layout.gridYs[i]));
+    // axis.ticks 升序（0 → 100），故比例自顶向下递减
+    for (let i = 1; i < ratios.length; i += 1) {
+      expect(ratios[i]).toBeLessThan(ratios[i - 1]);
+    }
+    expect(ratios[0]).toBeCloseTo(114 / 120); // 0% 贴底留白
+    expect(ratios[ratios.length - 1]).toBeCloseTo(6 / 120); // 100% 贴顶留白
+  });
+
+  it('刻度值超出轴范围时按轴顶/轴底钳制', () => {
+    const axis: ChartAxis = {
+      max: 100,
+      ticks: [
+        { value: -50, label: '-50' },
+        { value: 150, label: '150' }
+      ]
+    };
+    const [below, above] = tickOffsets(axis);
+    expect(below).toBeCloseTo(114 / 120); // 低于轴底 → 贴底留白
+    expect(above).toBeCloseTo(6 / 120); // 高于轴顶 → 贴顶留白
   });
 });

@@ -72,7 +72,7 @@ export function ToolbarSep() {
 }
 
 export interface ToolButtonProps {
-  /** 图标组件（可选；纯文字按钮如 k8s「日志」可不传） */
+  /** 图标组件（可选；纯文字按钮可不传） */
   icon?: ComponentType<ToolbarButtonIconProps>;
   /** 鼠标悬停提示文案 */
   title: string;
@@ -88,7 +88,7 @@ export interface ToolButtonProps {
 }
 
 /**
- * 工具按钮：带边框的「图标+文字」小按钮（request-tools / mq / k8s 页内工具行）。
+ * 工具按钮：带边框的「图标+文字」小按钮（各模块页内工具行）。
  * 与 ToolbarButton 的透明图标按钮是两种视觉风格，结构统一在此组件。
  */
 export function ToolButton({

@@ -125,10 +125,10 @@
   color: var(--fg);
 }
 
+/* 选中项：与侧栏连接选中项（.sidebar-row.active）同一套强调底色 + 主色文字 */
 .topnav-item.active {
-  background: var(--bg-active);
-  color: var(--fg-bright);
-  box-shadow: var(--shadow-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* 右侧设置按钮：永不收缩，始终可见 */
@@ -151,10 +151,9 @@
 }
 
 .topnav-settings.active {
-  background: var(--bg-active);
-  color: var(--fg-bright);
+  background: var(--accent-soft);
+  color: var(--accent);
   border-color: transparent;
-  box-shadow: var(--shadow-sm);
 }
 
 /* ===== 侧栏拖动分隔条 ===== */

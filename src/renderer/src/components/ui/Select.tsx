@@ -10,7 +10,7 @@ interface SelectProps {
   ariaLabel?: string;
   /** 选项文字颜色（key = option value，如 HTTP 方法按类型着色） */
   optionColors?: Record<string, string>;
-  /** 追加类名（如 k8s-select 宽度控制） */
+  /** 追加类名（用于局部宽度等微调） */
   className?: string;
 }
 

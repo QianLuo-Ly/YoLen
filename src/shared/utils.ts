@@ -100,7 +100,7 @@ export function detectJsonFormat(body: string): 'json' | 'text' {
  * 剥离 ANSI 转义序列与控制字符（保留 Tab/换行/回车）：
  * CSI（ESC [ 参数 中间字节 最终字节：颜色/光标/擦除）、OSC/DCS（ESC ] ... 以 BEL 或 ESC \ 终止：标题/超链接）、
  * 其余单字节 C0 控制字符。
- * 远端文本（SSH 输出、MQ 消息、K8s 日志）进提示条 / 标题 / 复制文本前必须清洗，
+ * 远端文本（SSH 输出、MQ 消息、查询结果）进提示条 / 标题 / 复制文本前必须清洗，
  * 防伪造状态行 / 超链接 / 控制字符注入（渲染安全）。
  * 正则用 fromCharCode 构造 ESC，避免字面控制字符触发 ESLint no-control-regex。
  */

@@ -100,7 +100,8 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
     try {
       const result = await window.yolen.testSsh(connectPayload());
       if (result.ok) setTestResult({ ok: true, message: '连接成功' });
-      else recordFailure(result.error ?? '连接失败', result.hostKeyMismatch);
+      // 用 || 而非 ??：主进程返回空文案时也要落到默认提示，否则弹窗只剩下一个空红框
+      else recordFailure(result.error || '连接失败（未返回错误信息）', result.hostKeyMismatch);
     } catch (error) {
       recordFailure(messageOf(error));
     } finally {
@@ -156,7 +157,7 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
       // 成功 → 视图重启 shell；失败 → 视图显示「已断开」（防「显示已连接但终端假死」）
       if (isEdit) notifySshReconnected(config.id);
       if (!res.ok) {
-        recordFailure(`连接失败：${res.error ?? '未知错误'}`, res.hostKeyMismatch);
+        recordFailure(`连接失败：${res.error || '未返回错误信息'}`, res.hostKeyMismatch);
         return;
       }
       // 登记连接池（消除推送到达前的竞态；主进程 SSH_CONNECTED_CHANGED 推送也会同步）
@@ -173,7 +174,7 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
   const handleTrustHostKey = async () => {
     const res = await window.yolen.trustSshHostKey(config.id);
     if (!res.ok) {
-      recordFailure(res.error ?? '信任主机指纹失败', failure?.mismatch);
+      recordFailure(res.error || '信任主机指纹失败', failure?.mismatch);
       return;
     }
     setFailure(null);
@@ -184,7 +185,7 @@ export function NewSshConnectionModal({ onClose, initial }: Props) {
   const handleForgetHostKey = async () => {
     const res = await window.yolen.forgetSshHostKey(config.host.trim() || 'localhost', config.port);
     if (!res.ok) {
-      recordFailure(res.error ?? '清除主机指纹失败');
+      recordFailure(res.error || '清除主机指纹失败');
       return;
     }
     setTestResult({ ok: true, message: '已清除该主机的指纹记录，下次连接将按首次信任处理' });

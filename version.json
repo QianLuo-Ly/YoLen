@@ -1,6 +1,6 @@
 {
-  "version": "1.10.2",
-  "notes": "设置页四个子页重排（外观 / 代理 / 数据管理 / 驱动管理）：卡片按内容密度重新分区，一屏看得完、无需滚动；终端输出按帧合并投递，日志刷屏更顺、尾部不再错位；修复浅色主题启动时标题栏深→浅闪一下",
+  "version": "1.10.3",
+  "notes": "服务器监控升级：支持多分区磁盘用量与容量告警、网络累计流量、折线图刻度自适应；彻底移除 K8s 模块，依赖与安装包更精简；修复 SSH 错误提示为空等一批问题",
   "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.2/YoLen-1.10.2-setup.exe",
   "sha512": "y8O84LNOLSWKXeEP4EmaQsqJgEG35kn5aPAerEtO16JVmUZgqReeyIMyMTYhWkeQuz31QVu08aXe8GwLlbVDMw=="
 }

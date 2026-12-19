@@ -250,6 +250,11 @@
   font-family: var(--font-mono);
 }
 
+/* 达到告警阈值（CPU/内存 ≥80%、磁盘 ≥85%）的当前值转警示色 */
+.monitor-card-value.is-warn {
+  color: var(--danger);
+}
+
 .monitor-card-sub {
   font-size: 12px;
   color: var(--fg-dim);
@@ -257,10 +262,44 @@
   flex-shrink: 0;
 }
 
+/* 折线图：左侧刻度列（宽度随最长标签自适应）+ 右侧铺满的绘图区 */
 .monitor-spark {
   width: 100%;
   flex: 1;
   min-height: 80px;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+/* 刻度列：隐藏的占位文本（最长标签）撑开列宽，各标签绝对定位到对应刻度高度并右对齐 */
+.monitor-spark-axis {
+  position: relative;
+  flex: 0 0 auto;
+  font-size: 10px;
+  line-height: 1;
+  font-family: var(--font-mono);
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+.monitor-spark-axis-pad {
+  display: block;
+  visibility: hidden;
+}
+
+.monitor-spark-axis-tick {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+}
+
+/* 绘图区：preserveAspectRatio="none" 铺满卡片剩余空间 */
+.monitor-spark-plot {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
   display: block;
 }
 
@@ -275,6 +314,86 @@
   color: var(--fg-dim);
   background: var(--bg-active);
   border-radius: var(--radius-sm);
+}
+
+/* 磁盘卡片：多挂载点列表（每行 = 挂载点 + 用量条 + 百分比） */
+.monitor-disk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.monitor-disk-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.monitor-disk-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.monitor-disk-mount {
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* 占满剩余宽度：挂载点长短不一时，容量与百分比仍右对齐成列 */
+  flex: 1;
+  min-width: 0;
+}
+
+.monitor-disk-size {
+  color: var(--fg-dim);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.monitor-disk-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-active);
+  overflow: hidden;
+}
+
+.monitor-disk-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.monitor-disk-bar-fill.is-warn {
+  background: var(--danger);
+}
+
+.monitor-disk-pct {
+  color: var(--fg-dim);
+  text-align: right;
+  flex-shrink: 0;
+  /* 定宽右对齐：各行百分比排成一列，不随位数（9% / 95%）左右跳动 */
+  min-width: 32px;
+}
+
+.monitor-disk-pct.is-warn {
+  color: var(--danger);
+}
+
+.monitor-disk-more {
+  font-size: 11px;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
 }
 
 /* 系统信息卡片：无折线图，纯文本列表 */

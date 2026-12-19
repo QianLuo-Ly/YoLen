@@ -89,7 +89,8 @@ export function SshSessionView({ connId }: Props) {
           if (cancelled) return;
           if (!res.ok) {
             setStatus('error');
-            setError(res.error ?? '连接失败');
+            // || 而非 ??：主进程返回空文案时也要落到默认提示（空串会渲染成一条没有文字的错误条）
+            setError(res.error || '连接失败');
             return;
           }
         }
@@ -100,7 +101,7 @@ export function SshSessionView({ connId }: Props) {
         const shellRes = await window.yolen.startSshShell(connId);
         if (!shellRes.ok && !cancelled) {
           setStatus('error');
-          setError(shellRes.error ?? 'shell 会话启动失败');
+          setError(shellRes.error || 'shell 会话启动失败');
         }
       } catch (e) {
         if (!cancelled) {

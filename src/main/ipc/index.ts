@@ -21,7 +21,6 @@ import { registerDatabaseHandlers } from './handlers/db';
 import { registerSshHandlers } from './handlers/ssh';
 import { registerStoreHandlers } from './handlers/store';
 import { registerMqHandlers } from './handlers/mq';
-import { registerK8sHandlers } from './handlers/k8s';
 import { registerDriverHandlers } from './handlers/drivers';
 import { getBackground, removeBackground, saveBackground } from './handlers/bg';
 import { exportConfigBundle, pickConfigFileText } from './handlers/config';
@@ -109,7 +108,6 @@ export function registerIpcHandlers(): void {
   // 代理连通性测试（设置页「测试连接」）：走与真实请求相同的出网路径，结果即真实可用性
   ipcMain.handle(IpcChannels.PROXY_TEST, (_event, input: unknown) => testProxyConnectivity(input));
   registerMqHandlers();
-  registerK8sHandlers();
   // 驱动管理（设置页）：检查更新 / 更新单个驱动到范围内最高版本
   registerDriverHandlers();
   // 内容区背景图片（保存 dataURL / 移除 / 读取当前 URL）

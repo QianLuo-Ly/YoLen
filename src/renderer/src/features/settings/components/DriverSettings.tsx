@@ -401,12 +401,6 @@ export function DriverSettings() {
 
       <Card title="驱动清单">
         <div className="drvlist-head">
-          <p className="settings-desc">
-            {/* 用表达式承载文案：JSX 文本换行会被折叠成空格，中英混排处会出现多余间隙 */}
-            {
-              '更新检查覆盖全部已安装驱动：应用向 npm 源并发查询，并在版本约束范围内升级至可用的最高版本。多个协议共用同一个 npm 包时仅安装一份（如 MySQL 协议族共用 mysql2）；超出该约束的大版本更新随应用升级一并提供。'
-            }
-          </p>
           {/* 当前源：换镜像后这里立即反映（环境变量强制指定时不可切换，只作展示） */}
           <span
             className="drvlist-source"

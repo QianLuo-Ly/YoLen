@@ -1519,20 +1519,15 @@
   margin-bottom: 12px;
 }
 
-/* 顶部说明行：左文案 + 右「检查源（换源入口）。
-   与卡片标题、下方操作区之间都要留白，否则说明文字像贴在标题上 */
+/* 顶部说明行：仅保留「检查源（换源入口）」，右对齐。
+   与卡片标题、下方操作区之间都要留白 */
 .drvlist-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   flex-wrap: wrap;
   margin: 6px 0 16px;
-}
-
-.drvlist-head .settings-desc {
-  margin: 0;
-  line-height: 1.6;
 }
 
 /* 当前检查源：域名 + 中文短名 + 换源文字按钮 */

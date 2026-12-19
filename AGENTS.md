@@ -40,7 +40,6 @@ src/
     │   ├── database/    #   15 类型 + SQL 控制台 + 表数据/Redis/Mongo/ES/时序测量 视图
     │   ├── api-client/  #   HTTP/WS/SSE/Socket.IO/GraphQL + 压测 + 代码生成
     │   ├── mq/          #   RabbitMQ / Kafka / ActiveMQ / RocketMQ（Pulsar 占位未实现）
-    │   ├── k8s/         #   ⚠️ 功能完整（Pod/Deployment/Service/日志），未在 MODULES 登记、界面隐藏
     │   ├── settings/    #   外观 / 代理 / 字体 / 关于 / 更新日志
     │   └── types.ts     #   ModuleMeta
     └── styles/global.css  # 18 个分片 @import 汇总，勿调 import 顺序
@@ -72,7 +71,7 @@ src/
    参照 `api/` `db/` `mq/` `ssh/`；通道名进 `shared/types` 的
    `IpcChannels`）→ 在 `shared/types/preload.ts` 的 `YolenApi` 上声明方法 →
    `preload/api.ts` 用 `invoke()` 实现（`satisfies YolenApi` 双向校验）
-4. **驱动**：模块依赖 npm 驱动包时（DB/MQ/K8s），在 `main/drivers/registry.ts` 登记
+4. **驱动**：模块依赖 npm 驱动包时（DB/MQ），在 `main/drivers/registry.ts` 登记
    「驱动→官方包+版本范围」，运行时 `ensureDriver()` 直装到 `userData/drivers/`，
    **禁止打进安装包**（electron-builder.yml 已 `!drivers/**`）
 5. **门禁**（全绿才算完成）：
@@ -142,6 +141,8 @@ src/
 - **类型安全**：strict 已开启，禁止 `any` 绕过；IPC 通道要有类型定义。
 - **格式统一**：提交前 `npm run format`。
 - **更新日志**：发版前按 `docs/RELEASE.md` 附录 A 更新根目录 `CHANGELOG.md`。
+  优化与修复**合并为一节 `### 🛠 优化&修复`，固定放在该版本最后**，正文只有一句
+  「修复了一些问题和优化使用体验」，❌ 不逐条描述缺陷与改动（细节留在提交说明/代码注释里）。
 - **安全底线**：`contextIsolation: true` + `sandbox: true` + CSP（生产禁 unsafe-inline），
   不因实现便利降低安全。
 

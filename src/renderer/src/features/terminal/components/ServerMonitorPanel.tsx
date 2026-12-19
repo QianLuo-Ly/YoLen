@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CpuSample, MonitorStats, NetworkSample } from '../monitor';
+import type { CpuSample, DiskUsage, MonitorStats, NetworkSample } from '../monitor';
 import {
   MONITOR_CMD,
   parseMonitorOutput,
   percentAxis,
   rateAxis,
   sparkLayout,
+  tickOffsets,
   type ChartAxis
 } from '../monitor';
 import { formatSize } from '@/utils/format';
@@ -22,21 +23,27 @@ const POLL_MS = 2000;
 const MAX_CONSECUTIVE_FAILURES = 3;
 /** 折线图保留的采样点数 */
 const HISTORY_LEN = 90;
+/** CPU / 内存的告警阈值（%）：当前值达到即转为警示色，运维扫一眼就能看出过载 */
+const WARN_CPU_PCT = 80;
+const WARN_MEM_PCT = 80;
+/** 磁盘容量告警阈值（%）：任一挂载点达到即转警示色；比 CPU/内存留更多余量，磁盘写满的代价更高 */
+const WARN_DISK_PCT = 85;
+/** 磁盘卡片最多展示的挂载点数量：超出折叠成一行说明，避免分区多的机器把卡片撑破网格 */
+const MAX_DISK_ROWS = 4;
 
 /** 单个采样点（百分比或速率） */
 interface MonitorPoint {
   cpu: number | null;
   mem: number | null;
-  disk: number | null;
   netRx: number | null;
   netTx: number | null;
 }
 
 /**
- * 简易折线图：SVG polyline + 水平网格线 + 左侧刻度标签。
+ * 简易折线图：HTML 刻度列 + SVG 绘图区（网格线 + 折线）。
  * 纵轴由 axis 显式给定（不按数据 min-max 缩放）：小数值指标不会出现刻度塌缩成同一标签的情况。
- * 几何来自 monitor.ts 的 sparkLayout：刻度标签独占左侧刻度栏，折线与网格线只画在其右侧，
- * 两者分属不同区域（标签不再被折线压住）。
+ * 刻度标签放在 SVG 之外：SVG 用 preserveAspectRatio="none" 铺满卡片，纵向会被拉伸，
+ * 画在其中的文字会跟着变形；HTML 列还能按最长标签自适应宽度，短标签旁不再留空白。
  */
 function Sparkline({
   data,
@@ -52,56 +59,59 @@ function Sparkline({
   if (!layout) {
     return <div className="monitor-spark-empty">等待采样…</div>;
   }
-
-  const gridLines = axis.ticks.map((tick, idx) => {
-    const y = layout.gridYs[idx];
-    const isTopOrBottom = idx === 0 || idx === axis.ticks.length - 1;
-    return (
-      <g key={tick.value}>
-        <line
-          x1={layout.plotLeft}
-          x2={layout.plotRight}
-          y1={y}
-          y2={y}
-          stroke={isTopOrBottom ? 'var(--border)' : 'var(--border-soft)'}
-          strokeWidth={isTopOrBottom ? 1.2 : 0.8}
-          strokeDasharray={isTopOrBottom ? 'none' : '4,4'}
-        />
-        {/* 刻度标签：刻度栏内水平居中 + 与刻度线纵向居中（y+3 为 9px 字号的视觉居中基线） */}
-        <text
-          x={layout.labelCenter}
-          y={y + 3}
-          textAnchor="middle"
-          fontSize={9}
-          fill="var(--fg-dim)"
-          fontFamily="var(--font-mono, monospace)"
-        >
-          {tick.label}
-        </text>
-      </g>
-    );
-  });
-
+  const offsets = tickOffsets(axis);
+  // 刻度列宽度由最长标签撑开（隐藏的占位文本），标签绝对定位到各自刻度高度并右对齐
+  const widest = axis.ticks.reduce((a, b) => (b.label.length > a.label.length ? b : a));
   return (
-    <svg
-      className="monitor-spark"
-      viewBox={`0 0 ${layout.width} ${layout.height}`}
-      preserveAspectRatio="none"
-      role="img"
-      aria-hidden="true"
-    >
-      {/* 网格线 */}
-      {gridLines}
-      {/* 折线 */}
-      <polyline
-        points={layout.points.join(' ')}
-        fill="none"
-        stroke={stroke}
-        strokeWidth={1.5}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-    </svg>
+    <div className="monitor-spark">
+      <div className="monitor-spark-axis" aria-hidden="true">
+        <span className="monitor-spark-axis-pad">{widest.label}</span>
+        {axis.ticks.map((tick, idx) => (
+          <span
+            key={tick.value}
+            className="monitor-spark-axis-tick"
+            style={{ top: `${offsets[idx] * 100}%` }}
+          >
+            {tick.label}
+          </span>
+        ))}
+      </div>
+      <svg
+        className="monitor-spark-plot"
+        viewBox={`0 0 ${layout.width} ${layout.height}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-hidden="true"
+      >
+        {axis.ticks.map((tick, idx) => {
+          const y = layout.gridYs[idx];
+          const isEdge = idx === 0 || idx === axis.ticks.length - 1;
+          return (
+            <line
+              key={tick.value}
+              x1={0}
+              x2={layout.width}
+              y1={y}
+              y2={y}
+              stroke={isEdge ? 'var(--border)' : 'var(--border-soft)'}
+              strokeWidth={isEdge ? 1.2 : 0.8}
+              strokeDasharray={isEdge ? 'none' : '4,4'}
+              // 非等比拉伸下按视口统一线宽，否则横线/竖线粗细不一致
+              vectorEffect="non-scaling-stroke"
+            />
+          );
+        })}
+        <polyline
+          points={layout.points.join(' ')}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={1.5}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+    </div>
   );
 }
 
@@ -113,6 +123,7 @@ function MonitorCard({
   stroke,
   data,
   axis,
+  warn,
   children
 }: {
   title: string;
@@ -122,17 +133,86 @@ function MonitorCard({
   data: Array<number | null>;
   /** 折线纵轴（百分比 / 速率） */
   axis: ChartAxis;
+  /** 当前值是否达到告警阈值（数值转警示色） */
+  warn?: boolean;
   children?: React.ReactNode;
 }) {
   return (
     <section className="monitor-card">
       <header className="monitor-card-head">
         <span className="monitor-card-title">{title}</span>
-        <span className="monitor-card-value">{value}</span>
+        <span className={`monitor-card-value${warn ? ' is-warn' : ''}`}>{value}</span>
       </header>
       {sub && <div className="monitor-card-sub">{sub}</div>}
       <Sparkline data={data} stroke={stroke} axis={axis} />
       {children}
+    </section>
+  );
+}
+
+/**
+ * 磁盘卡片：多挂载点列表（挂载点 + 用量条 + 百分比），不做折线。
+ * 只画一条折线时无法表达「哪个分区在涨」，而运维真正要看的是「谁快满了」；
+ * 根分区固定首行（基线），其余按使用率降序，最满的分区不会藏在折叠说明里。
+ */
+function DiskCard({ disks }: { disks: DiskUsage[] }) {
+  if (disks.length === 0) {
+    return (
+      <section className="monitor-card">
+        <header className="monitor-card-head">
+          <span className="monitor-card-title">磁盘</span>
+          <span className="monitor-card-value">--</span>
+        </header>
+        <div className="monitor-spark-empty">暂无数据</div>
+      </section>
+    );
+  }
+  // 当前值取最满的分区：与「磁盘快满」的告警语义一致
+  const worst = disks.reduce((a, b) => (b.pct > a.pct ? b : a));
+  const shown = disks.slice(0, MAX_DISK_ROWS);
+  const hidden = disks.slice(MAX_DISK_ROWS);
+  const hiddenMax = hidden.length ? Math.max(...hidden.map((d) => d.pct)) : 0;
+  return (
+    <section className="monitor-card">
+      <header className="monitor-card-head">
+        <span className="monitor-card-title">磁盘</span>
+        <span
+          className={`monitor-card-value${worst.pct >= WARN_DISK_PCT ? ' is-warn' : ''}`}
+          title={`最满：${worst.mount}`}
+        >
+          {worst.pct}%
+        </span>
+      </header>
+      <div className="monitor-disk-list">
+        {shown.map((d) => {
+          const warn = d.pct >= WARN_DISK_PCT;
+          return (
+            <div key={d.mount} className="monitor-disk-row">
+              <div className="monitor-disk-head">
+                <span className="monitor-disk-mount" title={d.mount}>
+                  {d.mount}
+                </span>
+                {/* 剩余空间比总容量更能回答「还能撑多久」，故与已用量一起给出 */}
+                <span className="monitor-disk-size">
+                  {formatSize(d.usedKb * 1024)} / {formatSize(d.totalKb * 1024)}
+                </span>
+                <span className={`monitor-disk-pct${warn ? ' is-warn' : ''}`}>{d.pct}%</span>
+              </div>
+              <span className="monitor-disk-bar">
+                <span
+                  className={`monitor-disk-bar-fill${warn ? ' is-warn' : ''}`}
+                  style={{ width: `${d.pct}%` }}
+                />
+              </span>
+            </div>
+          );
+        })}
+        {hidden.length > 0 && (
+          <div className="monitor-disk-more">
+            另有 {hidden.length} 个分区（最高 {hiddenMax}%）
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -258,10 +338,6 @@ export function ServerMonitorPanel({ connId }: Props) {
               stats.memUsedMb != null && stats.memTotalMb
                 ? (stats.memUsedMb / stats.memTotalMb) * 100
                 : null,
-            disk:
-              stats.diskUsedKb != null && stats.diskTotalKb
-                ? (stats.diskUsedKb / stats.diskTotalKb) * 100
-                : null,
             netRx: stats.netRxRate,
             netTx: stats.netTxRate
           };
@@ -292,16 +368,15 @@ export function ServerMonitorPanel({ connId }: Props) {
   const s = latest;
   const memPct =
     s?.memUsedMb != null && s.memTotalMb ? Math.round((s.memUsedMb / s.memTotalMb) * 100) : null;
-  const diskPct =
-    s?.diskUsedKb != null && s.diskTotalKb
-      ? Math.round((s.diskUsedKb / s.diskTotalKb) * 100)
-      : null;
 
   // 网络速率格式化
   const formatRate = (bytesPerSec: number | null): string => {
     if (bytesPerSec == null) return '--';
     return `${formatSize(bytesPerSec)}/s`;
   };
+  // 累计流量（/proc/net/dev 计数器，自本次启动；重启清零，不能当「本月流量」用）
+  const formatTotal = (bytes: number | null): string | undefined =>
+    bytes == null ? undefined : `自本次启动 ${formatSize(bytes)}`;
 
   // 百分比折线固定 0-100% 轴；速率折线按峰值自适应（0 起、好看步长、不低于 1 KB/s）
   const pctAxis = percentAxis();
@@ -325,6 +400,7 @@ export function ServerMonitorPanel({ connId }: Props) {
           stroke="var(--accent)"
           data={history.map((p) => p.cpu)}
           axis={pctAxis}
+          warn={(s?.cpuPct ?? 0) >= WARN_CPU_PCT}
         />
         <MonitorCard
           title="内存"
@@ -337,22 +413,13 @@ export function ServerMonitorPanel({ connId }: Props) {
           stroke="var(--success)"
           data={history.map((p) => p.mem)}
           axis={pctAxis}
+          warn={(memPct ?? 0) >= WARN_MEM_PCT}
         />
-        <MonitorCard
-          title="磁盘（/）"
-          value={diskPct != null ? `${diskPct}%` : '--'}
-          sub={
-            s?.diskUsedKb != null && s.diskTotalKb
-              ? `${formatSize(s.diskUsedKb * 1024)} / ${formatSize(s.diskTotalKb * 1024)}`
-              : undefined
-          }
-          stroke="var(--warning)"
-          data={history.map((p) => p.disk)}
-          axis={pctAxis}
-        />
+        <DiskCard disks={s?.disks ?? []} />
         <MonitorCard
           title="网络接收"
           value={formatRate(s?.netRxRate ?? null)}
+          sub={formatTotal(s?.netRxBytes ?? null)}
           stroke="#a78bfa"
           data={history.map((p) => p.netRx)}
           axis={rxAxis}
@@ -360,6 +427,7 @@ export function ServerMonitorPanel({ connId }: Props) {
         <MonitorCard
           title="网络发送"
           value={formatRate(s?.netTxRate ?? null)}
+          sub={formatTotal(s?.netTxBytes ?? null)}
           stroke="#f472b6"
           data={history.map((p) => p.netTx)}
           axis={txAxis}
@@ -377,7 +445,10 @@ export function ServerMonitorPanel({ connId }: Props) {
         />
       </div>
       <div className="monitor-footer">
-        <span className="monitor-footer-hint">每 2 秒自动刷新</span>
+        {/* 折线无横轴标注，这里给出时间跨度：90 点 × 2s ≈ 3 分钟窗口 */}
+        <span className="monitor-footer-hint">
+          近 {Math.round((HISTORY_LEN * POLL_MS) / 60000)} 分钟 · 每 {POLL_MS / 1000} 秒刷新
+        </span>
       </div>
     </div>
   );

@@ -40,7 +40,7 @@ import {
 import { DbBrandIcon } from '@/components/ui/brand/DbBrandIcon';
 import { PickDbButton } from './components/controls/PickDbButton';
 import { PickSchemaButton } from './components/controls/PickSchemaButton';
-import { dbNodeId, listDatabasesOf, loadTablesOf } from './dbTree';
+import { dbNodeId, hintItem, listDatabasesOf, loadTablesOf } from './dbTree';
 import {
   dbGroups,
   deleteConnection,
@@ -173,23 +173,17 @@ export const databaseModule: ModuleMeta = {
       if (list.items === null) {
         // 连接正常但列表查询报错（如账号无 SHOW DATABASES 权限）：展示具体原因
         return [
-          {
-            id: `hint|${conn.id}`,
-            name: '数据库列表获取失败',
-            subtitle: list.error ?? '请检查连接后重试',
-            description: ''
-          }
+          hintItem(
+            `hint|${conn.id}`,
+            '数据库列表获取失败',
+            list.error ?? '请检查连接后重试'
+          )
         ];
       }
       if (list.items.length === 0) {
-        return [
-          {
-            id: `hint|${conn.id}`,
-            name: connected ? '服务器上没有数据库' : '连接未建立',
-            subtitle: connected ? '请先连接此数据库' : '请先连接此数据库',
-            description: ''
-          }
-        ];
+        // 未连接且无缓存：给出原因；已连接但服务器上确实没有库：与表/Key 层一致，展开即为空
+        if (!connected) return [hintItem(`hint|${conn.id}`, '连接未建立', '请先连接此数据库')];
+        return [];
       }
       return list.items.map((db) => ({
         id: dbNodeId(conn.id, db),
@@ -207,12 +201,7 @@ export const databaseModule: ModuleMeta = {
         if (!res.ok) {
           // 连接失败：展示具体原因（如密码错误 / 驱动未安装），不误导为「未连接」
           return [
-            {
-              id: `hint|${connId}|${database}`,
-              name: '连接失败',
-              subtitle: res.error ?? '请检查连接配置后重试',
-              description: ''
-            }
+            hintItem(`hint|${connId}|${database}`, '连接失败', res.error ?? '请检查连接配置后重试')
           ];
         }
       }
@@ -228,12 +217,18 @@ export const databaseModule: ModuleMeta = {
   renderSelected: () => null,
   // 连接条目不再渲染右侧 SQL 面板（双击表直接在右侧展示数据表格）
   renderItem: () => null,
-  // 连接条目图标：品牌 logo（MySQL 海豚 / PostgreSQL 大象）；分组 → 文件夹；库 → 数据库图标；表 → 表格图标
+  // 连接条目图标：品牌 logo（MySQL 海豚 / PostgreSQL 大象）；分组 → 文件夹；库 → 数据库图标；
+  // 表 → 表格图标；Redis 的「表」是 Key → 钥匙图标（与关系型的表格图标区分，一眼看出节点类型）
   renderItemIcon: (item) => {
     if (isGroupNodeId(item.id)) return <FolderIcon size={15} />;
     const conn = loadConnection(item.id);
     if (conn) return <DbBrandIcon kind={conn.kind} size={26} />;
-    if (item.id.startsWith('table|')) return <TableIcon size={20} />;
+    if (item.id.startsWith('table|')) {
+      // id 格式 table|connId|database|schema|table，取连接判定类型族
+      const kind = loadConnection(item.id.split('|')[1] ?? '')?.kind;
+      if (kind && dbKindCapabilities(kind).family === 'redis') return <KeyIcon size={18} />;
+      return <TableIcon size={20} />;
+    }
     if (item.id.startsWith('schema|')) return <DatabaseIcon size={18} />;
     if (item.id.startsWith('db|')) return <DatabaseIcon size={20} />;
     return null;

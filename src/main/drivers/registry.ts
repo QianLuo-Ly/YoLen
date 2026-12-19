@@ -65,9 +65,3 @@ export const MQ_DRIVERS: Record<Exclude<MqKind, 'pulsar'>, DriverSpec> = {
   // 4.x NameServer remoting 协议不支持）。版本范围与 package.json devDependencies 同步维护
   rocketmq: { package: 'rocketmq-client-nodejs', version: '^1.1.0' }
 };
-
-/** Kubernetes 驱动 → 官方 npm 包（ESM 包，加载走 dynamic import） */
-export const K8S_DRIVER: DriverSpec = {
-  package: '@kubernetes/client-node',
-  version: '^1.4.0'
-};

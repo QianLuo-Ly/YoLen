@@ -168,7 +168,7 @@ export function ForwardPanel({ connId }: Props) {
     try {
       const res = await window.yolen.startSshForward(connId, rule);
       if (!res.ok) {
-        setRowErrors((prev) => ({ ...prev, [rule.id]: res.error ?? '启动失败' }));
+        setRowErrors((prev) => ({ ...prev, [rule.id]: res.error || '启动失败' }));
       }
     } catch (e) {
       setRowErrors((prev) => ({ ...prev, [rule.id]: messageOf(e) }));
@@ -188,7 +188,7 @@ export function ForwardPanel({ connId }: Props) {
     try {
       const res = await window.yolen.stopSshForward(connId, rule.id);
       if (!res.ok) {
-        setRowErrors((prev) => ({ ...prev, [rule.id]: res.error ?? '停止失败' }));
+        setRowErrors((prev) => ({ ...prev, [rule.id]: res.error || '停止失败' }));
       }
     } catch (e) {
       setRowErrors((prev) => ({ ...prev, [rule.id]: messageOf(e) }));
@@ -221,7 +221,7 @@ export function ForwardPanel({ connId }: Props) {
       try {
         const res = await window.yolen.stopSshForward(connId, rule.id);
         if (!res.ok) {
-          setRowErrors((prev) => ({ ...prev, [rule.id]: res.error ?? '停止失败，未删除规则' }));
+          setRowErrors((prev) => ({ ...prev, [rule.id]: res.error || '停止失败，未删除规则' }));
           await refresh();
           return;
         }

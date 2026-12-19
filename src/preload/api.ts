@@ -47,12 +47,6 @@ import {
   type MqTailResult,
   type ProxyTestInput,
   type ProxyTestResult,
-  type K8sActionResult,
-  type K8sClusterInfo,
-  type K8sContext,
-  type K8sDeploymentSummary,
-  type K8sPodSummary,
-  type K8sServiceSummary,
   type ConfigExportBundle,
   type ConfigExportResult,
   type DriverModule,
@@ -101,7 +95,10 @@ function cleanIpcError(error: unknown): Error {
   const raw = messageOf(error);
   const message = raw.replace(INVOKE_ERROR_PREFIX, '').replace(ERROR_PREFIX, '').trim();
   const decoded = decodeIpcErrorMessage(message);
-  const cleaned = new Error(decoded ? decoded.message : message || '操作失败');
+  // 空文案兜底：信封里解出空 message（或原始消息为空）时必须有可读文案，
+  // 否则调用方 `messageOf(e)` 得到空串，界面会渲染出一个没有任何文字的错误框
+  const text = decoded ? decoded.message : message;
+  const cleaned = new Error(text.trim() ? text : '操作失败');
   if (decoded) (cleaned as Error & { code?: string }).code = decoded.code;
   // 保留原始堆栈（排查用），只替换对外文案
   if (error instanceof Error && error.stack) cleaned.stack = error.stack;
@@ -528,40 +525,6 @@ export const api = {
     ipcRenderer.on(IpcChannels.MQ_CONNECTED_CHANGED, handler);
     return () => ipcRenderer.removeListener(IpcChannels.MQ_CONNECTED_CHANGED, handler);
   },
-  /** 下载 Kubernetes 驱动（用户点击触发；从官方 npm registry 下载） */
-  ensureK8sDriver: (): Promise<{ ok: boolean; error?: string }> =>
-    invoke(IpcChannels.K8S_ENSURE_DRIVER),
-  /** 检查 Kubernetes 驱动是否已安装 */
-  isK8sDriverReady: (): Promise<boolean> => invoke(IpcChannels.K8S_DRIVER_READY),
-  /** 读取 kubeconfig 上下文列表 */
-  listK8sContexts: (): Promise<K8sContext[] | { error: string }> =>
-    invoke(IpcChannels.K8S_LIST_CONTEXTS),
-  /** 切换当前上下文 */
-  setK8sContext: (name: string): Promise<{ ok: boolean; error?: string }> =>
-    invoke(IpcChannels.K8S_SET_CONTEXT, name),
-  /** 获取集群信息 */
-  getK8sClusterInfo: (): Promise<K8sClusterInfo> => invoke(IpcChannels.K8S_CLUSTER_INFO),
-  /** 列出命名空间 */
-  listK8sNamespaces: (): Promise<string[]> => invoke(IpcChannels.K8S_LIST_NAMESPACES),
-  /** 列出 Pod */
-  listK8sPods: (namespace: string): Promise<K8sPodSummary[]> =>
-    invoke(IpcChannels.K8S_LIST_PODS, namespace),
-  /** 列出 Deployment */
-  listK8sDeployments: (namespace: string): Promise<K8sDeploymentSummary[]> =>
-    invoke(IpcChannels.K8S_LIST_DEPLOYMENTS, namespace),
-  /** 列出 Service */
-  listK8sServices: (namespace: string): Promise<K8sServiceSummary[]> =>
-    invoke(IpcChannels.K8S_LIST_SERVICES, namespace),
-  /** 读取 Pod 日志 */
-  getK8sPodLogs: (
-    namespace: string,
-    pod: string,
-    tailLines: number
-  ): Promise<{ ok: boolean; logs?: string; error?: string }> =>
-    invoke(IpcChannels.K8S_POD_LOGS, namespace, pod, tailLines),
-  /** 删除 Pod */
-  deleteK8sPod: (namespace: string, pod: string): Promise<K8sActionResult> =>
-    invoke(IpcChannels.K8S_DELETE_POD, namespace, pod),
   /** 导出全部配置为单个 JSON 文件（凭据按密文导出） */
   exportAllConfig: (bundle: ConfigExportBundle): Promise<ConfigExportResult> =>
     invoke(IpcChannels.CONFIG_EXPORT_ALL, bundle),
