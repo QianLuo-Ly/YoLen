@@ -16,6 +16,11 @@ import {
   parseElevatedLaunchOutput
 } from './updaterElevate';
 import {
+  DEFAULT_RELEASE_PAGE,
+  UPDATE_MANIFEST_SOURCES,
+  resolveDownloadUrls
+} from './updaterChannels';
+import {
   IpcChannels,
   type UpdateCheckResult,
   type UpdateDownloadProgress,
@@ -23,9 +28,9 @@ import {
 } from '@shared/types';
 
 /**
- * 职责：自动更新（检查 / 下载 / 静默安装）。清单为 Gitee 公开仓库根目录的 version.json
- *       （raw 直链，默认分支 master），是检查与下载的单一事实源：
- *       { version, notes, url, sha512 }。
+ * 职责：自动更新（检查 / 下载 / 静默安装）。清单为公开仓库根目录的 version.json
+ *       （检查/下载的单一事实源：{ version, notes, githubUrl, url, sha512 }）。
+ *       检查与下载均按「GitHub 主通道 → Gitee 备用」回退（见 updaterChannels.ts）。
  * 流程：semver 比对 → 流式下载到 userData/updates/（sha512 校验）→ Authenticode 校验
  *       → 静默运行 NSIS 安装器（/S --force-run --updated /D=<当前目录>）→ 退出本进程。
  * 约束：
@@ -36,48 +41,11 @@ import {
  * 发版流程见 docs/RELEASE.md。
  */
 
-const UPDATE_MANIFEST_URL = 'https://gitee.com/YoLen_Ly/yolen/raw/master/version.json';
-/** 默认发布页：从清单地址推导 Gitee releases 页（version.json 未提供 url 时兜底） */
-const DEFAULT_RELEASE_PAGE = UPDATE_MANIFEST_URL.replace(
-  /\/raw\/[^/]+\/version\.json$/,
-  '/releases'
-);
-
-/**
- * 更新包下载地址的受信主机白名单（匹配规则：完全相同，或为其子域）。
- *
- * 为什么需要它：`sha512` 与 `url` 来自**同一份** version.json。若清单被篡改（仓库权限失守 /
- * 中间人拿到推送权限），攻击者可以同时替换「下载地址」和「哈希值」，sha512 校验就变成了
- * 自我背书 —— 唯一还能起作用的是「这个包不该来自别处」这条约束。
- *
- * 发布渠道变更（换成 GitHub Releases / 自有 CDN）时，在这里追加主机名即可；
- * 只写裸域名（`example.com`），子域自动覆盖（`dl.example.com` 通过）。
- */
-const ALLOWED_UPDATE_HOSTS = ['gitee.com'];
-
-/**
- * 校验更新包下载地址：HTTPS + 受信主机。
- * 与 `assertSafeRequestUrl` 是纵深关系 —— 后者管协议族（防 file:/gopher:），这里管「谁」。
- */
-export function assertTrustedUpdateUrl(rawUrl: string): string {
-  const safe = assertSafeRequestUrl(rawUrl, 'http');
-  const parsed = new URL(safe);
-  if (parsed.protocol !== 'https:') {
-    throw new Error('更新包下载地址必须使用 HTTPS（已拒绝明文 HTTP 地址）');
-  }
-  const trusted = ALLOWED_UPDATE_HOSTS.some(
-    (host) => parsed.hostname === host || parsed.hostname.endsWith(`.${host}`)
-  );
-  if (!trusted) {
-    throw new Error(
-      `更新包下载地址不在受信域名内（${parsed.hostname}）：版本清单可能已被篡改，请联系发布者确认`
-    );
-  }
-  return safe;
-}
-/** 检查超时：10 秒（启动静默检查不阻塞、失败自动降级） */
+/** 检查超时：10 秒/来源（启动静默检查不阻塞、主通道失败自动切备用） */
 const CHECK_TIMEOUT_MS = 10_000;
-/** 整包下载总超时：30 分钟（Gitee 附件直链，安装包 90MB 级，网络差时留足余量） */
+/** 下载响应头超时：20 秒（窗口内未拿到响应头即中止，主通道被墙时尽快回退备用） */
+const DOWNLOAD_RESPONSE_TIMEOUT_MS = 20_000;
+/** 整包下载总超时：30 分钟（安装包 90MB 级，网络差时留足余量） */
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 /** 整包下载空闲超时：5 分钟无数据到达视为网络挂起（优于总超时：慢速下载不误杀） */
 const IDLE_DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
@@ -86,36 +54,50 @@ const IDLE_DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 interface VersionManifest {
   version?: unknown;
   notes?: unknown;
+  /** 主通道下载地址（GitHub Release） */
+  githubUrl?: unknown;
+  /** 备用 / 旧客户端兼容下载地址（Gitee Release） */
   url?: unknown;
   sha512?: unknown;
 }
 
 type ManifestResult = { ok: true; manifest: VersionManifest } | { ok: false; error: string };
 
+/** 从单个来源拉取并校验清单结构；失败抛错（由调用方汇总/回退） */
+async function fetchManifestFrom(source: { name: string; url: string }): Promise<VersionManifest> {
+  // 统一出网入口：企业内网须经代理才能访问外部更新清单（此前用 net.fetch 走 Chromium
+  // 网络栈，与 API/驱动的出网路径不一致，代理配置对二者之一必然失效）
+  const response = await proxyFetch(`${source.url}?t=${Date.now()}`, {
+    // 显式禁缓存：raw 直链有 CDN 缓存，刚 push 的新清单可能被旧内容命中
+    headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+    signal: AbortSignal.timeout(CHECK_TIMEOUT_MS)
+  });
+  if (!response.ok) {
+    throw new Error(`版本服务器响应异常（HTTP ${response.status}）`);
+  }
+  const manifest = (await response.json()) as VersionManifest;
+  if (typeof manifest.version !== 'string' || !loadSemver().valid(manifest.version.trim())) {
+    throw new Error('版本清单格式不正确（缺少合法的 version 字段）');
+  }
+  return manifest;
+}
+
 /**
- * 拉取版本清单（带 cache-busting 防 Gitee CDN 缓存旧内容）。
- * 返回 { ok: true, manifest } 或 { ok: false, error }；不抛异常。
+ * 拉取版本清单：按 UPDATE_MANIFEST_SOURCES 顺序依次尝试（GitHub 主通道 → Gitee 备用），
+ * 首个成功即返回；全部失败时汇总各来源原因。不抛异常。
  */
 async function fetchVersionManifest(): Promise<ManifestResult> {
-  try {
-    // 统一出网入口：企业内网须经代理才能访问外部更新清单（此前用 net.fetch 走 Chromium
-    // 网络栈，与 API/驱动的出网路径不一致，代理配置对二者之一必然失效）
-    const response = await proxyFetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`, {
-      // 显式禁缓存：Gitee raw 直链有 CDN 缓存，刚 push 的新清单可能被旧内容命中
-      headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
-      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS)
-    });
-    if (!response.ok) {
-      return { ok: false, error: `版本服务器响应异常（HTTP ${response.status}）` };
+  const failures: string[] = [];
+  for (const source of UPDATE_MANIFEST_SOURCES) {
+    try {
+      return { ok: true, manifest: await fetchManifestFrom(source) };
+    } catch (error) {
+      const message = messageOf(error);
+      failures.push(`${source.name}：${message}`);
+      console.warn(`[updater] 从 ${source.name} 拉取版本清单失败，尝试下一来源：${message}`);
     }
-    const manifest = (await response.json()) as VersionManifest;
-    if (typeof manifest.version !== 'string' || !loadSemver().valid(manifest.version.trim())) {
-      return { ok: false, error: '版本清单格式不正确（缺少合法的 version 字段）' };
-    }
-    return { ok: true, manifest };
-  } catch (error) {
-    return { ok: false, error: messageOf(error) };
   }
+  return { ok: false, error: failures.join('；') };
 }
 
 /**
@@ -136,7 +118,7 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
   const currentVersion = app.getVersion();
   const fetched = await fetchVersionManifest();
   if (fetched.ok) {
-    const { version, notes, url } = fetched.manifest;
+    const { version, notes, githubUrl, url } = fetched.manifest;
     const latestVersion = (version as string).trim();
     const hasUpdate = loadSemver().gt(latestVersion, currentVersion);
     return {
@@ -147,7 +129,13 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
       // 避免把比当前更低的版本号展示为「已是最新版本 vX.X.X」造成误导
       latestVersion: hasUpdate ? latestVersion : currentVersion,
       notes: typeof notes === 'string' ? notes : undefined,
-      url: typeof url === 'string' && url ? url : DEFAULT_RELEASE_PAGE
+      // 下载页优先指向 GitHub（主通道），无 githubUrl 的旧清单回退 url / 默认发布页
+      url:
+        typeof githubUrl === 'string' && githubUrl
+          ? githubUrl
+          : typeof url === 'string' && url
+            ? url
+            : DEFAULT_RELEASE_PAGE
     };
   }
   return {
@@ -196,7 +184,7 @@ function hashFileSha512(filePath: string): Promise<string> {
 
 /**
  * 流式下载到文件 + sha512 校验。
- * - 双超时：总超时兜底 + 空闲超时（每收到数据重置，慢速下载不误杀）
+ * - 三超时：响应头超时（主通道不可达时尽快回退备用）+ 总超时兜底 + 空闲超时（慢速下载不误杀）
  * - 完成后校验 sha512（必填）与实际字节数（期望 size 已知时）
  * 失败时清理半成品文件并抛错。
  */
@@ -214,6 +202,12 @@ async function streamDownloadToFile(
   const controller = new AbortController();
   const abort = (): void => controller.abort();
   const totalTimer = setTimeout(abort, timeoutMs);
+  // 响应头超时：GitHub 被墙 / 代理不通时 fetch 可能挂到 OS 层超时（数分钟），
+  // 不设短超时会让「主通道失败回退 Gitee」变成几分钟后的事
+  const responseTimer = setTimeout(
+    () => controller.abort(new Error('下载响应超时（未在 20 秒内收到服务器响应）')),
+    DOWNLOAD_RESPONSE_TIMEOUT_MS
+  );
   let idleTimer: NodeJS.Timeout | null = null;
   const armIdle = (): void => {
     if (idleTimer) clearTimeout(idleTimer);
@@ -223,6 +217,7 @@ async function streamDownloadToFile(
   try {
     // 统一出网入口（安装包 90MB 级：代理链路上同样受空闲超时与 sha512 校验保护）
     const response = await proxyFetch(url, { signal: controller.signal });
+    clearTimeout(responseTimer);
     if (!response.ok || !response.body) {
       throw new Error(`下载失败：HTTP ${response.status}`);
     }
@@ -276,6 +271,7 @@ async function streamDownloadToFile(
     }
   } finally {
     clearTimeout(totalTimer);
+    clearTimeout(responseTimer);
     if (idleTimer) clearTimeout(idleTimer);
   }
 }
@@ -324,7 +320,8 @@ async function discardInstaller(): Promise<void> {
 
 /**
  * 下载新版本完整安装包（流式下载 + 进度推送 + sha512 校验）。
- * 检查与下载共用 version.json 作为单一事实源。
+ * 检查与下载共用 version.json 作为单一事实源；下载按候选顺序逐个尝试
+ * （GitHub 主通道 → Gitee 备用），任一通道成功即结束。
  * 任何失败都会推送 error 事件，不抛异常。
  */
 export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownloadResult> {
@@ -339,22 +336,38 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
   try {
     const fetched = await fetchVersionManifest();
     if (!fetched.ok) throw new Error(fetched.error);
-    const { version, url, sha512 } = fetched.manifest;
+    const { version, sha512 } = fetched.manifest;
     const latestVersion = (version as string).trim();
     const currentVersion = app.getVersion();
     // 下载前校验：清单版本必须高于当前版本（防对「已是最新」状态误点下载/清单回退时下载旧包）
     if (!loadSemver().gt(latestVersion, currentVersion)) {
       throw new Error(`当前已是最新版本（v${currentVersion}），无需下载`);
     }
-    if (typeof url !== 'string' || !url) throw new Error('版本清单缺少下载地址');
     if (typeof sha512 !== 'string' || !sha512) {
       throw new Error('版本清单缺少 sha512 完整性信息，已拒绝下载（来源不可信）');
     }
-    // HTTPS + 受信主机：清单与哈希同源，地址来源是哈希之外仅剩的一道约束（见 assertTrustedUpdateUrl）
-    const safeUrl = assertTrustedUpdateUrl(url);
+    // 有序候选：githubUrl（主通道）→ url（备用）；逐条做 HTTPS + 受信主机校验
+    const downloadUrls = resolveDownloadUrls(fetched.manifest);
     // 下载到 userData/updates/（安装包统一管理，覆盖式下载先清残留）
     const targetPath = join(app.getPath('userData'), 'updates', `YoLen-${latestVersion}-setup.exe`);
-    await streamDownloadToFile(safeUrl, targetPath, sha512, null, win, DOWNLOAD_TIMEOUT_MS);
+    const failures: string[] = [];
+    for (const [index, candidate] of downloadUrls.entries()) {
+      try {
+        await streamDownloadToFile(candidate, targetPath, sha512, null, win, DOWNLOAD_TIMEOUT_MS);
+        failures.length = 0;
+        break;
+      } catch (error) {
+        const message = messageOf(error);
+        failures.push(`${new URL(candidate).hostname}：${message}`);
+        const hasNext = index < downloadUrls.length - 1;
+        if (hasNext) {
+          console.warn(`[updater] 下载失败，回退备用通道（${candidate}）：${message}`);
+        }
+      }
+    }
+    if (failures.length > 0) {
+      throw new Error(`下载失败：${failures.join('；')}`);
+    }
 
     downloadedInstaller = targetPath;
     const fileStat = await stat(targetPath);

@@ -119,7 +119,7 @@ export function AboutSettings() {
       case 'error':
         return `检查失败：${update?.error ?? '网络异常'}`;
       default:
-        return `当前版本 v${info?.version ?? '—'}，点击按钮检查 Gitee 上的新版本`;
+        return `当前版本 v${info?.version ?? '—'}，点击按钮检查 GitHub 上的新版本`;
     }
   };
 

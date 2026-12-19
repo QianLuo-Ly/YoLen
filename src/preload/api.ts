@@ -124,7 +124,7 @@ export const api = {
   getAppInfo: (): Promise<AppInfo> => invoke(IpcChannels.APP_GET_INFO),
   /** 获取更新日志（CHANGELOG.md 内容） */
   getChangelog: (): Promise<AppChangelogResult> => invoke(IpcChannels.APP_GET_CHANGELOG),
-  /** 检查更新（Gitee version.json 比对版本号；失败返回 ok=false，不抛异常） */
+  /** 检查更新（拉取版本清单比对版本号：GitHub 主通道，失败回退 Gitee；失败返回 ok=false，不抛异常） */
   checkUpdate: (): Promise<UpdateCheckResult> => invoke(IpcChannels.APP_CHECK_UPDATE),
   /** 打开更新下载页（系统默认浏览器，主进程校验 http/https） */
   openUpdatePage: (url: string): Promise<void> => invoke(IpcChannels.APP_OPEN_UPDATE_PAGE, url),

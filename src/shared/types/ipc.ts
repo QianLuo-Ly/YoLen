@@ -6,7 +6,7 @@ export const IpcChannels = {
   APP_GET_INFO: 'app:get-info',
   /** 获取更新日志（CHANGELOG.md 内容） */
   APP_GET_CHANGELOG: 'app:get-changelog',
-  /** 检查更新（拉取 Gitee 上 version.json 比对版本号） */
+  /** 检查更新（拉取版本清单比对版本号：GitHub 主通道，失败回退 Gitee） */
   APP_CHECK_UPDATE: 'app:check-update',
   /** 打开更新下载页（系统浏览器，主进程校验 http/https） */
   APP_OPEN_UPDATE_PAGE: 'app:open-update-page',

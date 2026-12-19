@@ -123,7 +123,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IpcChannels.CONFIG_IMPORT_FILE, (event) =>
     pickConfigFileText(BrowserWindow.fromWebContents(event.sender))
   );
-  // 检查更新（Gitee version.json 比对）与打开下载页（仅 http/https）
+  // 检查更新（版本清单比对：GitHub 主通道，失败回退 Gitee）与打开下载页（仅 http/https）
   ipcMain.handle(IpcChannels.APP_CHECK_UPDATE, () => checkUpdate());
   ipcMain.handle(IpcChannels.APP_OPEN_UPDATE_PAGE, (_event, url: string) => openUpdatePage(url));
   // 内置下载更新安装包（流式下载 + sha512 校验，进度经 UPDATE_DOWNLOAD_PROGRESS 推送）

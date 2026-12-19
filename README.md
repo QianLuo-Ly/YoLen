@@ -115,7 +115,7 @@ src/
 npm run release -- --notes "本次更新说明"   # 打包 Windows 安装包 + 生成 version.json
 ```
 
-完整发版流程（Gitee Release 附件、清单推送、验证步骤）见 **[docs/RELEASE.md](docs/RELEASE.md)**。
+完整发版流程（GitHub 主通道 / Gitee 备用附件、清单双仓同步、验证步骤）见 **[docs/RELEASE.md](docs/RELEASE.md)**。
 
 要点：macOS 打包必须在 Mac 上执行；`electronDist` 复用本机 Electron 无需联网；
 `electron_mirror` 等镜像配置写在本地 `.npmrc`（不入库）。
