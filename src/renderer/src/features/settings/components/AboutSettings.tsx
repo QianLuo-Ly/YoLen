@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AppInfo, UpdateCheckResult, UpdateDownloadProgress } from '@shared/types';
 import { Card } from '@/components/ui/Card';
 import { DownloadIcon } from '@/components/icons';
+import { beginUpdateWait, cancelUpdateWait } from '@/utils/updateWaitStore';
 import { SettingsHeader } from './SettingsHeader';
 
 /** Node 平台标识符 → 可读系统名（win32 指 Windows API 家族，与 32 位无关） */
@@ -91,9 +92,12 @@ export function AboutSettings() {
     setDownloadState('downloading');
     setErrorText('');
     setProgress({ status: 'downloading', received: 0, total: 0, percent: 0 });
+    // 与启动自动更新同一套全局遮罩（不可关闭的居中提示框，展示下载/校验/安装进度）
+    beginUpdateWait(update?.latestVersion ?? null);
     const result = await window.yolen.downloadUpdate();
     // 主进程失败时会推送 error 事件，这里兜底（防止事件与 invoke 竞态遗漏）
     if (!result.ok) {
+      cancelUpdateWait();
       setErrorText(result.error ?? '');
       setDownloadState('error');
     }

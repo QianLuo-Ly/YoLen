@@ -5,6 +5,8 @@ import { CommandPalette } from './app/CommandPalette';
 import { buildCommandEntries } from './app/commandEntries';
 import { Toasts } from './components/ui/Toasts';
 import { DriverDownloadModal } from './components/ui/driver/DriverDownloadModal';
+import { UpdateWaitModal } from './components/ui/UpdateWaitModal';
+import { beginUpdateWait, cancelUpdateWait } from './utils/updateWaitStore';
 import ModuleContent from './app/ModuleContent';
 import { MODULES } from './features';
 import { showToast } from './utils/toast';
@@ -78,13 +80,20 @@ export default function App() {
       .checkUpdate()
       .then((result) => {
         if (cancelled || !result.ok || !result.hasUpdate) return;
-        showToast(`发现新版本 v${result.latestVersion}，正在自动下载并安装…`);
+        // 全局不可关闭遮罩展示更新全程：下载进度 → 校验 → 安装（应用退出后由覆盖窗口接替）
+        beginUpdateWait(result.latestVersion);
         // 失败提示统一由 onUpdateDownloadProgress 的 error/install-error 事件负责：
         // 主进程失败时既推事件又返回 ok:false，这里再弹一次会造成重复 toast。
-        void window.yolen.downloadUpdate().catch(() => {
-          // 仅兜底 IPC 本身 reject（此时主进程不会推事件）
-          if (!cancelled) showToast('自动更新失败：无法启动下载', 'error');
-        });
+        void window.yolen
+          .downloadUpdate()
+          .then((download) => {
+            if (!download.ok) cancelUpdateWait();
+          })
+          .catch(() => {
+            // 仅兜底 IPC 本身 reject（此时主进程不会推事件）
+            cancelUpdateWait();
+            if (!cancelled) showToast('自动更新失败：无法启动下载', 'error');
+          });
       })
       .catch(() => {
         // 检查失败静默降级：不提示，下次启动再试
@@ -94,17 +103,12 @@ export default function App() {
     };
   }, []);
 
-  // 自动更新进度提示：进入安装阶段给一条轻提示，失败给可操作提示。
-  // 安装成功时应用会退出并由安装器拉起新版，无需（也来不及）提示。
+  // 自动更新失败提示（下载 / 校验 / 安装各阶段）：全局更新等待遮罩负责过程展示
+  // （下载进度、校验、UAC 提示都在遮罩上，不再另弹 toast 叠加在遮罩之上）；
+  // 失败时遮罩会立即收起，由本条可操作提示告知原因与重试入口。
   useEffect(() => {
     return window.yolen.onUpdateDownloadProgress((p) => {
-      if (p.status === 'installing') {
-        showToast('下载完成，正在自动安装并重启 YoLen…');
-      } else if (p.status === 'elevating') {
-        // 整机安装的安装包需要管理员权限：弹一次 UAC，必须让用户知道要点「是」，
-        // 否则弹窗被忽略就会一直停在「正在安装」
-        showToast('安装需要管理员权限：请在系统弹窗中点击「是」（UAC）');
-      } else if (p.status === 'error' || p.status === 'install-error') {
+      if (p.status === 'error' || p.status === 'install-error') {
         showToast(`自动更新失败：${p.error ?? '网络异常'}，可在「设置 → 关于」中重试`, 'error');
       }
     });
@@ -385,6 +389,7 @@ export default function App() {
       )}
       <Toasts />
       <DriverDownloadModal />
+      <UpdateWaitModal />
       {/* 全局搜索：仅在打开时挂载（组件内部状态天然随开关重置，条目在打开时取一次快照） */}
       {paletteOpen && (
         <CommandPalette

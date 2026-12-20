@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>正在安装更新 · YoLen</title>
+    <!-- 与 index.html 同一 CSP 基调（strict-csp 插件会在生产构建去掉 script-src 的 unsafe-inline） -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'"
+    />
+  </head>
+  <body>
+    <main class="uv" role="status" aria-live="polite">
+      <div class="uv-badge" aria-hidden="true">
+        <img class="uv-logo" id="uv-logo" alt="" />
+      </div>
+      <h1 class="uv-title" id="uv-title">正在安装更新</h1>
+      <p class="uv-desc" id="uv-desc">安装期间应用会暂时关闭，完成后会自动重新打开</p>
+      <div class="uv-progress" aria-hidden="true"><span class="uv-progress-fill"></span></div>
+      <p class="uv-note">请稍候 · 无需任何操作</p>
+    </main>
+    <script type="module" src="/src/overlay.ts"></script>
+  </body>
+</html>

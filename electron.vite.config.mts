@@ -55,7 +55,9 @@ export default defineConfig({
       outDir: 'out/renderer',
       rollupOptions: {
         input: {
-          index: resolve(rootDir, 'src/renderer/index.html')
+          index: resolve(rootDir, 'src/renderer/index.html'),
+          // 更新安装期覆盖窗口（独立进程的小窗页，见 src/main/updateOverlay.ts）
+          overlay: resolve(rootDir, 'src/renderer/overlay.html')
         },
         output: {
           // 拆分大依赖为独立 chunk：并行加载 + 长期缓存，避免单文件 2.4MB 全量解析

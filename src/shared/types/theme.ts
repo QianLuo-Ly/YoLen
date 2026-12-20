@@ -27,3 +27,9 @@ export const WINDOW_BACKGROUND_COLORS: Record<ResolvedTheme, string> = {
   dark: '#17171a',
   light: '#f6f6f4'
 };
+
+/** 更新安装遮罩窗口底色：与 styles/variables.css 的 --bg-card 对齐，改主题色时同步 */
+export const OVERLAY_CARD_BACKGROUND_COLORS: Record<ResolvedTheme, string> = {
+  dark: '#1e1e22',
+  light: '#ffffff'
+};

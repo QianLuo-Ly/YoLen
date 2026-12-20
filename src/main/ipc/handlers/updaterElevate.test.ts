@@ -100,7 +100,8 @@ describe('buildElevatedLaunchScript', () => {
 
   it('成功与 UAC 取消都以单行标记回传，退出码同为可解析信号', () => {
     const script = decode(buildElevatedLaunchScript(exe, args));
-    expect(script).toContain("'OK'");
+    expect(script).toContain('-PassThru');
+    expect(script).toContain("'OK|' + [string]$proc.Id");
     expect(script).toContain('[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(');
     expect(script).toContain("'ERR|' + [string]$_.Exception.HResult");
     expect(script).toContain('exit 1');
@@ -115,6 +116,13 @@ describe('parseElevatedLaunchOutput', () => {
   it('OK 表示安装器已以管理员身份启动', () => {
     expect(parseElevatedLaunchOutput('OK')).toEqual({ ok: true });
     expect(parseElevatedLaunchOutput('  OK\r\n')).toEqual({ ok: true });
+  });
+
+  it('OK|<pid> 回传安装器进程号（覆盖窗口据此轮询安装结束）；非法 pid 仍算成功', () => {
+    expect(parseElevatedLaunchOutput('OK|4321\r\n')).toEqual({ ok: true, pid: 4321 });
+    expect(parseElevatedLaunchOutput('noise\nOK|77\n')).toEqual({ ok: true, pid: 77 });
+    expect(parseElevatedLaunchOutput('OK|abc')).toEqual({ ok: true });
+    expect(parseElevatedLaunchOutput('OK|0')).toEqual({ ok: true });
   });
 
   it('HResult 为 ERROR_CANCELLED(1223) 时标记为「用户取消授权」而不是环境失败', () => {

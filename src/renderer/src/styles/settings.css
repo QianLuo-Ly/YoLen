@@ -1504,11 +1504,26 @@
 }
 
 .settings-section.drvlist-section .module-card h2,
+.drvlist-titlebar,
 .drvlist-head,
 .drvlist-actions,
 .drvlist-banner,
 .drvlist-loading {
   flex-shrink: 0;
+}
+
+/* 标题行：卡片标题与检查源同一行（基线对齐，源贴右；窄窗口允许换行兜底） */
+.drvlist-titlebar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.drvlist-titlebar h2 {
+  margin-bottom: 0;
 }
 
 /* 顶部操作区：检查更新 + 全部更新 */
@@ -1519,15 +1534,14 @@
   margin-bottom: 12px;
 }
 
-/* 顶部说明行：仅保留「检查源（换源入口）」，右对齐。
-   与卡片标题、下方操作区之间都要留白 */
+/* 顶部说明行：仅保留「检查源（换源入口）」，在标题行内右对齐 */
 .drvlist-head {
   display: flex;
   align-items: baseline;
   justify-content: flex-end;
   gap: 12px;
   flex-wrap: wrap;
-  margin: 6px 0 16px;
+  margin: 0;
 }
 
 /* 当前检查源：域名 + 中文短名 + 换源文字按钮 */

@@ -10,6 +10,7 @@ import { messageOf } from '@shared/utils';
 import { assertSafeRequestUrl } from '../security/trust';
 import { buildSignatureCheckScript } from './updaterSignature';
 import { buildSilentInstallArgs, SILENT_INSTALL_SPAWN_OPTIONS } from './updaterInstallArgs';
+import { buildUpdateOverlayArgs } from '../../updateOverlayArgs';
 import {
   buildElevatedLaunchScript,
   isElevationRequiredError,
@@ -384,7 +385,7 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
     // 下载完成即自动静默安装并重启，无需用户点击（需求：下完直接装、直接重启）。
     // 不 await：让本 IPC 立即返回，进度事件 done → installing 的顺序不被打断；
     // 安装失败由其内部推送 install-error，应用不退出，用户可在「关于」页重试。
-    void launchSilentInstall(win);
+    void launchSilentInstall(win, latestVersion);
     return { ok: true };
   } catch (error) {
     const message = messageOf(error);
@@ -453,19 +454,41 @@ async function verifyInstallerSignature(exePath: string): Promise<void> {
 }
 
 /**
+ * 拉起「更新中」覆盖窗口（独立进程，同一可执行文件带 `--yolen-update-overlay`）。
+ * 本进程随后退出，窗口接替展示转圈提示，直到安装器进程退出（见 main/updateOverlay.ts）。
+ * 起不来不影响安装本身：异常静默吞掉，安装照常进行。
+ */
+function spawnUpdateOverlay(installerPid: number | null, version: string): void {
+  try {
+    const child = spawn(process.execPath, buildUpdateOverlayArgs(installerPid, version), {
+      detached: true,
+      stdio: 'ignore'
+    });
+    child.on('error', () => undefined);
+    child.unref();
+  } catch {
+    // 覆盖窗口只是提示层，拉起失败不阻断安装
+  }
+}
+
+/**
  * 直接以当前进程的权限启动安装器（CreateProcess）。
  * 安装包清单是 asInvoker（per-user 打包）或本进程已提权时，这条路就够了。
  *
  * 等待 `spawn` 事件再返回：Node 对「文件不存在 / 被杀软清理」不会同步抛错，
  * 只发 error 事件；不确认就退出应用会导致「装也没装、应用却没了」。
+ * 返回安装器进程号（供安装期覆盖窗口轮询结束）；取不到时为 null（窗口按兜底时限自行收起）。
  */
-async function spawnInstallerDetached(installer: string, args: string[]): Promise<void> {
+async function spawnInstallerDetached(installer: string, args: string[]): Promise<number | null> {
   const child = spawn(installer, args, SILENT_INSTALL_SPAWN_OPTIONS);
-  await new Promise<void>((resolve, reject) => {
-    child.once('spawn', () => resolve());
+  const pid = await new Promise<number | null>((resolve, reject) => {
+    child.once('spawn', () =>
+      resolve(typeof child.pid === 'number' && child.pid > 0 ? child.pid : null)
+    );
     child.once('error', reject);
   });
   child.unref(); // 脱离父进程：应用退出后安装器继续运行
+  return pid;
 }
 
 /**
@@ -477,7 +500,7 @@ async function spawnInstallerDetached(installer: string, args: string[]): Promis
  *
  * 用户确认 UAC 后本函数才返回 —— 调用方据此才退出应用，避免「提示都没出现进程就没了」。
  */
-async function spawnInstallerElevated(installer: string, args: string[]): Promise<void> {
+async function spawnInstallerElevated(installer: string, args: string[]): Promise<number | null> {
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
   const execFileAsync = promisify(execFile);
@@ -495,6 +518,7 @@ async function spawnInstallerElevated(installer: string, args: string[]): Promis
     );
     const parsed = parseElevatedLaunchOutput(stdout);
     if (!parsed.ok) throw new Error(parsed.error ?? '以管理员权限启动安装器失败');
+    return parsed.pid ?? null;
   } catch (error) {
     // 脚本 catch 分支带 exit 1，execFile 因此 reject —— 但 stdout 仍挂在 error 上，
     // 用户点「否」的信息只在那里，必须取出来解析，否则把「取消授权」报成执行失败
@@ -503,7 +527,7 @@ async function spawnInstallerElevated(installer: string, args: string[]): Promis
       const parsed = parseElevatedLaunchOutput(stdout);
       if (!parsed.ok)
         throw new Error(parsed.error ?? '以管理员权限启动安装器失败', { cause: error });
-      return;
+      return parsed.pid ?? null;
     }
     if ((error as { killed?: unknown }).killed) {
       throw new Error('等待管理员授权（UAC）超时，更新未安装；可在「设置 → 关于」重试', {
@@ -524,8 +548,13 @@ async function spawnInstallerElevated(installer: string, args: string[]): Promis
  * 成功时文件正被安装器占用、只能交给下一次启动的 cleanupUpdateDir。
  *
  * 先启动安装器、稍后退出本进程：避免 YoLen.exe 被占用导致 NSIS 覆盖文件失败。
+ * 退出前拉起「更新中」覆盖窗口（独立进程）：本进程退出后安装阶段仍持续展示转圈提示，
+ * 直到安装器进程退出（`pid` 轮询）为止。
  */
-async function launchSilentInstall(win: BrowserWindow | null): Promise<UpdateDownloadResult> {
+async function launchSilentInstall(
+  win: BrowserWindow | null,
+  version: string
+): Promise<UpdateDownloadResult> {
   // 开发环境（未打包，直接跑 electron.exe）禁止静默安装：
   // app.getPath('exe') 指向 node_modules/electron/dist/electron.exe，
   // /D= 会把安装目录写错，且静默覆盖会破坏开发机文件。
@@ -551,13 +580,14 @@ async function launchSilentInstall(win: BrowserWindow | null): Promise<UpdateDow
       path: installer
     });
 
+    let installerPid: number | null = null;
     if (process.platform === 'win32') {
       // 安装目录 = 当前 exe 所在目录；/D 固定它，覆盖注册表记录也保证「目录不变」
       const args = buildSilentInstallArgs(dirname(app.getPath('exe')));
       try {
         // spawn 选项与参数数组是同一份 NSIS 契约（windowsVerbatimArguments 防止
         // Node 自动给含空格的 /D= 加引号，见 updaterInstallArgs.ts）
-        await spawnInstallerDetached(installer, args);
+        installerPid = await spawnInstallerDetached(installer, args);
       } catch (error) {
         if (!isElevationRequiredError(error)) throw error;
         // perMachine 安装包清单为 requireAdministrator：CreateProcess 不弹 UAC，
@@ -569,16 +599,20 @@ async function launchSilentInstall(win: BrowserWindow | null): Promise<UpdateDow
           percent: 100,
           path: installer
         });
-        await spawnInstallerElevated(installer, args);
+        installerPid = await spawnInstallerElevated(installer, args);
       }
     } else {
       // 非 Windows 分发为 dmg/AppImage，无 NSIS 静默参数，沿用系统打开方式
       const error = await shell.openPath(installer);
       if (error) throw new Error(error);
     }
+    // 覆盖窗口必须在退出前拉起：主窗口关闭后它接替展示「正在安装更新」直到安装器退出。
+    // 拿不到安装器 pid 时仍拉起（窗口走兜底时限自行收起），至少覆盖解压阶段。
+    if (process.platform === 'win32') spawnUpdateOverlay(installerPid, version);
     // 安装器已启动：短暂缓冲后退出应用（覆盖安装需要旧进程先退出）；
     // --force-run 保证安装器装完自动拉起新版，即用户要的「安装并重启」。
-    setTimeout(() => app.quit(), 800);
+    // 1200ms 而非 800ms：给覆盖窗口（独立 Electron 进程）留出完成首帧的时间，避免中间露空窗。
+    setTimeout(() => app.quit(), 1200);
     return { ok: true };
   } catch (e) {
     installing = false;

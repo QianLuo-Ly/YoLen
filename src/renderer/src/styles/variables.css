@@ -133,6 +133,7 @@
   --z-modal: 100;
   --z-context-menu: 1000;
   --z-tooltip-fixed: 2000; /* 字段提示浮层（fixed 定位，需盖过弹窗） */
+  --z-update-overlay: 9500; /* 应用更新等待遮罩（不可关闭，盖过右键菜单/浮层，低于 toast） */
   --z-toast: 9999;
 }
 

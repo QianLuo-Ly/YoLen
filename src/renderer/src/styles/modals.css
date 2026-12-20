@@ -368,3 +368,169 @@
   vertical-align: bottom;
   font-size: 14px;
 }
+
+/* ===== 应用更新等待遮罩（全局，不可关闭） =====
+ * 盖在主界面最上层（高于右键菜单/浮层，低于 toast）：更新由主进程执行，
+ * 期间不给任何关闭入口；浅/深主题与强调色直接继承全局变量。
+ * 视觉语言与安装期覆盖窗口（overlay.css 的 .uv-*）保持一致。 */
+
+.update-wait-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: var(--z-update-overlay);
+  background: rgba(2, 6, 16, 0.62);
+  backdrop-filter: blur(3px);
+  animation: modal-fade-in 0.16s ease;
+}
+
+.update-wait-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  width: 392px;
+  max-width: calc(100vw - 48px);
+  padding: 28px 32px 22px;
+  text-align: center;
+  background: radial-gradient(
+    120% 95% at 50% 0%,
+    color-mix(in srgb, var(--accent) 8%, var(--bg-elevated)) 0%,
+    var(--bg-elevated) 62%
+  );
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px color-mix(in srgb, var(--accent) 7%, transparent);
+  animation: modal-pop-in 0.18s var(--ease);
+  cursor: default;
+}
+
+/* 图标徽章：外圈锥形渐变自转环 + 居中应用图标 */
+.update-wait-badge {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 14px;
+  flex-shrink: 0;
+}
+
+.update-wait-badge::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0 28%,
+    color-mix(in srgb, var(--accent) 30%, transparent) 58%,
+    var(--accent) 100%
+  );
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 3px),
+    #000 calc(100% - 2.5px)
+  );
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  animation: update-wait-spin 1.05s linear infinite;
+}
+
+@keyframes update-wait-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.update-wait-logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+.update-wait-card h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--fg-bright);
+}
+
+.update-wait-desc {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--fg-dim);
+}
+
+.update-wait-progress {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  margin-top: 16px;
+}
+
+.update-wait-bar {
+  position: relative;
+  width: 248px;
+  max-width: 100%;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-hover));
+  overflow: hidden;
+}
+
+.update-wait-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+/* 下载完成后的安装/校验阶段：没有真实进度，用流光表达「还在动」 */
+.update-wait-fill.is-indeterminate {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--accent) 55%, transparent) 25%,
+    var(--accent) 60%,
+    transparent
+  );
+  transition: none;
+  animation: update-wait-slide 1.35s var(--ease) infinite;
+}
+
+@keyframes update-wait-slide {
+  from {
+    transform: translateX(-115%);
+  }
+  to {
+    transform: translateX(355%);
+  }
+}
+
+.update-wait-meta {
+  font-size: 11px;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-wait-note {
+  margin-top: 12px;
+  font-size: 11px;
+  letter-spacing: 0.2px;
+  color: var(--fg-dim);
+  opacity: 0.78;
+}

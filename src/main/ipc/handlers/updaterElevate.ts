@@ -54,7 +54,9 @@ function psLiteral(value: string): string {
  *    windowsVerbatimArguments` 是同一个约束的另一面。
  * 2. 用 `-PassThru | Out-Null` 而非 `-Wait`：安装器 `--force-run` 会拉起新版并常驻，
  *    `-Wait` 会把提权脚本连同本应用一起卡住。
- * 3. 结果用 `OK` / `ERR|<HResult>|<base64 消息>` 单行回传：`Start-Process` 失败以异常抛出，
+ *    需要进度覆盖窗口等安装器结束：`-PassThru` 拿到 Process 对象，把它的 Id 随 `OK` 回传，
+ *    覆盖窗口据此轮询安装器进程是否退出（PowerShell 本身启动完即返回，不等待安装）。
+ * 3. 结果用 `OK|<pid>` / `ERR|<HResult>|<base64 消息>` 单行回传：`Start-Process` 失败以异常抛出，
  *    光看退出码分不清「用户点否」和「环境不支持提权」。
  *    **消息必须走 base64**：PowerShell 重定向到管道的 stdout 用控制台代码页（中文系统 GBK），
  *    Node 侧按 UTF-8 解码会得到一屏乱码（实测 `ERR|-2146233079|���ڳ���...`）；
@@ -66,8 +68,8 @@ export function buildElevatedLaunchScript(exePath: string, args: readonly string
   const script = [
     "$ErrorActionPreference = 'Stop'",
     'try {',
-    `  Start-Process -FilePath ${psLiteral(exePath)}${argList} -Verb RunAs -PassThru | Out-Null`,
-    "  'OK'",
+    `  $proc = Start-Process -FilePath ${psLiteral(exePath)}${argList} -Verb RunAs -PassThru`,
+    "  'OK|' + [string]$proc.Id",
     '} catch {',
     '  $m = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.Exception.Message))',
     "  'ERR|' + [string]$_.Exception.HResult + '|' + $m",
@@ -83,6 +85,8 @@ export interface ElevatedLaunchResult {
   /** 用户在 UAC 对话框点了「否」（区别于环境不支持提权） */
   cancelled?: boolean;
   error?: string;
+  /** 已启动的安装器进程号（`OK|<pid>` 回传；旧格式 / 异常解析不出时为 undefined） */
+  pid?: number;
 }
 
 /** ERROR_CANCELLED(1223) 的 HResult：有符号十进制 / 十六进制 / 无符号十进制三种写法都认 */
@@ -100,6 +104,11 @@ export function parseElevatedLaunchOutput(stdout: string): ElevatedLaunchResult 
     .map((line) => line.trim())
     .filter(Boolean);
   if (lines.includes('OK')) return { ok: true };
+  const okLine = [...lines].reverse().find((line) => line.startsWith('OK|'));
+  if (okLine) {
+    const pid = Number(okLine.slice('OK|'.length));
+    return Number.isInteger(pid) && pid > 0 ? { ok: true, pid } : { ok: true };
+  }
   const errLine = [...lines].reverse().find((line) => line.startsWith('ERR|'));
   if (!errLine) {
     return { ok: false, error: '提权启动未返回结果（PowerShell 可能被策略限制或不可用）' };

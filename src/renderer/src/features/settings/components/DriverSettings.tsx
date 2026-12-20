@@ -399,29 +399,33 @@ export function DriverSettings() {
     <div className="settings-section drvlist-section">
       <SettingsHeader title="驱动管理" description="数据库 / 消息队列驱动的下载与更新" />
 
-      <Card title="驱动清单">
-        <div className="drvlist-head">
+      <Card>
+        {/* 标题行：卡片标题与检查源同一行（换源入口贴右，不再单独占一行） */}
+        <div className="drvlist-titlebar">
+          <h2>驱动清单</h2>
           {/* 当前源：换镜像后这里立即反映（环境变量强制指定时不可切换，只作展示） */}
-          <span
-            className="drvlist-source"
-            title={
-              registryLocked
-                ? `由环境变量 YOLEN_NPM_REGISTRY 指定：${activeRegistry}`
-                : activeRegistry
-            }
-          >
-            检查源：{registryHostOf(activeRegistry)}
-            <span className="drvlist-source-tag">{registryLabelOf(activeRegistry)}</span>
-            {!registryLocked && (
-              <button
-                className="drvlist-link-btn"
-                disabled={checking}
-                onClick={() => switchRegistry(registry === 'official' ? 'mirror' : 'official')}
-              >
-                {registry === 'official' ? '改用国内镜像' : '恢复官方源'}
-              </button>
-            )}
-          </span>
+          <div className="drvlist-head">
+            <span
+              className="drvlist-source"
+              title={
+                registryLocked
+                  ? `由环境变量 YOLEN_NPM_REGISTRY 指定：${activeRegistry}`
+                  : activeRegistry
+              }
+            >
+              检查源：{registryHostOf(activeRegistry)}
+              <span className="drvlist-source-tag">{registryLabelOf(activeRegistry)}</span>
+              {!registryLocked && (
+                <button
+                  className="drvlist-link-btn"
+                  disabled={checking}
+                  onClick={() => switchRegistry(registry === 'official' ? 'mirror' : 'official')}
+                >
+                  {registry === 'official' ? '改用国内镜像' : '恢复官方源'}
+                </button>
+              )}
+            </span>
+          </div>
         </div>
 
         <div className="drvlist-actions">

@@ -1,0 +1,142 @@
+/* ===== 更新安装期覆盖窗口（独立页面 overlay.html 专用样式） =====
+ * 不引入 global.css（主界面样式与它无关），只依赖 variables.css 的主题变量，
+ * 浅/深主题与强调色自动跟随用户在「设置 → 外观」中的选择。
+ * 视觉语言与主界面「更新等待遮罩」（modals.css 的 .update-wait-*）保持一致。
+ */
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 顶部一抹强调色晕染，往下淡入卡片底色：避免纯色底的平板感 */
+  background: radial-gradient(
+    120% 95% at 50% 0%,
+    color-mix(in srgb, var(--accent) 9%, var(--bg-card)) 0%,
+    var(--bg-card) 62%
+  );
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--font-ui-size, 13px);
+  overflow: hidden;
+  user-select: none;
+  border: 1px solid var(--border);
+}
+
+.uv {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: 20px 30px 18px;
+  text-align: center;
+}
+
+/* 图标徽章：外圈锥形渐变自转环 + 居中应用图标 */
+.uv-badge {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 50px;
+  height: 50px;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+
+.uv-badge::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0 28%,
+    color-mix(in srgb, var(--accent) 30%, transparent) 58%,
+    var(--accent) 100%
+  );
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 3px),
+    #000 calc(100% - 2.5px)
+  );
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  animation: uv-spin 1.05s linear infinite;
+}
+
+@keyframes uv-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.uv-logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+.uv-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--fg-bright);
+}
+
+.uv-desc {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-dim);
+}
+
+/* 不确定进度条：真实进度由主进程掌握、覆盖窗口拿不到，用流光表达「还在动」 */
+.uv-progress {
+  position: relative;
+  width: 224px;
+  max-width: 100%;
+  height: 4px;
+  margin-top: 16px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-hover));
+  overflow: hidden;
+}
+
+.uv-progress-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 42%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--accent) 55%, transparent) 25%,
+    var(--accent) 60%,
+    transparent
+  );
+  animation: uv-slide 1.35s var(--ease) infinite;
+}
+
+@keyframes uv-slide {
+  from {
+    transform: translateX(-115%);
+  }
+  to {
+    transform: translateX(355%);
+  }
+}
+
+.uv-note {
+  margin-top: 12px;
+  font-size: 11px;
+  letter-spacing: 0.2px;
+  color: var(--fg-dim);
+  opacity: 0.78;
+}
