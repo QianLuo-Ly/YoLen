@@ -364,6 +364,14 @@ export const CONFIG_SLICES: ConfigSlice[] = [
     // 仅指向某个环境 id 的指针；随环境导入后由用户重选，单独迁移易造成悬空引用
     note: '环境指针，导入后重新选择'
   },
+  {
+    key: 'api.reqPanelHeight',
+    label: 'API 请求区高度',
+    secret: false,
+    exportable: false,
+    // 纯界面布局偏好，换机用默认高度即可，迁移价值低
+    note: '界面布局偏好，非配置数据'
+  },
   valueSlice<Record<string, unknown>>({
     key: 'settings',
     label: '应用设置',

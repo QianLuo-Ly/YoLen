@@ -1,7 +1,7 @@
 {
-  "version": "1.10.4",
+  "version": "1.10.5",
   "notes": "服务器监控升级：支持多分区磁盘用量与容量告警、网络累计流量、折线图刻度自适应；彻底移除 K8s 模块，依赖与安装包更精简；修复 SSH 错误提示为空等一批问题",
-  "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.4/YoLen-1.10.4-setup.exe",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.4/YoLen-1.10.4-setup.exe",
-  "sha512": "JVFRZVwxerHhXAoecTV2CLiVrS1F/nTUKjFUdAdlmV/5GG80hRAmDh2wGGqEO6Qwo3XcIWu8AlUamyJ1taTeFg=="
+  "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.5/YoLen-1.10.5-setup.exe",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.5/YoLen-1.10.5-setup.exe",
+  "sha512": "JxhQlB6yQnDm5POUy/pP/M2/nUptShe4SBmV190jED/pdXKGS5MZQldrfEHsdHOoUIzz9BljxZFVUUIfGm34lA=="
 }

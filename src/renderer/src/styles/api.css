@@ -419,8 +419,8 @@
 }
 
 .request-tab-content {
-  /* 固定高度：参数/Header 较多时内部滚动，不挤压响应区 */
-  height: 240px;
+  /* 默认 240px，可拖动分隔条调整（--req-panel-h 由 RequestEditor 提供） */
+  height: var(--req-panel-h, 240px);
   flex-shrink: 0;
   overflow-y: auto;
 }
@@ -616,6 +616,47 @@
 .response .request-tabs {
   padding: 0 8px;
   border-bottom: 1px solid var(--border);
+}
+
+/* 响应报文「复制」按钮：放响应标签行右端，不占正文空间 */
+.response-copy-btn {
+  margin-left: auto;
+  align-self: center;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+/* ===== 请求区 ↔ 响应区水平分隔条（拖动调整高度） ===== */
+.api-vsplit {
+  position: relative;
+  flex-shrink: 0;
+  height: 8px;
+  /* 抵消 .request-editor 的 12px gap：负外边距吃掉间距，布局总间距不变（12px） */
+  margin: -10px 0;
+  cursor: row-resize;
+  z-index: var(--z-overlay);
+}
+
+.api-vsplit::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.api-vsplit:hover::after,
+body.resizing-v .api-vsplit::after {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+body.resizing-v {
+  cursor: row-resize;
+  user-select: none;
 }
 
 .response-body {

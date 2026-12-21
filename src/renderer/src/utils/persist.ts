@@ -31,6 +31,7 @@ const FILE_KEYS: Record<string, string> = {
   'yolen.api.collections': 'api.collections',
   'yolen.api.env': 'api.env',
   'yolen.api.active-env': 'api.activeEnv',
+  'yolen.api.reqPanelHeight': 'api.reqPanelHeight',
   'yolen.settings': 'settings',
   'yolen.theme': 'theme',
   'yolen.accent': 'accent',

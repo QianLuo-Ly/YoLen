@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import type {
   ApiAssertion,
   ApiAssertionResult,
@@ -51,6 +51,12 @@ import { showToast } from '@/utils/toast';
 import { copyTextWithToast } from '@/utils/clipboard';
 import { genCurl } from '../../utils/genCode';
 import { OPEN_API_REQUEST_EVENT } from '@/features/types';
+import {
+  clampReqPanelHeight,
+  getReqPanelHeight,
+  setReqPanelHeight,
+  subscribeReqPanelHeight
+} from '../../utils/reqPanelHeight';
 import { messageOf } from '@shared/utils';
 
 interface Props {
@@ -58,6 +64,9 @@ interface Props {
 }
 
 type EditorTab = 'params' | 'headers' | 'body' | 'auth' | 'tests' | 'scripts' | 'extract';
+
+/** 拖动请求区高度时，响应区至少保留的高度，避免把响应区压没 */
+const RESPONSE_MIN_VISIBLE = 120;
 
 const TABS: { key: EditorTab; label: string }[] = [
   { key: 'params', label: 'Params' },
@@ -107,6 +116,46 @@ export function RequestEditor({ request }: Props) {
   const [codeOpen, setCodeOpen] = useState(false);
   const [loadTestOpen, setLoadTestOpen] = useState(false);
   const [cookieOpen, setCookieOpen] = useState(false);
+
+  // ── 请求参数区高度：拖动与响应区之间的分隔条调整（跨标签共享 + 持久化） ──
+  const reqPanelHeight = useSyncExternalStore(subscribeReqPanelHeight, getReqPanelHeight);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const tabContentRef = useRef<HTMLDivElement | null>(null);
+  const reqPanelHeightRef = useRef(reqPanelHeight);
+  useEffect(() => {
+    reqPanelHeightRef.current = reqPanelHeight;
+  }, [reqPanelHeight]);
+
+  const startSplitResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const container = editorRef.current;
+    const content = tabContentRef.current;
+    if (!container || !content) return;
+    const startY = e.clientY;
+    const startH = reqPanelHeightRef.current;
+    // 上限：容器剩余空间给响应区至少留 RESPONSE_MIN_VISIBLE；不小于当前高度，避免初始就被压回
+    const contentTop = content.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    const maxH = Math.max(
+      startH,
+      container.clientHeight - contentTop - RESPONSE_MIN_VISIBLE
+    );
+    document.body.classList.add('resizing-v');
+    const onMove = (ev: MouseEvent) => {
+      const next = clampReqPanelHeight(startH + (ev.clientY - startY), maxH);
+      reqPanelHeightRef.current = next;
+      // 拖动期间只改 CSS 变量：逐帧 setState 会让整块编辑区重渲染（对齐 App 侧栏拖动做法）
+      container.style.setProperty('--req-panel-h', `${next}px`);
+    };
+    const onUp = () => {
+      document.body.classList.remove('resizing-v');
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      // 松手才提交一次：同步到共享 store（其它已打开标签一起生效）并落盘
+      setReqPanelHeight(reqPanelHeightRef.current);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   // 切换请求时同步本地状态（从历史记录/侧栏选中不同请求后编辑器需刷新）。
   // 采用 React 官方推荐的「render 期间调整状态」模式：比较 prop 引用，仅在变化时重置一次
@@ -383,7 +432,11 @@ export function RequestEditor({ request }: Props) {
   };
 
   return (
-    <div className="request-editor">
+    <div
+      ref={editorRef}
+      className="request-editor"
+      style={{ '--req-panel-h': `${reqPanelHeight}px` } as CSSProperties}
+    >
       <div className="request-bar">
         <input
           className="request-name"
@@ -488,7 +541,7 @@ export function RequestEditor({ request }: Props) {
         ))}
       </div>
 
-      <div className="request-tab-content">
+      <div className="request-tab-content" ref={tabContentRef}>
         {tab === 'params' && (
           <KeyValueTable
             pairs={params}
@@ -518,6 +571,15 @@ export function RequestEditor({ request }: Props) {
         )}
         {tab === 'extract' && <ExtractEditor rules={extract} onChange={setExtract} />}
       </div>
+
+      {/* 请求区 ↔ 响应区水平分隔条：上下拖动调整参数区高度 */}
+      <div
+        className="api-vsplit"
+        role="separator"
+        aria-orientation="horizontal"
+        title="上下拖动调整请求区与响应区高度"
+        onMouseDown={startSplitResize}
+      />
 
       <ResponseView result={result} loading={loading} />
 

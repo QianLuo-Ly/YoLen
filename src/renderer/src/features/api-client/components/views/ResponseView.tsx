@@ -3,6 +3,9 @@ import type { ReactNode } from 'react';
 import type { ApiResponseResult } from '@shared/types';
 import { formatSize } from '@/utils/format';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { ToolButton } from '@/components/ui/Toolbar';
+import { CopyIcon } from '@/components/icons';
+import { copyTextWithToast } from '@/utils/clipboard';
 
 interface Props {
   result: ApiResponseResult | null;
@@ -130,6 +133,17 @@ export function ResponseView({ result, loading }: Props) {
         >
           Headers ({headerCount})
         </button>
+        {/* Body 选中且响应体非空时提供「复制报文」：贴在标签行右端，不占正文空间 */}
+        {tab === 'body' && result.bodyText && (
+          <ToolButton
+            icon={CopyIcon}
+            title="复制返回报文到剪贴板"
+            className="response-copy-btn"
+            onClick={() => void copyTextWithToast(result.bodyText, '已复制返回报文')}
+          >
+            复制
+          </ToolButton>
+        )}
       </div>
 
       {tab === 'body' ? (

@@ -42,6 +42,7 @@ export const STORE_ALLOWED_KEYS = [
   'api.collections',
   'api.env',
   'api.activeEnv',
+  'api.reqPanelHeight',
   'settings',
   'theme',
   'accent',
