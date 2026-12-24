@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain } from 'electron';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import {
@@ -76,6 +76,12 @@ export function registerIpcHandlers(): void {
   // 所有 IPC 通道统一要求可信来源（应用自身渲染层），防 XSS/恶意导航滥用
   installIpcTrustGuard();
   ipcMain.handle(IpcChannels.APP_GET_INFO, () => collectAppInfo());
+  // 写入系统剪贴板：渲染层 navigator.clipboard 受 window.ts 的全拒权限处理器限制（非用户手势/失焦时失败），
+  // 统一由主进程 clipboard 落盘，复制菜单/按钮不再静默失败
+  ipcMain.handle(IpcChannels.CLIPBOARD_WRITE, (_event, text: unknown) => {
+    if (typeof text !== 'string') return;
+    clipboard.writeText(text);
+  });
   ipcMain.handle(IpcChannels.APP_GET_CHANGELOG, () => readChangelog());
   // Windows 系统窗口按钮 overlay 配色跟随主题（macOS 为红绿灯按钮，无需处理）
   ipcMain.handle(IpcChannels.WINDOW_SET_TITLEBAR_THEME, (event, colors: TitleBarThemeColors) => {

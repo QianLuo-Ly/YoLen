@@ -80,7 +80,7 @@ export default function App() {
       .checkUpdate()
       .then((result) => {
         if (cancelled || !result.ok || !result.hasUpdate) return;
-        // 全局不可关闭遮罩展示更新全程：下载进度 → 校验 → 安装（应用退出后由覆盖窗口接替）
+        // 下载与校验后台静默进行（不弹遮罩，不打断使用）；进入安装（覆盖更新）阶段才由遮罩接管
         beginUpdateWait(result.latestVersion);
         // 失败提示统一由 onUpdateDownloadProgress 的 error/install-error 事件负责：
         // 主进程失败时既推事件又返回 ok:false，这里再弹一次会造成重复 toast。
@@ -103,9 +103,9 @@ export default function App() {
     };
   }, []);
 
-  // 自动更新失败提示（下载 / 校验 / 安装各阶段）：全局更新等待遮罩负责过程展示
-  // （下载进度、校验、UAC 提示都在遮罩上，不再另弹 toast 叠加在遮罩之上）；
-  // 失败时遮罩会立即收起，由本条可操作提示告知原因与重试入口。
+  // 自动更新失败提示（下载 / 校验 / 安装各阶段）：安装阶段的遮罩负责过程展示
+  // （UAC 提示在遮罩上，不再另弹 toast 叠加）；下载阶段静默，失败时遮罩收起，
+  // 由本条可操作提示告知原因与重试入口。
   useEffect(() => {
     return window.yolen.onUpdateDownloadProgress((p) => {
       if (p.status === 'error' || p.status === 'install-error') {

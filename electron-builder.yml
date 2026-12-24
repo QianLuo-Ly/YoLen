@@ -45,7 +45,7 @@ electronLanguages:
 # （node_modules/electron/dist），跨平台构建（如在 Windows 上跑 build:mac）必须由
 # electron-builder 按目标自行下载。win 脚本在 package.json 里以 -c.electronDist 显式注入，
 # 兼得「离线复用本机 dist」与「跨平台不被写死」两件事。
-# 注意：升级 electron 版本后需重新 npm install，否则 win 构建会复制旧版
+# 注意：升级 electron 版本后需重新 pnpm install，否则 win 构建会复制旧版
 # 应用图标（scripts/generate-icon.py 生成；mac/linux 自动使用 build/icon.png）
 win:
   icon: build/icon.ico

@@ -1,10 +1,11 @@
 import type { UpdateDownloadProgress } from '@shared/types';
 
 /**
- * 应用更新等待态（全局单例 store）：驱动 App 根部的不可关闭「更新中」遮罩。
+ * 更新状态跟踪（全局单例 store）：记录更新进度，驱动 App 根部的不可关闭「安装中」遮罩。
  *
- * 为什么单独成 store：自动更新由 App 启动时发起，手动更新在「设置 → 关于」发起，
- * 两条入口都要让同一个全局遮罩亮起/收起；进度事件来自主进程广播，store 只订阅一次。
+ * 遮罩只在安装（覆盖更新）阶段显示（见 isUpdateWaitVisible），下载与校验阶段后台静默；
+ * 自动更新由 App 启动时发起，手动更新在「设置 → 关于」发起，两条入口共用同一份状态；
+ * 进度事件来自主进程广播，store 只订阅一次。
  */
 
 export type UpdateWaitPhase =
@@ -35,6 +36,14 @@ export const IDLE_UPDATE_WAIT: UpdateWaitState = {
   total: 0,
   percent: 0
 };
+
+/**
+ * 更新遮罩是否显示：只在进入「安装（覆盖更新）」阶段才亮起。
+ * 下载 / 校验全程后台静默进行，不打断用户当前操作。
+ */
+export function isUpdateWaitVisible(phase: UpdateWaitPhase): boolean {
+  return phase === 'installing' || phase === 'elevating';
+}
 
 /** 进度事件 → 遮罩状态（纯函数，供单测锁死状态机：任何失败都回到 idle 交给 toast） */
 export function applyUpdateProgress(
@@ -86,7 +95,7 @@ function ensureBound(): void {
   });
 }
 
-/** 发起更新前调用：立刻亮起遮罩（清单拉取 / 首包到达前的空白期也有反馈） */
+/** 发起更新前调用：绑定进度广播并记录目标版本（遮罩仅安装阶段显示，下载过程后台静默） */
 export function beginUpdateWait(version: string | null): void {
   ensureBound();
   setState({ phase: 'preparing', version, received: 0, total: 0, percent: 0 });

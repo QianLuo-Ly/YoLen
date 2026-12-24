@@ -7,6 +7,7 @@ import { CreateDatabaseModal } from './modals/CreateDatabaseModal';
 import { CreateTableModal } from './modals/CreateTableModal';
 import { NewConnectionModal } from './modals/NewConnectionModal';
 import { NewRedisKeyModal } from './modals/NewRedisKeyModal';
+import { TableDdlModal } from './modals/TableDdlModal';
 import { escapeSql, tableRef, quoteIdent } from './sql/sql';
 import { dbNodeId } from '../dbTree';
 import { redisArg } from '../utils/redis';
@@ -132,6 +133,19 @@ const DIALOG_MAP: Record<string, DialogRenderer> = {
         onClose={onClose}
       />
     ) : null,
+
+  'ddl': ({ item, onClose }) => {
+    const parsed = parseTableTab(item.id);
+    return parsed ? (
+      <TableDdlModal
+        connectionId={parsed.connId}
+        database={parsed.database}
+        table={parsed.table}
+        schema={parsed.schema}
+        onClose={onClose}
+      />
+    ) : null;
+  },
 
   'truncate-table': renderTableMutationDialog(true),
   'drop-table': renderTableMutationDialog(false),

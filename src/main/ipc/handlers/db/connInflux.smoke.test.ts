@@ -82,7 +82,9 @@ beforeAll(async () => {
   fs.cpSync(
     path.resolve(__dirname, '../../../../..', 'node_modules/@influxdata/influxdb-client'),
     DRIVER_PKG,
-    { recursive: true }
+    // dereference：pnpm 下 node_modules/<pkg> 是符号链接，不跟随会把链接复制到临时目录，
+    // 且 Windows 无创建符号链接权限时直接 EPERM
+    { recursive: true, dereference: true }
   );
   server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');

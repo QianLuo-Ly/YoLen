@@ -4,6 +4,9 @@ out/
 dist/
 *.log
 
+# pnpm 12 项目级依赖仓库（默认建在项目根，不提交）
+/.pnpm-store/
+
 # electron-vite 加载 .mts 配置时生成的中间产物（ESM 配置须落地为真实文件才能 import，
 # 正常流程会自动 unlink；进程异常退出或文件被占用时会残留，勿提交）
 /electron.vite.config.*.mjs

@@ -74,13 +74,13 @@ src/
 4. **驱动**：模块依赖 npm 驱动包时（DB/MQ），在 `main/drivers/registry.ts` 登记
    「驱动→官方包+版本范围」，运行时 `ensureDriver()` 直装到 `userData/drivers/`，
    **禁止打进安装包**（electron-builder.yml 已 `!drivers/**`）
-5. **门禁**（全绿才算完成）：
+5. **门禁**（全绿才算完成；包管理器固定 pnpm，依赖构建脚本白名单在 `pnpm-workspace.yaml` 的 `allowBuilds` 维护）：
    ```
-   npm run typecheck   # 零错误
-   npm run lint        # 无 error（warnings 尽力清零）
-   npm test            # Vitest 全绿
-   npm run build       # 构建通过
-   npm run css:audit   # 动了 styles/ 之后必跑
+   pnpm typecheck   # 零错误
+   pnpm lint        # 无 error（warnings 尽力清零）
+   pnpm test        # Vitest 全绿
+   pnpm build       # 构建通过
+   pnpm css:audit   # 动了 styles/ 之后必跑
    ```
 6. **交付前自审**：对照 §5.8 清单逐条过——这是把「写完再返工」变成「一次写对」的关键一步
 
@@ -92,6 +92,8 @@ src/
 - **不重复造轮子**：能用成熟库（xterm.js / ssh2 / 官方驱动包 / electron 内置）就用。
 - **依赖归类（直接决定安装包体积）**：electron-builder 会把 `dependencies` +
   `optionalDependencies` 整个复制进 asar（`files` 白名单管不到 node_modules）。
+  - **直接依赖必须显式声明**：pnpm 不做扁平提升，源码/测试里 import 的第三方包必须写在
+    `package.json`（漏写会在 typecheck/单测直接找不到，如 @codemirror/* 系列）。
   - **仅渲染层用、已被 Vite 打进 `out/renderer` 的库一律放 devDependencies**
     （react / @xterm/* / @codemirror/* / @uiw/* / socket.io-client 等）——放 dependencies
     等于在 asar 里再存一份同样代码（实测白占 ~13MB）
@@ -139,7 +141,7 @@ src/
   `microtaskMode:'afterEvaluate'`（否则 `Promise.then` 里的死循环会逃出 `timeout`）。
   **安全断言必须自己实测复现，不能读注释或依赖「测试全绿」**。
 - **类型安全**：strict 已开启，禁止 `any` 绕过；IPC 通道要有类型定义。
-- **格式统一**：提交前 `npm run format`。
+- **格式统一**：提交前 `pnpm format`。
 - **更新日志**：发版前按 `docs/RELEASE.md` 附录 A 更新根目录 `CHANGELOG.md`。
   优化与修复**合并为一节 `### 🛠 优化&修复`，固定放在该版本最后**，正文只有一句
   「修复了一些问题和优化使用体验」，❌ 不逐条描述缺陷与改动（细节留在提交说明/代码注释里）。
@@ -298,7 +300,7 @@ ipcMain.handle(IpcChannels.XXX_YYY, async (event, name: string, port: number, ki
 - 危险操作（删除/清空/覆盖/写操作）必须有确认弹窗或明确提示。
   影响行数超过预期（如 UPDATE > 1 行）应报错中止，❌ 不要静默落库。
 - **样式没有单测兜底**：改 CSS 只读 diff 不可靠，用 headless 浏览器读计算样式验算，
-  或跑 `npm run css:audit`。
+  或跑 `pnpm css:audit`。
 
 ### 5.8 交付自审清单
 

@@ -16,6 +16,12 @@ import { showToast } from './toast';
 /** 复制文本到剪贴板；返回是否成功（不抛异常，失败由调用方决定如何呈现） */
 export async function copyText(text: string): Promise<boolean> {
   try {
+    // 优先走主进程 clipboard：渲染层的权限处理器全拒（window.ts），navigator.clipboard.writeText
+    // 在非用户激活/窗口失焦时会被拒绝且静默失败
+    if (window.yolen?.writeClipboard) {
+      await window.yolen.writeClipboard(text);
+      return true;
+    }
     await navigator.clipboard.writeText(text);
     return true;
   } catch {

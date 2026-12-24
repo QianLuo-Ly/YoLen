@@ -10,6 +10,8 @@ export const IpcChannels = {
   APP_CHECK_UPDATE: 'app:check-update',
   /** 打开更新下载页（系统浏览器，主进程校验 http/https） */
   APP_OPEN_UPDATE_PAGE: 'app:open-update-page',
+  /** 写入系统剪贴板（主进程 clipboard；渲染层 navigator.clipboard 受权限处理器限制不可用） */
+  CLIPBOARD_WRITE: 'clipboard:write',
   /** 内置下载新版本完整安装包（进度走 UPDATE_DOWNLOAD_PROGRESS 事件） */
   APP_DOWNLOAD_UPDATE: 'app:download-update',
   /** 主进程 → 渲染进程：更新下载/应用进度推送 */

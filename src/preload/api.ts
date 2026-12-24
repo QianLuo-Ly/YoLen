@@ -122,6 +122,8 @@ export const api = {
   },
   /** 获取应用信息（版本等，来自主进程） */
   getAppInfo: (): Promise<AppInfo> => invoke(IpcChannels.APP_GET_INFO),
+  /** 写入系统剪贴板（主进程 clipboard；渲染层 navigator.clipboard 被权限处理器拒绝） */
+  writeClipboard: (text: string): Promise<void> => invoke(IpcChannels.CLIPBOARD_WRITE, text),
   /** 获取更新日志（CHANGELOG.md 内容） */
   getChangelog: (): Promise<AppChangelogResult> => invoke(IpcChannels.APP_GET_CHANGELOG),
   /** 检查更新（拉取版本清单比对版本号：GitHub 主通道，失败回退 Gitee；失败返回 ok=false，不抛异常） */

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { dbKindMeta, type DbFieldInfo, type DbQueryResult } from '@shared/types';
 import { ResultTable, type RowAction } from '../table/ResultTable';
-import { DdlModal } from '../modals/DdlModal';
+import { TableDdlModal } from '../modals/TableDdlModal';
 import { ExportModal } from '../modals/ExportModal';
 import { ImportTableModal } from '../modals/ImportTableModal';
 import { TableDataViewFilter } from './TableDataViewFilter';
@@ -64,10 +64,8 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [sort, setSort] = useState<{ col: string; dir: 'ASC' | 'DESC' } | null>(null);
-  // DDL 弹窗状态（点击按钮时拉取建表语句）
+  // DDL 弹窗开关（内容由 TableDdlModal 自取）
   const [ddlOpen, setDdlOpen] = useState(false);
-  const [ddl, setDdl] = useState<{ sql: string; error?: string } | null>(null);
-  const [ddlLoading, setDdlLoading] = useState(false);
   // 导出弹窗
   const [exportOpen, setExportOpen] = useState(false);
   // 导入弹窗（CSV / Excel → 分批写入）
@@ -493,19 +491,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   }, []);
 
   /** 查看建表语句（DDL） */
-  const handleOpenDdl = async () => {
-    setDdlOpen(true);
-    setDdlLoading(true);
-    setDdl(null);
-    try {
-      const res = await window.yolen.getDbDdl(connectionId, database, table, schema);
-      setDdl({ sql: res.sql, error: res.error });
-    } catch (e) {
-      setDdl({ sql: '', error: messageOf(e) });
-    } finally {
-      setDdlLoading(false);
-    }
-  };
+  const handleOpenDdl = () => setDdlOpen(true);
 
   /** 跨模块联动：将当前表（或主键定位的单行）生成 GET 请求，交给 API 客户端 */
   const buildApiRequest = (row: Record<string, unknown> | undefined) => {
@@ -596,7 +582,6 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         committing={editing.committing}
         pendingCount={editing.pendingCount}
         hasSelection={selectedRows.size > 0}
-        ddlLoading={ddlLoading}
         hasResult={result !== null}
         onRefresh={refreshGuarded}
         onCancel={() => void handleCancel()}
@@ -607,7 +592,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
         onToggleDelete={markSelectedRowsDeleted}
         onCommit={() => void editing.handleCommit()}
         onRollback={editing.handleRollback}
-        onOpenDdl={() => void handleOpenDdl()}
+        onOpenDdl={handleOpenDdl}
         onExport={() => setExportOpen(true)}
         onImport={() => setImportOpen(true)}
         onCopySql={() => void handleCopySql()}
@@ -712,10 +697,11 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
       )}
 
       {ddlOpen && (
-        <DdlModal
+        <TableDdlModal
+          connectionId={connectionId}
+          database={database}
           table={table}
-          sql={ddl?.sql ?? ''}
-          error={ddl?.error}
+          schema={schema}
           onClose={() => setDdlOpen(false)}
         />
       )}

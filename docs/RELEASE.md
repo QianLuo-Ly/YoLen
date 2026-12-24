@@ -45,10 +45,10 @@
 ### ② 一键打包 + 更新清单
 
 ```bash
-npm run release -- --notes "本次更新说明..."
+pnpm run release -- --notes "本次更新说明..."
 ```
 
-一条命令完成两件事（等价于 `npm run build:win` + `node scripts/release.mjs`）：
+一条命令完成两件事（等价于 `pnpm run build:win` + `node scripts/release.mjs`）：
 
 - 构建安装包 `dist/YoLen-{version}-setup.exe`
 - 更新 `version.json`（版本号 + 说明 + `githubUrl`（主）+ `url`（备用）+ sha512）→ 检查/下载更新的依据
@@ -92,7 +92,7 @@ git push && git push gitee
 | 装完应用没自动启动                  | 少了 `--force-run`（静默安装默认不启动应用）                                  | 核对 `updaterInstallArgs.ts` 参数与 `nsis.runAfterFinish: true` |
 | 静默安装仍弹目录选择                | 少了 `/S`，或 `/D=` 没放在最后                                                | `/D=` 必须是最后一个参数且路径不加引号                          |
 | 更新装到了带引号的错误目录          | `spawn` 少了 `windowsVerbatimArguments: true`，Node 给含空格的 `/D=` 加了引号 | 用 `SILENT_INSTALL_SPAWN_OPTIONS`，见第 3 节                    |
-| 打包后 `dist/` 里 electron 版本不对 | `npm install` 被安全守卫打断 → postinstall 跳过                               | 补跑 `node node_modules/electron/install.js`                    |
+| 打包后 `dist/` 里 electron 版本不对 | `pnpm install` 未完成 / postinstall 跳过（未下载 Electron dist）            | 补跑 `node scripts/electron-install.mjs`（读 `.npmrc` 镜像并下载） |
 
 ## 3. 更新机制技术细节（排查用）
 

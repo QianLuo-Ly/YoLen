@@ -23,7 +23,6 @@ interface Props {
   committing: boolean;
   pendingCount: number;
   hasSelection: boolean;
-  ddlLoading: boolean;
   hasResult: boolean;
   /** 是否支持生成 API 请求（SQLite 文件型数据库无 host/port，禁用） */
   canApi: boolean;
@@ -49,7 +48,6 @@ export function TableDataViewToolbar({
   committing,
   pendingCount,
   hasSelection,
-  ddlLoading,
   hasResult,
   canApi,
   onRefresh,
@@ -112,7 +110,7 @@ export function TableDataViewToolbar({
         <ToolbarButton
           icon={CodeIcon}
           title="查看建表语句 (DDL)"
-          disabled={!ready || ddlLoading}
+          disabled={!ready}
           onClick={onOpenDdl}
         />
         <ToolbarButton

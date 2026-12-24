@@ -1,6 +1,6 @@
 import appIcon from '@/assets/icon.png';
 import { useUpdateWait } from '@/hooks/useUpdateWait';
-import type { UpdateWaitState } from '@/utils/updateWaitStore';
+import { isUpdateWaitVisible, type UpdateWaitState } from '@/utils/updateWaitStore';
 
 function formatMB(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -41,9 +41,12 @@ function textsOf(state: UpdateWaitState): { title: string; desc: string; note?: 
 }
 
 /**
- * 应用更新等待遮罩（全局挂载一次，位于 App 根部最上层）。
+ * 应用更新安装遮罩（全局挂载一次，位于 App 根部最上层）。
  *
- * 不可关闭：没有 × / 点击遮罩 / Esc 关闭入口——更新已进入主进程执行，
+ * 只在进入安装（覆盖更新）阶段时显示（installing / elevating，见 isUpdateWaitVisible）；
+ * 下载与校验全程后台静默，不打断用户当前操作。
+ *
+ * 不可关闭：没有 × / 点击遮罩 / Esc 关闭入口——安装已进入主进程执行，
  * 半途收起只会让用户以为更新被取消而重复操作。失败时由主进程 error 事件
  * 把状态复位为 idle（遮罩消失 + toast 报错，可在「设置 → 关于」重试）。
  * 浅/深主题与强调色直接吃全局 CSS 变量，跟随用户在「设置 → 外观」的选择。
@@ -51,7 +54,7 @@ function textsOf(state: UpdateWaitState): { title: string; desc: string; note?: 
  */
 export function UpdateWaitModal() {
   const state = useUpdateWait();
-  if (state.phase === 'idle') return null;
+  if (!isUpdateWaitVisible(state.phase)) return null;
   const { title, desc, note } = textsOf(state);
   const downloading = state.phase === 'downloading';
 

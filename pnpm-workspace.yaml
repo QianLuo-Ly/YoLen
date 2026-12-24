@@ -1,0 +1,11 @@
+# pnpm 10+ 默认拦截依赖的安装脚本，此处显式放行项目实际需要的（等价于原 package.json 的 allowScripts）。
+# electron@45 起已无 postinstall（改为 require('electron') 时懒下载 dist），无需在此放行。
+allowBuilds:
+  esbuild: true
+  electron-winstaller: true
+  oracledb: true
+  protobufjs: true
+  # ssh2 的 install.js 会编译可选原生绑定（sshcrypto.node），cpu-features 亦然。
+  # npm 时代两者均无编译产物（纯 JS 回退），且原生产物在 asar 内无法加载、还会进安装包涨体积——保持拒绝。
+  ssh2: false
+  cpu-features: false

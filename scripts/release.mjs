@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 
 /**
  * 发版辅助脚本：
- *   npm run release -- --notes "更新说明"        # 一键：build:win + 本脚本
+ *   pnpm run release -- --notes "更新说明"        # 一键：build:win + 本脚本
  *   node scripts/release.mjs --notes "更新说明"   # 仅本脚本（需 dist 已有安装包）
  *
  * 前置：已改好 package.json 版本（本脚本从 package.json 读取版本号）。
@@ -46,7 +46,7 @@ const setupFile = resolve(rootDir, 'dist', setupName);
 
 if (!existsSync(setupFile)) {
   console.error(`✗ 未找到安装包：dist/${setupName}`);
-  console.error('  请先改好 package.json 版本并执行 npm run build:win');
+  console.error('  请先改好 package.json 版本并执行 pnpm run build:win');
   process.exit(1);
 }
 

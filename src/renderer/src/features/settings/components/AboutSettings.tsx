@@ -92,7 +92,8 @@ export function AboutSettings() {
     setDownloadState('downloading');
     setErrorText('');
     setProgress({ status: 'downloading', received: 0, total: 0, percent: 0 });
-    // 与启动自动更新同一套全局遮罩（不可关闭的居中提示框，展示下载/校验/安装进度）
+    // 与启动自动更新共用同一份状态（下载进度在本页进度条展示；
+    // 全局不可关闭遮罩只在进入安装阶段时弹出）
     beginUpdateWait(update?.latestVersion ?? null);
     const result = await window.yolen.downloadUpdate();
     // 主进程失败时会推送 error 事件，这里兜底（防止事件与 invoke 竞态遗漏）

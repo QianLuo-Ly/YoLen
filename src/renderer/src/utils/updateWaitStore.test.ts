@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { IDLE_UPDATE_WAIT, applyUpdateProgress, type UpdateWaitState } from './updateWaitStore';
+import {
+  IDLE_UPDATE_WAIT,
+  applyUpdateProgress,
+  isUpdateWaitVisible,
+  type UpdateWaitState
+} from './updateWaitStore';
 
 const base: UpdateWaitState = {
   phase: 'preparing',
@@ -8,6 +13,17 @@ const base: UpdateWaitState = {
   total: 0,
   percent: 0
 };
+
+describe('isUpdateWaitVisible（遮罩显示时机）', () => {
+  it('下载 / 校验阶段后台静默，仅安装（覆盖更新）阶段显示', () => {
+    expect(isUpdateWaitVisible('idle')).toBe(false);
+    expect(isUpdateWaitVisible('preparing')).toBe(false);
+    expect(isUpdateWaitVisible('downloading')).toBe(false);
+    expect(isUpdateWaitVisible('verifying')).toBe(false);
+    expect(isUpdateWaitVisible('installing')).toBe(true);
+    expect(isUpdateWaitVisible('elevating')).toBe(true);
+  });
+});
 
 describe('applyUpdateProgress（更新遮罩状态机）', () => {
   it('downloading 写入进度并保留版本号', () => {

@@ -13,6 +13,7 @@ import { fluxMeasurementPreview, fluxQuote } from '@shared/utils';
 import type { DbConnectionConfig } from '@shared/types';
 import {
   CheckIcon,
+  CodeIcon,
   CopyIcon,
   DatabaseIcon,
   DownloadIcon,
@@ -32,7 +33,7 @@ import {
   isGroupNodeId
 } from '@/utils/connectionGroups';
 import { showToast } from '@/utils/toast';
-import { copyText } from '@/utils/clipboard';
+import { copyTextWithToast } from '@/utils/clipboard';
 import {
   notifyDriverDownloadDone,
   notifyDriverDownloading
@@ -447,7 +448,7 @@ export const databaseModule: ModuleMeta = {
         {
           label: `复制${caps.tableNodeName}名`,
           icon: <CopyIcon size={14} />,
-          onSelect: () => void copyText(parsed.table)
+          onSelect: () => void copyTextWithToast(parsed.table, `已复制${caps.tableNodeName}名`)
         }
       ];
       if (caps.family === 'doc') {
@@ -478,6 +479,12 @@ export const databaseModule: ModuleMeta = {
       if (caps.family === 'relational') {
         return [
           ...openAndCopy,
+          {
+            label: '查看建表语句',
+            icon: <CodeIcon size={14} />,
+            kind: 'dialog',
+            dialogKey: 'ddl'
+          },
           {
             label: '清空表',
             icon: <TableIcon size={14} />,

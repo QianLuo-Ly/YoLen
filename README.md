@@ -2,7 +2,7 @@
 
 把终端、数据库客户端、API 调试工具整合进一个桌面应用，**少装软件**、减少开发过程中频繁切换软件。
 
-> **当前状态（v1.10.5）** —— 终端 / 数据库 / API 客户端 / 消息队列 / 设置五个模块可用，
+> **当前状态（v1.10.6）** —— 终端 / 数据库 / API 客户端 / 消息队列 / 设置五个模块可用，
 > 驱动运行时按需下载；跨模块联动已打通两条闭环：**终端日志 → 复现 API 请求**、
 > **日志行定位值 → SQL 控制台预填**。
 
@@ -26,31 +26,31 @@
 - **React 19 + TypeScript 5.9**
 - **electron-vite 5 + Vite 7**（开发/构建）
 - **electron-builder 26**（打包 .exe / .dmg / AppImage）
-- **Vitest 4**（单测，`npm test`）
+- **Vitest 4**（单测，`pnpm test`）
 
 ## 快速开始
 
 ```bash
-npm install        # 安装依赖
-npm run dev        # 启动开发模式（热更新）
+pnpm install       # 安装依赖（postinstall 自动补齐 Electron 二进制）
+pnpm run dev       # 启动开发模式（热更新）
 ```
 
 ## 常用脚本
 
 | 命令 | 说明 |
 |---|---|
-| `npm run dev` | 开发模式（热更新） |
-| `npm run build` | 构建产物到 `out/` |
-| `npm run start` | 预览构建产物（electron-vite preview） |
-| `npm run typecheck` | TypeScript 类型检查（node + web 两套 tsconfig） |
-| `npm run test` | 跑单元测试（Vitest） |
-| `npm run lint` | ESLint 检查（flat config） |
-| `npm run css:audit` | 样式体检：死选择器 / 注释吞规则 / 跨分片重复 / 乱码注释 |
-| `npm run format` | Prettier 统一格式 |
-| `npm run clean` | 清理 `out/` 与 `dist/` |
-| `npm run pack` | 仅生成未打包目录（快速验证） |
-| `npm run build:win` / `build:mac` / `build:linux` | 分平台打包 |
-| `npm run release` | 打包 + 生成更新清单（发版用，见 `docs/RELEASE.md`） |
+| `pnpm dev` | 开发模式（热更新） |
+| `pnpm build` | 构建产物到 `out/` |
+| `pnpm start` | 预览构建产物（electron-vite preview） |
+| `pnpm typecheck` | TypeScript 类型检查（node + web 两套 tsconfig） |
+| `pnpm test` | 跑单元测试（Vitest） |
+| `pnpm lint` | ESLint 检查（flat config） |
+| `pnpm css:audit` | 样式体检：死选择器 / 注释吞规则 / 跨分片重复 / 乱码注释 |
+| `pnpm format` | Prettier 统一格式 |
+| `pnpm clean` | 清理 `out/` 与 `dist/` |
+| `pnpm pack` | 仅生成未打包目录（快速验证） |
+| `pnpm build:win` / `build:mac` / `build:linux` | 分平台打包 |
+| `pnpm release` | 打包 + 生成更新清单（发版用，见 `docs/RELEASE.md`） |
 
 ## 能力一览
 
@@ -112,19 +112,24 @@ src/
 ## 打包与发布
 
 ```bash
-npm run release -- --notes "本次更新说明"   # 打包 Windows 安装包 + 生成 version.json
+pnpm run release -- --notes "本次更新说明"   # 打包 Windows 安装包 + 生成 version.json
 ```
 
 完整发版流程（GitHub 主通道 / Gitee 备用附件、清单双仓同步、验证步骤）见 **[docs/RELEASE.md](docs/RELEASE.md)**。
 
 要点：macOS 打包必须在 Mac 上执行；`electronDist` 复用本机 Electron 无需联网；
-`electron_mirror` 等镜像配置写在本地 `.npmrc`（不入库）。
+镜像配置写在本地 `.npmrc`（不入库）：`registry` 直接生效，`electron_mirror` 由
+`scripts/electron-install.mjs`（postinstall）读取后以 `ELECTRON_MIRROR` 交给 Electron 下载
+（pnpm 12 不再把自定义 npmrc 项注入 `npm_config_*` 环境变量）；electron-builder 的二进制镜像
+请另设环境变量 `ELECTRON_BUILDER_BINARIES_MIRROR`。
 
 ## 环境要求
 
 - **Node.js ≥ 22.19**（`package.json` 的 `engines`，开发机当前 node 22.22）
-- **npm ≥ 10**；若 npm 拦下构建脚本，按 `package.json` 的 `allowScripts` 放行
-  （`esbuild` / `electron` / `electron-winstaller` / `ssh2` 等）
+- **pnpm ≥ 12**（`packageManager` 锁定 pnpm@12.28.0；首次 `pnpm install` 由 postinstall
+  自动补齐 Electron 二进制）。依赖的安装脚本白名单统一在 `pnpm-workspace.yaml` 的 `allowBuilds`：
+  `esbuild` / `electron-winstaller` / `oracledb` / `protobufjs` 放行，
+  `ssh2` / `cpu-features` 显式拒绝（不编译原生绑定，保持纯 JS 回退）
 - Windows 打包需 Windows 10+；macOS 打包需 macOS（不支持交叉打包）
 
 ## 文档

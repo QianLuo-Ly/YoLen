@@ -5,6 +5,7 @@ import { FormField } from '@/components/ui/FormField';
 import { PlusIcon, TrashIcon } from '@/components/icons/index';
 import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { quoteIdent, tableRef } from '../sql/sql';
+import { DdlCodeView } from '../sql/DdlCodeView';
 import { ensureConnected, loadConnection } from '../../store';
 import { messageOf } from '@shared/utils';
 
@@ -370,7 +371,7 @@ export function CreateTableModal({ connId, database = '', schema = '', onClose }
       {createSql && (
         <>
           <p className="modal-confirm-text">生成的建表语句（执行前请确认）：</p>
-          <pre className="ddl-sql">{createSql}</pre>
+          <DdlCodeView sql={createSql} />
         </>
       )}
     </FormModal>

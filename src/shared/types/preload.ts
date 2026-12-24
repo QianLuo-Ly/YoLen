@@ -90,6 +90,8 @@ import type { ConfigExportBundle, ConfigExportResult } from './config-transfer';
  */
 export interface YolenApi extends RuntimeInfo {
   getAppInfo: () => Promise<AppInfo>;
+  /** 写入系统剪贴板（经主进程 clipboard，不依赖页面焦点与剪贴板权限） */
+  writeClipboard: (text: string) => Promise<void>;
   getChangelog: () => Promise<AppChangelogResult>;
   checkUpdate: () => Promise<UpdateCheckResult>;
   openUpdatePage: (url: string) => Promise<void>;

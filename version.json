@@ -1,7 +1,7 @@
 {
-  "version": "1.10.5",
-  "notes": "服务器监控升级：支持多分区磁盘用量与容量告警、网络累计流量、折线图刻度自适应；彻底移除 K8s 模块，依赖与安装包更精简；修复 SSH 错误提示为空等一批问题",
-  "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.5/YoLen-1.10.5-setup.exe",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.5/YoLen-1.10.5-setup.exe",
-  "sha512": "JxhQlB6yQnDm5POUy/pP/M2/nUptShe4SBmV190jED/pdXKGS5MZQldrfEHsdHOoUIzz9BljxZFVUUIfGm34lA=="
+  "version": "1.10.6",
+  "notes": "建表语句美化展示：支持自动缩进、行号与语法高亮，表描述与字段注释按数据库语法直接拼入 DDL；表节点右键新增查看建表语句；修复剪贴板复制静默失败问题；包管理器迁移到 pnpm",
+  "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.6/YoLen-1.10.6-setup.exe",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.6/YoLen-1.10.6-setup.exe",
+  "sha512": "vUa0nK4zbkfsa77zyfL6OUF4hUSf3aPREridTshm178knKERZ19QDIjiQqOIYrmUziMOJl0zLpL7VCDKAfmJZg=="
 }
