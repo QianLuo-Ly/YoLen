@@ -297,24 +297,217 @@ export function extractTableRefs(statement: string): TableRefHit[] {
   return hits;
 }
 
+const SQL_WORD_CHAR = /[A-Za-z0-9_$#]/;
+type BlockDialect = 'plsql' | 'mysql' | 'sqlite' | 'mssql';
+
+/** 词边界关键字匹配（大小写不敏感），避免把标识符后缀 / 前缀误判为关键字 */
+function matchWord(sql: string, i: number, word: string): boolean {
+  const end = i + word.length;
+  if (sql.slice(i, end).toUpperCase() !== word) return false;
+  const prev = sql[i - 1];
+  const after = sql[end];
+  return !(prev && SQL_WORD_CHAR.test(prev)) && !(after && SQL_WORD_CHAR.test(after));
+}
+
+function nextWord(sql: string, from: number): string {
+  let i = from;
+  while (i < sql.length && /\s/.test(sql[i])) i++;
+  const m = /^[A-Za-z0-9_$#]+/.exec(sql.slice(i));
+  return m ? m[0].toUpperCase() : '';
+}
+
+/** current 仅含空白与注释时，才允许开启块，避免误伤含 begin/create 标识符的普通 SQL */
+function isOnlyBlankOrComments(text: string): boolean {
+  let rest = text.trimStart();
+  for (;;) {
+    const before = rest;
+    rest = rest.replace(/^--[^\n]*(\n|$)/, '');
+    rest = rest.replace(/^\/\*[\s\S]*?\*\//, '');
+    rest = rest.trimStart();
+    if (rest === before) break;
+  }
+  return rest.length === 0;
+}
+
+/** 独占一行的控制指令（`/`、`GO`、`DELIMITER x`）：返回本行末尾下标，否则 -1 */
+function standaloneLineAt(sql: string, i: number, current: string, pattern: RegExp): number {
+  const lineTail = current.slice(current.lastIndexOf('\n') + 1);
+  if (lineTail.trim().length > 0) return -1;
+  let end = i;
+  while (end < sql.length && sql[end] !== '\n') end++;
+  return pattern.test(sql.slice(i, end)) ? end : -1;
+}
+
+/** from 处跳过空白后是否紧跟当前分隔符（允许 END$$ / END ; 这类写法） */
+function followsDelimiter(sql: string, from: number, delimiter: string): boolean {
+  let i = from;
+  while (i < sql.length && /\s/.test(sql[i])) i++;
+  return sql.startsWith(delimiter, i);
+}
+
+function startsBlockObject(sql: string, i: number, dialect: BlockDialect): boolean {
+  const rest = sql.slice(i);
+  if (dialect === 'plsql') {
+    return /^CREATE\s+(OR\s+REPLACE\s+)?(EDITIONABLE\s+|NONEDITIONABLE\s+)?(PROCEDURE|FUNCTION|PACKAGE|TRIGGER|TYPE)\b/i.test(
+      rest
+    );
+  }
+  if (dialect === 'mysql') {
+    return /^CREATE\s+(DEFINER\s*=\s*\S+\s+)?(PROCEDURE|FUNCTION|TRIGGER|EVENT)\b/i.test(rest);
+  }
+  if (dialect === 'sqlite') {
+    return /^CREATE\s+(TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(rest);
+  }
+  return /^CREATE\s+(OR\s+ALTER\s+)?(PROC|PROCEDURE|FUNCTION|TRIGGER)\b/i.test(rest);
+}
+
 /**
- * 按分号切分 SQL 为多条语句（引号 / 行注释 / 块注释感知，避免误切字符串与注释内的分号）。
+ * 按分号切分 SQL 为多条语句（引号 / 行注释 / 块注释感知；按方言识别块体与客户端指令）。
  * 表数据视图与控制台共用。
  *
- * kind 参数控制 `#` 行注释：仅 MySQL 协议族支持（kind 省略时保持旧行为开启，兼容既有调用）；
- * PostgreSQL 的 `#` 是按位异或运算符（`SELECT a # b`），一律当注释会把语句从 # 处静默截断。
+ * 约束：# 行注释仅 MySQL 协议族生效（PG 的 # 是异或运算符）；dm / oracle 的 PL/SQL 块、
+ * MySQL 协议族的存储过程/触发器、SQLite 触发器、MSSQL 的 CREATE PROC/FUNCTION/TRIGGER
+ * 均按整体下发，块内分号不切；DELIMITER / GO / 独立一行的 `/` 是客户端指令，不发给服务端。
+ * PostgreSQL 的 DO $$ ... $$ 由美元引用保护，不得当 PL/SQL 块（BEGIN; 在 PG 是事务语句）。
+ * @param sql 待切分的脚本原文
+ * @param kind 数据库类型（省略时保持旧的 # 注释行为）
+ * @returns 可执行语句列表（普通语句不含末尾分号，块体保留其原生结尾）
  */
 export function splitSqlStatements(sql: string, kind?: DbKind): string[] {
   const hashComments = kind === undefined || isMysqlFamily(kind);
+  const mysql = kind !== undefined && isMysqlFamily(kind);
+  const plsql = kind === 'dm' || kind === 'oracle';
+  const sqlite = kind === 'sqlite';
+  const mssql = kind === 'mssql';
+  const dollarQuotes = kind === 'postgres' || kind === undefined;
   const stmts: string[] = [];
   let current = '';
   let state: 'code' | 'sq' | 'dq' | 'bt' | 'line' | 'block' | 'dollar' = 'code';
   let dollarTag = '';
+  let delimiter = ';';
+  let pending: BlockDialect | 'none' = 'none';
+  let block: BlockDialect | 'none' = 'none';
+  let blockDepth = 0;
+  let caseDepth = 0;
+  let blockTerminated = false;
+
+  const finish = (keepDelimiter: boolean) => {
+    if (keepDelimiter) current += delimiter;
+    const s = current.trim();
+    if (s) stmts.push(s);
+    current = '';
+    pending = 'none';
+    block = 'none';
+    blockDepth = 0;
+    caseDepth = 0;
+    blockTerminated = false;
+  };
+
   for (let i = 0; i < sql.length; i++) {
     const ch = sql[i];
     const next = sql[i + 1];
     switch (state) {
-      case 'code':
+      case 'code': {
+        // 客户端指令不发给服务端：DELIMITER 改分隔符、GO 分批处理、/ 结束 PL/SQL 块
+        if (mysql) {
+          const delimEnd = standaloneLineAt(sql, i, current, /^DELIMITER\s+\S+\s*$/i);
+          if (delimEnd >= 0) {
+            const arg = /^DELIMITER\s+(\S+)/i.exec(sql.slice(i, delimEnd))?.[1];
+            if (arg) delimiter = arg;
+            i = delimEnd;
+            continue;
+          }
+        }
+        if (mssql) {
+          const goEnd = standaloneLineAt(sql, i, current, /^GO(\s+\d+)?\s*$/i);
+          if (goEnd >= 0) {
+            if (block !== 'none' || pending !== 'none') finish(false);
+            i = goEnd;
+            continue;
+          }
+        }
+        if (plsql) {
+          const slashEnd = standaloneLineAt(sql, i, current, /^\/\s*$/);
+          if (slashEnd >= 0) {
+            if (block !== 'none') finish(false);
+            i = slashEnd;
+            continue;
+          }
+        }
+
+        // 分隔符匹配：块内不切；PL/SQL 保留原生 END;，自定义分隔符不发给服务端
+        if (sql.startsWith(delimiter, i)) {
+          if (block !== 'none') {
+            if (!blockTerminated) {
+              current += delimiter;
+              i += delimiter.length - 1;
+            } else {
+              finish(block === 'plsql' && delimiter === ';');
+              i += delimiter.length - 1;
+            }
+          } else if (pending === 'plsql') {
+            // DECLARE 声明段的分号属于块本身
+            current += delimiter;
+            i += delimiter.length - 1;
+          } else {
+            finish(false);
+            i += delimiter.length - 1;
+          }
+          continue;
+        }
+
+        const isBegin = ch === 'B' && matchWord(sql, i, 'BEGIN');
+        // 只在语句开头开启块；先 pending 等 BEGIN，避免把事务 BEGIN 当块
+        if (pending === 'none' && block === 'none' && isOnlyBlankOrComments(current)) {
+          const dialect: BlockDialect | 'none' = plsql
+            ? 'plsql'
+            : mysql
+              ? 'mysql'
+              : sqlite
+                ? 'sqlite'
+                : mssql
+                  ? 'mssql'
+                  : 'none';
+          if (
+            dialect !== 'none' &&
+            ((dialect === 'plsql' &&
+              (isBegin ||
+                (ch === 'D' && matchWord(sql, i, 'DECLARE')) ||
+                (ch === 'C' && startsBlockObject(sql, i, 'plsql')))) ||
+              (ch === 'C' && startsBlockObject(sql, i, dialect)))
+          ) {
+            pending = dialect;
+          }
+        }
+        if (pending !== 'none' && isBegin) {
+          block = pending;
+          pending = 'none';
+          blockDepth = 1;
+          caseDepth = 0;
+          blockTerminated = false;
+        } else if (block !== 'none' && !blockTerminated) {
+          // `END$$` 这类自定义分隔符以 $ 开头时，matchWord 会因 $ 属于标识符字符而拒绝，单独放行
+          const isEnd =
+            ch === 'E' &&
+            (matchWord(sql, i, 'END') ||
+              (sql.slice(i, i + 3).toUpperCase() === 'END' &&
+                !(sql[i - 1] && SQL_WORD_CHAR.test(sql[i - 1])) &&
+                sql.startsWith(delimiter, i + 3)));
+          if (isBegin) blockDepth++;
+          else if (isEnd && !['IF', 'LOOP', 'CASE'].includes(nextWord(sql, i + 3))) {
+            if (block === 'sqlite' && caseDepth > 0) caseDepth--;
+            else {
+              blockDepth--;
+              // MSSQL 过程体常以 END 后直接 GO 结尾，没有分号
+              if (blockDepth <= 0) {
+                blockTerminated = block === 'mssql' || followsDelimiter(sql, i + 3, delimiter);
+              }
+            }
+          } else if (block === 'sqlite' && ch === 'C' && matchWord(sql, i, 'CASE')) {
+            caseDepth++;
+          }
+        }
+
         if (ch === "'") {
           state = 'sq';
           current += ch;
@@ -324,7 +517,7 @@ export function splitSqlStatements(sql: string, kind?: DbKind): string[] {
         } else if (ch === '`') {
           state = 'bt';
           current += ch;
-        } else if (ch === '$') {
+        } else if (ch === '$' && dollarQuotes) {
           // PostgreSQL 美元引用 $tag$ ... $tag$（函数体等，避免误切内部引号/分号）
           const m = /^\$[A-Za-z0-9_]*\$/.exec(sql.slice(i));
           if (m) {
@@ -351,18 +544,16 @@ export function splitSqlStatements(sql: string, kind?: DbKind): string[] {
           state = 'block';
           current += '/*';
           i++;
-        } else if (ch === ';') {
-          const s = current.trim();
-          if (s) stmts.push(s);
-          current = '';
         } else {
           current += ch;
         }
         break;
+      }
       case 'dollar':
         current += ch;
         if (ch === '$' && sql.startsWith(dollarTag, i - dollarTag.length + 1)) {
-          i += dollarTag.length - 1;
+          // i 此时闭合标记的末字符，循环还会 i++：留 1 给标记后的首字符（常见是分号，不能被吞）
+          i += dollarTag.length - 2;
           state = 'code';
         }
         break;

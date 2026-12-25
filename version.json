@@ -1,7 +1,7 @@
 {
-  "version": "1.10.6",
-  "notes": "建表语句美化展示：支持自动缩进、行号与语法高亮，表描述与字段注释按数据库语法直接拼入 DDL；表节点右键新增查看建表语句；修复剪贴板复制静默失败问题；包管理器迁移到 pnpm",
-  "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.6/YoLen-1.10.6-setup.exe",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.6/YoLen-1.10.6-setup.exe",
-  "sha512": "vUa0nK4zbkfsa77zyfL6OUF4hUSf3aPREridTshm178knKERZ19QDIjiQqOIYrmUziMOJl0zLpL7VCDKAfmJZg=="
+  "version": "1.10.7",
+  "notes": "更新下载提速：支持分块并发下载与慢速通道自动回退，不支持分块的源自动降级单流；提升达梦、Oracle、MySQL、SQL Server、PostgreSQL、SQLite 等数据库脚本的执行兼容性；修复表格待提交单元格显示异常",
+  "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.7/YoLen-1.10.7-setup.exe",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.7/YoLen-1.10.7-setup.exe",
+  "sha512": "UXihmRGj4qoSCByOXAvSFsqqDj7+1uAuwzVQwDAg/7CY+ouGoNho+pj7eJGHGO2UIL0QSicYHKHEh/vI1Czwng=="
 }

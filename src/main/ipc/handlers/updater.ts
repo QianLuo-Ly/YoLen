@@ -1,12 +1,11 @@
 import { app, shell, type BrowserWindow } from 'electron';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { mkdir, open, readdir, rm, stat } from 'node:fs/promises';
+import { readdir, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'path';
 import { loadSemver } from '../../semver';
 import { proxyFetch } from '../../proxy';
 import { messageOf } from '@shared/utils';
+import { downloadInstallerFile } from './updaterDownload';
 import { assertSafeRequestUrl } from '../security/trust';
 import { buildSignatureCheckScript } from './updaterSignature';
 import { buildSilentInstallArgs, SILENT_INSTALL_SPAWN_OPTIONS } from './updaterInstallArgs';
@@ -44,12 +43,6 @@ import {
 
 /** 检查超时：10 秒/来源（启动静默检查不阻塞、主通道失败自动切备用） */
 const CHECK_TIMEOUT_MS = 10_000;
-/** 下载响应头超时：20 秒（窗口内未拿到响应头即中止，主通道被墙时尽快回退备用） */
-const DOWNLOAD_RESPONSE_TIMEOUT_MS = 20_000;
-/** 整包下载总超时：30 分钟（安装包 90MB 级，网络差时留足余量） */
-const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
-/** 整包下载空闲超时：5 分钟无数据到达视为网络挂起（优于总超时：慢速下载不误杀） */
-const IDLE_DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 
 /** version.json 结构（字段容错：version 必填合法 semver，其余可选） */
 interface VersionManifest {
@@ -165,119 +158,6 @@ function emitProgress(win: BrowserWindow | null, payload: UpdateDownloadProgress
 }
 
 /**
- * 流式计算文件 sha512（base64）。
- *
- * 安装包 90MB 级：`readFile` 会把整包读进内存再交给 hash，峰值等于「文件大小 + 哈希器」，
- * 在弱机上是一次无谓的内存尖峰（大文件必须流式处理，与响应体流式读取同理）。
- * 分块喂 hash 后峰值只剩一个 64KB 级的读缓冲。
- *
- * 读流失败（文件被杀软隔离/删除）会在 'error' 上拒绝，由调用方清理半成品并按校验失败处理。
- */
-function hashFileSha512(filePath: string): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const hash = createHash('sha512');
-    const stream = createReadStream(filePath);
-    stream.on('error', reject);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('base64')));
-  });
-}
-
-/**
- * 流式下载到文件 + sha512 校验。
- * - 三超时：响应头超时（主通道不可达时尽快回退备用）+ 总超时兜底 + 空闲超时（慢速下载不误杀）
- * - 完成后校验 sha512（必填）与实际字节数（期望 size 已知时）
- * 失败时清理半成品文件并抛错。
- */
-async function streamDownloadToFile(
-  url: string,
-  targetPath: string,
-  expectedSha512: string,
-  expectedSize: number | null,
-  win: BrowserWindow | null,
-  timeoutMs: number
-): Promise<void> {
-  await mkdir(dirname(targetPath), { recursive: true });
-  await rm(targetPath, { force: true });
-
-  const controller = new AbortController();
-  const abort = (): void => controller.abort();
-  const totalTimer = setTimeout(abort, timeoutMs);
-  // 响应头超时：GitHub 被墙 / 代理不通时 fetch 可能挂到 OS 层超时（数分钟），
-  // 不设短超时会让「主通道失败回退 Gitee」变成几分钟后的事
-  const responseTimer = setTimeout(
-    () => controller.abort(new Error('下载响应超时（未在 20 秒内收到服务器响应）')),
-    DOWNLOAD_RESPONSE_TIMEOUT_MS
-  );
-  let idleTimer: NodeJS.Timeout | null = null;
-  const armIdle = (): void => {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(abort, IDLE_DOWNLOAD_TIMEOUT_MS);
-  };
-  armIdle();
-  try {
-    // 统一出网入口（安装包 90MB 级：代理链路上同样受空闲超时与 sha512 校验保护）
-    const response = await proxyFetch(url, { signal: controller.signal });
-    clearTimeout(responseTimer);
-    if (!response.ok || !response.body) {
-      throw new Error(`下载失败：HTTP ${response.status}`);
-    }
-    const contentLength = Number(response.headers.get('content-length') ?? 0);
-    const total = expectedSize ?? contentLength;
-    const reader = response.body.getReader();
-    const file = await open(targetPath, 'w');
-    let received = 0;
-    // 进度推送节流：每 chunk 一条 IPC 属于高频小事件，≥100ms 才发一次（IPC 聚合）
-    let lastEmitAt = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        await file.write(value);
-        received += value.length;
-        armIdle(); // 收到数据：重置空闲超时
-        const now = Date.now();
-        if (now - lastEmitAt >= 100) {
-          lastEmitAt = now;
-          emitProgress(win, {
-            status: 'downloading',
-            received,
-            total,
-            percent: total > 0 ? Math.min(100, Math.floor((received / total) * 100)) : 0
-          });
-        }
-      }
-      await file.close();
-    } catch (error) {
-      // 中止底层 HTTP 连接：catch 时 totalTimer/idleTimer 尚未被 finally 清理之外的
-      // 机制触发（写盘失败/读流出错时定时器可能还挂着很久），不 abort 的话
-      // 90MB 级响应的 socket 会滞留到服务端超时；reader.cancel 由 abort 联动触发
-      controller.abort();
-      await file.close().catch(() => {});
-      // 中断/异常：清理半成品文件，避免下次下载被残留文件干扰
-      await rm(targetPath, { force: true }).catch(() => {});
-      throw error;
-    }
-
-    // 字节数校验：期望值已知时实际字节必须一致（防静默截断）
-    if (expectedSize !== null && received !== expectedSize) {
-      await rm(targetPath, { force: true }).catch(() => {});
-      throw new Error(`下载不完整（已接收 ${received} / ${expectedSize} 字节），已删除，请重试`);
-    }
-    // 完整性校验：sha512 必须匹配（下载物唯一信任锚）；流式哈希，不把整包读进内存
-    const digest = await hashFileSha512(targetPath);
-    if (digest !== expectedSha512) {
-      await rm(targetPath, { force: true }).catch(() => {});
-      throw new Error('下载内容完整性校验失败（sha512 不匹配），已删除，请重试');
-    }
-  } finally {
-    clearTimeout(totalTimer);
-    clearTimeout(responseTimer);
-    if (idleTimer) clearTimeout(idleTimer);
-  }
-}
-
-/**
  * 清理 updates 目录里其它版本的安装包（每个 ~93MB）。
  *
  * 历史版本不会自动消失：每次更新留一份，一年下来就是上 GB 的隐形占用
@@ -354,7 +234,16 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
     const failures: string[] = [];
     for (const [index, candidate] of downloadUrls.entries()) {
       try {
-        await streamDownloadToFile(candidate, targetPath, sha512, null, win, DOWNLOAD_TIMEOUT_MS);
+        await downloadInstallerFile(candidate, targetPath, {
+          expectedSha512: sha512,
+          // 统一出网入口：企业内网代理配置对更新下载同样生效
+          fetchFn: proxyFetch,
+          // GitHub 主通道支持 Range：分块并发下载；并发后仍慢（<阈值）则放弃并回退 Gitee
+          abortIfSlow: index < downloadUrls.length - 1,
+          onProgress: (progress) => {
+            emitProgress(win, { status: 'downloading', ...progress });
+          }
+        });
         failures.length = 0;
         break;
       } catch (error) {

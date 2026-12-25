@@ -203,4 +203,125 @@ describe('splitSqlStatements（分号切分，感知引号与注释）', () => {
       'SELECT 2'
     ]);
   });
+  it('达梦 / Oracle 的 DECLARE ... BEGIN ... END; 匿名块整体下发，块内分号与独立 / 不切分', () => {
+    const script = [
+      '-- 20261224 潮流节点月表补回实测电压幅值/相角两列（CSV 已恢复 voltage、angle）。',
+      '-- 已有的 YUDIAN_POWER_FLOW_NODE_YYYYMM 月表必须执行本脚本加列；新建月表由程序按新结构自动创建。',
+      '',
+      'DECLARE',
+      '    v_column_count INT;',
+      'BEGIN',
+      "    SELECT COUNT(*) INTO v_column_count FROM ALL_TAB_COLUMNS",
+      "      WHERE OWNER = 'YDTEST' AND COLUMN_NAME = 'VOLTAGE_MAGNITUDE_KV';",
+      '    IF v_column_count = 0 THEN',
+      "        EXECUTE IMMEDIATE 'ALTER TABLE YDTEST.T ADD COLUMN VOLTAGE_MAGNITUDE_KV DECIMAL(18,4)';",
+      '    END IF;',
+      'END;',
+      '/',
+      "COMMENT ON COLUMN YDTEST.T.VOLTAGE_MAGNITUDE_KV IS '节点电压幅值(kV)';",
+      "COMMENT ON COLUMN YDTEST.T.VOLTAGE_ANGLE_DEG IS '节点电压相角(度)';"
+    ].join('\n');
+    const stmts = splitSqlStatements(script, 'dm');
+    expect(stmts).toHaveLength(3);
+    expect(stmts[0]).toContain('DECLARE');
+    expect(stmts[0]).toMatch(/END;\s*$/);
+    expect(stmts[0]).not.toContain('\n/\n');
+    expect(stmts[1]).toContain('COMMENT ON COLUMN YDTEST.T.VOLTAGE_MAGNITUDE_KV');
+    expect(stmts[2]).toContain('COMMENT ON COLUMN YDTEST.T.VOLTAGE_ANGLE_DEG');
+    expect(splitSqlStatements(script, 'oracle')).toEqual(stmts);
+  });
+  it('PL/SQL 嵌套 BEGIN / END IF / 字符串内分号不误判块结束', () => {
+    const script = [
+      'BEGIN',
+      "  IF 1 = 1 THEN BEGIN EXECUTE IMMEDIATE 'SELECT 1; SELECT 2'; END; END IF;",
+      '  SELECT 3 FROM dual;',
+      'END;',
+      '/',
+      'SELECT 4 FROM dual'
+    ].join('\n');
+    expect(splitSqlStatements(script, 'dm')).toHaveLength(2);
+    expect(splitSqlStatements(script, 'dm')[0]).toMatch(/END;\s*$/);
+    expect(splitSqlStatements(script, 'dm')[1]).toBe('SELECT 4 FROM dual');
+  });
+  it('CREATE OR REPLACE 存储过程体按整体下发', () => {
+    const script = 'CREATE OR REPLACE PROCEDURE p AS BEGIN NULL; END p;\n/\nSELECT 1 FROM dual';
+    expect(splitSqlStatements(script, 'dm')).toEqual([
+      'CREATE OR REPLACE PROCEDURE p AS BEGIN NULL; END p;',
+      'SELECT 1 FROM dual'
+    ]);
+  });
+  it('注释里的 DECLARE / BEGIN 与行内除号不误触块逻辑；PG 事务 BEGIN; 保持按分号切', () => {
+    expect(splitSqlStatements('-- DECLARE\nSELECT 10 / 2 FROM dual; SELECT 2', 'dm')).toEqual([
+      '-- DECLARE\nSELECT 10 / 2 FROM dual',
+      'SELECT 2'
+    ]);
+    expect(splitSqlStatements('BEGIN; SELECT 1; COMMIT;', 'postgres')).toEqual([
+      'BEGIN',
+      'SELECT 1',
+      'COMMIT'
+    ]);
+    expect(splitSqlStatements('DO $$ BEGIN PERFORM 1; END $$; SELECT 2', 'postgres')).toEqual([
+      'DO $$ BEGIN PERFORM 1; END $$',
+      'SELECT 2'
+    ]);
+  });
+  it('MySQL DELIMITER 指令与存储过程 / 触发器整体下发，自定义分隔符不发给服务端', () => {
+    const script = [
+      'DELIMITER $$',
+      'CREATE PROCEDURE p(IN uid INT)',
+      'BEGIN',
+      '  UPDATE users SET cnt = cnt + 1 WHERE id = uid;',
+      '  IF uid > 0 THEN INSERT INTO log(msg) VALUES (\'ok\'); END IF;',
+      'END$$',
+      'DELIMITER ;',
+      'CREATE TRIGGER t BEFORE INSERT ON users FOR EACH ROW',
+      'BEGIN',
+      '  SET NEW.created = NOW();',
+      '  SET NEW.updated = NOW();',
+      'END;',
+      'CALL p(1);',
+      'SELECT * FROM users'
+    ].join('\n');
+    const stmts = splitSqlStatements(script, 'mysql');
+    expect(stmts).toHaveLength(4);
+    expect(stmts[0]).toContain('CREATE PROCEDURE p');
+    expect(stmts[0]).toMatch(/END\s*$/);
+    expect(stmts[0]).not.toContain('$$');
+    expect(stmts[1]).toContain('CREATE TRIGGER t');
+    expect(stmts[1]).toMatch(/END;?\s*$/);
+    expect(stmts[2]).toBe('CALL p(1)');
+    expect(stmts[3]).toBe('SELECT * FROM users');
+    expect(splitSqlStatements(script, 'mariadb')).toEqual(stmts);
+  });
+  it('SQLite 触发器块整体下发，CASE ... END 不误判块结束', () => {
+    const script = [
+      'CREATE TRIGGER trg_t AFTER INSERT ON t',
+      'BEGIN',
+      '  UPDATE t SET flag = CASE WHEN cnt > 0 THEN 1 ELSE 0 END;',
+      '  INSERT INTO log(msg) VALUES (\'x\');',
+      'END;',
+      'SELECT 1'
+    ].join('\n');
+    const stmts = splitSqlStatements(script, 'sqlite');
+    expect(stmts).toHaveLength(2);
+    expect(stmts[0]).toContain('CREATE TRIGGER trg_t');
+    expect(stmts[0]).toContain('CASE WHEN cnt > 0 THEN 1 ELSE 0 END;');
+    expect(stmts[0]).toMatch(/END;?\s*$/);
+    expect(stmts[1]).toBe('SELECT 1');
+  });
+  it('MSSQL CREATE PROCEDURE 块与 GO 批处理分隔符正确处理', () => {
+    const script = 'CREATE PROCEDURE p AS\nBEGIN\n  SELECT 1;\n  SELECT 2;\nEND\nGO\nSELECT 3;';
+    const stmts = splitSqlStatements(script, 'mssql');
+    expect(stmts).toHaveLength(2);
+    expect(stmts[0]).toContain('CREATE PROCEDURE p AS');
+    expect(stmts[0]).toMatch(/END\s*$/);
+    expect(stmts[0]).not.toContain('GO');
+    expect(stmts[1]).toBe('SELECT 3');
+  });
+  it('MySQL 单语句存储过程（无 BEGIN）按普通语句切分', () => {
+    expect(splitSqlStatements('CREATE PROCEDURE p() SET @x = 1; SELECT 2', 'mysql')).toEqual([
+      'CREATE PROCEDURE p() SET @x = 1',
+      'SELECT 2'
+    ]);
+  });
 });

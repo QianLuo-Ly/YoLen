@@ -105,7 +105,11 @@ git push && git push gitee
   `version.json.githubUrl`（GitHub，主）→ `url`（Gitee，备用）逐个尝试，全部失败汇总原因；
   全部地址须 HTTPS + 受信域名（`github.com` / `githubusercontent.com` / `gitee.com`）；
   每候选三超时（响应头 20 秒 / 总 30 分钟 / 空闲 5 分钟）+ 字节数与 sha512 校验；
-  进度经 `UPDATE_DOWNLOAD_PROGRESS` 事件推送（≥100ms 节流）
+  进度经 `UPDATE_DOWNLOAD_PROGRESS` 事件推送（≥100ms 节流）。
+  实现见 `updaterDownload.ts`：先发 `Range: bytes=0-0` 探测——GitHub 支持 Range 则 2MB
+  分块 8 并发下载（每块独立重试 2 次，失败即中止其余并在途清理）；Gitee 忽略 Range 返回 200
+  则降级单流整包。主通道（后面还有备用候选时）带慢速探测：从首字节起满 12 秒平均速度低于
+  300 KB/s 即放弃该通道回退下一候选（最后一个候选不启用，避免全部被放弃）。
 - **安装**：下载完成后 `downloadUpdate()` 自动调用 `launchSilentInstall()`（无需用户点击）：
   先做 Authenticode 签名校验（未签名 B 档发布放行、签名非法拒绝、校验环境异常按完整性放行），
   再 `spawn` 安装器并退出本进程。安装包清单是 `requireAdministrator`（整机安装），

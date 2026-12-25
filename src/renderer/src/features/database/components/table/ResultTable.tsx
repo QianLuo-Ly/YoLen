@@ -28,7 +28,7 @@ interface Props {
   /** 待提交删除行索引（红色标记，点「提交」后生效） */
   pendingDeleteIndexes?: Set<number>;
   /** 待提交单元格更新（key = "行:字段" → 记录内容，黄色标记，点「提交」后生效；仅用存在性判断） */
-  pendingUpdateCells?: Record<string, { value: string }>;
+  pendingUpdateCells?: Record<string, { value: string; fp?: string }>;
   /**
    * Delete 键删除选中行（主流客户端习惯：选中行后按 Delete 标记删除）。
    * 未提供时 Delete 键不生效；实际删除仍走工具栏的「提交」确认，不直接落库。
@@ -466,10 +466,17 @@ export function ResultTable({
                         if (!onCellEdit) return;
                         // NULL 单元格编辑框初始为空：与 cellText 撤销判断（改回即取消）对齐，
                         // 避免不改直接提交把 'NULL' 文本当字符串值写入数据库
+                        // 待提交的单元格：编辑框回填待提交值（否则回车/失焦会把刚改的值改回原值）
+                        const pending = pendingUpdateCells?.[`${i}:${f}`];
                         setEditing({
                           row: i,
                           field: f,
-                          value: row[f] === null || row[f] === undefined ? '' : formatText(row[f])
+                          value:
+                            pending !== undefined
+                              ? pending.value
+                              : row[f] === null || row[f] === undefined
+                                ? ''
+                                : formatText(row[f])
                         });
                       }}
                       onContextMenu={(e) => {
@@ -479,7 +486,7 @@ export function ResultTable({
                         setCtxCell({ row: i, field: f, x: e.clientX, y: e.clientY });
                       }}
                     >
-                      {formatCell(pendingUpdateCells?.[`${i}:${f}`] ?? row[f])}
+                      {formatCell(pendingUpdateCells?.[`${i}:${f}`]?.value ?? row[f])}
                     </td>
                   );
                 })}
