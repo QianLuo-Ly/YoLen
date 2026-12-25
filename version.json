@@ -3,5 +3,5 @@
   "notes": "侧栏底部新增后台下载进度条，更新进度随时可见；全面加固 SSH、数据库、API、消息队列与配置导入等模块的连接与交互稳定性",
   "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.8/YoLen-1.10.8-setup.exe",
   "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.8/YoLen-1.10.8-setup.exe",
-  "sha512": ""
+  "sha512": "bRd8CmuZopieWdrlF233/syxNEZU/RL7FgZ4EJynrpJxlPb5kn0vuHy3X5wDny0pxNt7KR5LylLF9Woksa9NDw=="
 }
