@@ -26,8 +26,9 @@ import {
  * 约束：行数据已在渲染层解析，主进程只负责分批参数化写入——不传整个文件内容，
  *       也不逐行 IPC 往返。单事务（非 ClickHouse）+ 按 batchSize 分批，任一批失败即
  *       ROLLBACK，返回 { ok:false, inserted:0, done:<已写入批的行数> }。
- *       mssql 必须用 pool.transaction()（绑定同一物理连接）——pool.request() 的文本
- *       BEGIN/COMMIT 会各落各的连接，事务语义失效。
+ *       绑定物理连接的事务（mssql pool.transaction / sqlite worker 事务）经 beginTransaction
+ *       执行：mssql 的文本 BEGIN/COMMIT 会各落各的连接，sqlite 的逐批 export 会关闭活动事务；
+ *       其余方言用文本事务语句。
  *       importingConnections 挡住同连接 DB_QUERY，并对第二个导入直接拒绝。
  */
 export function registerDbImportHandlers(): void {
@@ -70,7 +71,7 @@ async function runDbImport(
   }
   const columns = effectiveColumns(request.mappings);
   if (columns.length === 0) return { ok: false, inserted: 0, error: '至少需要映射一列' };
-  // SQLite 同步 WASM + 每批整库导出落盘：收紧单次行数上限（见 validate.ts 常量注释）
+  // SQLite 同步 WASM + 整库导出落盘：收紧单次行数上限（见 validate.ts 常量注释）
   if (kind === 'sqlite' && request.rows.length > SQLITE_IMPORT_ROWS_MAX) {
     return {
       ok: false,

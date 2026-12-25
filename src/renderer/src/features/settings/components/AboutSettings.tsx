@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AppInfo, UpdateCheckResult, UpdateDownloadProgress } from '@shared/types';
+import { messageOf } from '@shared/utils';
 import { Card } from '@/components/ui/Card';
 import { DownloadIcon } from '@/components/icons';
+import { formatSize } from '@/utils/format';
 import { beginUpdateWait, cancelUpdateWait } from '@/utils/updateWaitStore';
 import { SettingsHeader } from './SettingsHeader';
 
@@ -48,6 +50,13 @@ export function AboutSettings() {
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
   /** 下载/安装失败原因（invoke 返回值优先，进度事件兜底） */
   const [errorText, setErrorText] = useState('');
+  // 检查/下载都是异步：IPC 返回（含 reject）时本页可能已切走，setState 必须带卸载守卫
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,9 +91,22 @@ export function AboutSettings() {
   /** 手动检查更新（结果展示在当前卡片，失败显示错误与重试） */
   const handleCheckUpdate = async () => {
     setUpdateState('checking');
-    const result = await window.yolen.checkUpdate();
-    setUpdate(result);
-    setUpdateState(result.ok ? (result.hasUpdate ? 'update' : 'latest') : 'error');
+    try {
+      const result = await window.yolen.checkUpdate();
+      if (!mountedRef.current) return;
+      setUpdate(result);
+      setUpdateState(result.ok ? (result.hasUpdate ? 'update' : 'latest') : 'error');
+    } catch (e) {
+      if (!mountedRef.current) return;
+      setUpdate({
+        ok: false,
+        hasUpdate: false,
+        currentVersion: info?.version ?? '',
+        latestVersion: '',
+        error: `${messageOf(e)}（请检查网络或代理设置后重试）`
+      });
+      setUpdateState('error');
+    }
   };
 
   /** 手动触发一次自动更新（下载完成后主进程自动静默安装并重启） */
@@ -92,15 +114,28 @@ export function AboutSettings() {
     setDownloadState('downloading');
     setErrorText('');
     setProgress({ status: 'downloading', received: 0, total: 0, percent: 0 });
-    // 与启动自动更新共用同一份状态（下载进度在本页进度条展示；
-    // 全局不可关闭遮罩只在进入安装阶段时弹出）
-    beginUpdateWait(update?.latestVersion ?? null);
-    const result = await window.yolen.downloadUpdate();
-    // 主进程失败时会推送 error 事件，这里兜底（防止事件与 invoke 竞态遗漏）
-    if (!result.ok) {
-      cancelUpdateWait();
-      setErrorText(result.error ?? '');
-      setDownloadState('error');
+    // 与启动自动更新共用同一份带守卫的状态：仅无进行中会话时领起新会话并取得代际号，
+    // 返回 null 表示已有会话在跑（进度由事件继续驱动），本入口无权复位它
+    const session = beginUpdateWait(update?.latestVersion ?? null);
+    try {
+      const result = await window.yolen.downloadUpdate();
+      // 主进程失败时会推送 error 事件，这里兜底（防止事件与 invoke 竞态遗漏）
+      if (!result.ok && session !== null) {
+        cancelUpdateWait(session);
+        if (mountedRef.current) {
+          setErrorText(result.error ?? '');
+          setDownloadState('error');
+        }
+      }
+      // session === null 时 ok:false 只表示主进程「已有下载任务进行中」早退，
+      // 进度事件仍在推，本页进度条照常走，不误报失败
+    } catch (e) {
+      // IPC reject 时主进程不推事件，必须由本次下载的持有者复位遮罩并给可操作错误
+      cancelUpdateWait(session);
+      if (mountedRef.current) {
+        setErrorText(`${messageOf(e)}（可点击「重试下载」）`);
+        setDownloadState('error');
+      }
     }
   };
 
@@ -127,8 +162,6 @@ export function AboutSettings() {
         return `当前版本 v${info?.version ?? '—'}，点击按钮检查 GitHub 上的新版本`;
     }
   };
-
-  const formatMB = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
   return (
     <div className="settings-section">
@@ -189,7 +222,7 @@ export function AboutSettings() {
             <span className="update-progress-text">
               {`正在下载 v${update?.latestVersion ?? ''}… ${progress?.percent ?? 0}%`}
               {progress?.total
-                ? `（${formatMB(progress.received)} / ${formatMB(progress.total)}）`
+                ? `（${formatSize(progress.received)} / ${formatSize(progress.total)}）`
                 : ''}
             </span>
           </div>

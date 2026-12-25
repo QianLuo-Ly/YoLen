@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   DB_TLS_CERT_KINDS,
   IpcChannels,
@@ -21,6 +22,46 @@ import { createConnectionOwnerRegistry } from '../../connectionOwners';
 export function dbTlsFingerprint(config: DbConnectionConfig): string {
   if (!DB_TLS_CERT_KINDS.has(config.kind)) return '';
   return tlsOptionsFingerprint(resolveTlsOptions(config, config.ssl));
+}
+
+/**
+ * 连接凭据摘要（主进程内 sha256，只存摘要不存明文）：解密后的密码/token 与 mTLS 客户端私钥。
+ * 用于 DB_CONNECT 幂等比较，改密或换私钥后必须重建连接，否则旧连接继续用旧凭据。
+ */
+export function credentialFingerprintOf(config: DbConnectionConfig): string {
+  const password = config.password ? resolveSecret(config.password) : '';
+  const clientKey =
+    config.ssl && typeof config.tlsClientKey === 'string' && config.tlsClientKey.trim()
+      ? resolveSecret(config.tlsClientKey)
+      : '';
+  return createHash('sha256')
+    .update(password, 'utf8')
+    .update('\0')
+    .update(clientKey, 'utf8')
+    .digest('hex');
+}
+
+/**
+ * 给无原生超时参数的异步调用加超时竞态兜底（超时后 reject，不取消底层调用）。
+ * @param promise 待保护的操作
+ * @param timeoutMs 超时毫秒数（正数）
+ * @param label 超时报错中的操作名
+ * @returns 原操作的结算值；超时则抛「<label>超时（<timeoutMs>ms）」
+ */
+export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label}超时（${timeoutMs}ms）`)), timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
 }
 
 /**
@@ -63,6 +104,8 @@ export interface ActiveConnection {
    * 用户「改了 CA 却仍报证书错误」正是这类静默不一致的典型症状。
    */
   tlsFingerprint?: string;
+  /** 凭据摘要（credentialFingerprintOf；不含明文），由 conn.ts 统一注入，用于 DB_CONNECT 幂等比较 */
+  credentialFingerprint?: string;
   close: () => Promise<void>;
   /** 活性探测：重连/复用前验证连接真实可用（未实现则视为可用） */
   ping?: () => Promise<void>;
@@ -124,13 +167,12 @@ export interface ActiveConnection {
     payload: unknown
   ) => Promise<{ count: number }>;
   /**
-   * 类型特有：开启**连接级绑定**的真实事务（仅 mssql 实现）。
+   * 类型特有：开启**连接级绑定**的真实事务（mssql / sqlite 实现）。
    *
-   * 为什么需要：mssql 的 conn.query 走 pool.request()，每次执行从池里取空闲连接、用完归还——
-   * 用 BEGIN/COMMIT 文本语句做导入事务时，各语句可能落在不同物理连接上（COMMIT 报
-   * 「没有相应的 BEGIN TRANSACTION」，INSERT 脱离事务无法回滚）。node-mssql 必须
-   * 经 pool.transaction() 让语句走绑定的 Transaction 对象。其余方言（mysql/pg/sqlite/oracle）
-   * 都是单连接，文本事务语句没有此问题，不实现本能力。
+   * 为什么需要：mssql 的 conn.query 走 pool.request()，每次从池里取空闲连接、用完归还，
+   * 文本 BEGIN/COMMIT 会落在不同物理连接上；sqlite 的 db.export() 会关闭并回滚活动事务，
+   * 逐批 persist 使 COMMIT 必然失败。两者都必须由驱动内部绑定事务。
+   * 其余方言都是单连接，文本事务语句没有此问题，不实现本能力。
    */
   beginTransaction?: () => Promise<DbImportTx>;
 }

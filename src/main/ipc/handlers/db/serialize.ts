@@ -14,6 +14,8 @@ export const QUERY_ROW_LIMIT = 1000;
 
 /** 单元格序列化上限（字节）：超长 BLOB/文本截断为标记，防大值全量过 IPC 打爆内存 */
 const CELL_MAX_BYTES = 64 * 1024;
+/** BLOB 转 `0x` + hex 后体积翻倍，原始 Buffer 最多取一半上限（32KB），按最终序列化字节数判限 */
+const BLOB_HEX_MAX_BYTES = CELL_MAX_BYTES / 2;
 /** 截断标记中保留的前缀长度：Buffer 保留 CELL_PREFIX_LEN/2 字节的 hex（64 字符），字符串保留 64 字符 */
 const CELL_PREFIX_LEN = 64;
 /**
@@ -33,8 +35,8 @@ export function sanitize(value: unknown, transform?: (v: unknown) => unknown): u
   if (typeof value === 'bigint') return value.toString();
   if (value instanceof Date) return value.toISOString();
   if (Buffer.isBuffer(value)) {
-    // 大 BLOB 截断：0x hex 会使体积翻倍，超限时只保留标记 + 前缀 hex 摘要，杜绝大值全量过 IPC 打爆内存
-    if (value.length > CELL_MAX_BYTES) {
+    // 按最终序列化字节数判限：hex 后长度 ≈ 2 × 原始长度，超限只保留标记 + 前缀 hex 摘要
+    if (value.length > BLOB_HEX_MAX_BYTES) {
       return `[BLOB 已截断: ${value.length} bytes] 0x${value
         .subarray(0, CELL_PREFIX_LEN / 2)
         .toString('hex')}…`;

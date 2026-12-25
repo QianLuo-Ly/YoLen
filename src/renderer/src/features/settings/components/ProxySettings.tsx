@@ -68,13 +68,16 @@ export function ProxySettings() {
     };
   }, [storedPassword]);
 
+  /** 密码落盘代际：两段防抖窗口的加密可能同时在途，只接受最后一次输入对应的密文 */
+  const persistSeqRef = useRef(0);
+
   /**
    * 密码防抖落盘：停止输入 500ms 后加密一次并写入。
-   * 此前每个按键都触发一次 encryptSecret，且多个异步加密之间没有代际守卫——
-   * 一旦 resolve 顺序与输入顺序不一致，最终落盘的密文对应的就不是最后一次输入的值。
-   * 改为防抖后同一段输入只有一次加密在途，竞态随之消失。
+   * 防抖只收敛单次输入，两次窗口的异步加密仍可能乱序返回，故每次加密带自增代际号，
+   * 迟到密文（以及它的告警）一律丢弃，避免落盘 A 而界面显示 B。
    */
   const persistPassword = useDebouncedPersist<string>((plain) => {
+    const seq = ++persistSeqRef.current;
     if (!plain) {
       set(SettingKeys.PROXY_PASSWORD, '');
       return;
@@ -82,6 +85,7 @@ export function ProxySettings() {
     void window.yolen
       .encryptSecret(plain)
       .then((cipher) => {
+        if (seq !== persistSeqRef.current) return;
         // safeStorage 不可用：主进程原样返回明文。不阻断保存（否则无 keyring 的环境完全不可用），
         // 但必须显式告知 —— 否则用户会以为密码是加密存的（与 secureStore 的告警语义一致）
         if (cipher === plain) {
@@ -90,6 +94,7 @@ export function ProxySettings() {
         set(SettingKeys.PROXY_PASSWORD, cipher);
       })
       .catch((e) => {
+        if (seq !== persistSeqRef.current) return;
         // 加密通道失败时**绝不回退明文落盘**：宁可保留旧值并报错，
         // 也不能因为一次 IPC 失败就把密码明文写进 userData。
         showToast(`代理密码保存失败（已保留原值）：${messageOf(e)}`, 'error');

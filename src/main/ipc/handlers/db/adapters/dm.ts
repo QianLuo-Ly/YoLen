@@ -259,10 +259,11 @@ export const dmAdapter: DbMetaAdapter = {
     const view = await isView(conn, owner, table);
     // 首选服务端生成的完整 DDL（含存储子句/约束，与数据库实际定义一致）
     try {
-      const res = await conn.query(
-        `SELECT DBMS_METADATA.GET_DDL(?, ?, ?) AS ddl FROM dual`,
-        [view ? 'VIEW' : 'TABLE', table, owner]
-      );
+      const res = await conn.query(`SELECT DBMS_METADATA.GET_DDL(?, ?, ?) AS ddl FROM dual`, [
+        view ? 'VIEW' : 'TABLE',
+        table,
+        owner
+      ]);
       const sql = firstValue(res.rows[0] ?? {});
       if (sql.trim()) return withSemicolon(sql);
     } catch {

@@ -19,8 +19,10 @@ export async function createRedisConnection(config: DbConnectionConfig): Promise
   // per-key 建连去重：并发首次访问同一 db（如树展开并发加载 db0~db3）只建一个 client——
   // 否则双方各自 connect 后后写的覆盖 Map，先建的 client socket 永远不关（对齐 index.ts connecting 模式）
   const connecting = new Map<string, Promise<RedisInstance>>();
+  let closing = false;
   const getClient = async (db: string): Promise<RedisInstance> => {
     const key = String(Number(db) || 0);
+    if (closing) throw new Error('Redis 连接已关闭');
     const entry = clients.get(key);
     // 断线后标记 dead 的 client 重建：retryStrategy 为 null 不自动重连，缓存断线 client 会让所有命令持续失败
     if (entry && !entry.dead) return entry.client;
@@ -62,6 +64,11 @@ export async function createRedisConnection(config: DbConnectionConfig): Promise
       }
     );
     await client.connect();
+    // 建连期间已将连接关闭：立即释放迟到的 client，不把它放回 clients 表
+    if (closing) {
+      client.disconnect();
+      throw new Error('Redis 连接已关闭');
+    }
     clients.set(key, { client, dead: false });
     return client;
   };
@@ -74,6 +81,9 @@ export async function createRedisConnection(config: DbConnectionConfig): Promise
     port: config.port,
     user: config.user,
     close: async () => {
+      closing = true;
+      // 排在已建立的 client 之前：等在途建连落定（它们会自行 disconnect），防止迟到 client 复活
+      await Promise.allSettled([...connecting.values()]);
       for (const { client } of clients.values()) {
         try {
           await client.quit();

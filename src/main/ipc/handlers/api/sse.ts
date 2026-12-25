@@ -4,6 +4,7 @@ import { messageOfCause } from '@shared/utils';
 import { assertSafeRequestUrl, isTrustedSender } from '../../security/trust';
 import { onRendererContextLost, registerQuitCleanup } from '../../lifecycle';
 import { proxyFetch } from '../../../proxy';
+import { checkStringPairs } from '../../validateCommon';
 
 /** 活跃的 SSE 连接（connectionId → 控制句柄） */
 const connections = new Map<string, { controller: AbortController; target: WebContents }>();
@@ -26,16 +27,28 @@ function isValidConnId(connectionId: unknown): connectionId is string {
   );
 }
 
-/** headers 参数校验：数组且每项 key/value 为字符串、总数受限 */
+/** headers 参数校验：复用共享键值对上限（条数 / 键长 / 值长 / 序列化体积） */
 function isValidHeaders(headers: unknown): headers is KeyValuePair[] {
-  if (!Array.isArray(headers) || headers.length > MAX_HEADER_COUNT) return false;
-  return headers.every(
-    (h) =>
-      h &&
-      typeof h === 'object' &&
-      typeof (h as KeyValuePair).key === 'string' &&
-      typeof (h as KeyValuePair).value === 'string'
-  );
+  return checkStringPairs(headers, '请求头', { maxCount: MAX_HEADER_COUNT }) === null;
+}
+
+/**
+ * 跨块安全的换行归一化：把本块文本拼到缓冲后再替换 CRLF/CR，
+ * 末尾孤立 `\r` 留待下一块确认是否为 CRLF 的前半段，避免块边界留下孤立 `\r` 污染 data:。
+ * @param buffer 上一块归一化后的文本缓冲
+ * @param pendingCR 上一块末尾是否暂存了孤立 `\r`
+ * @param text 本块解码出的文本
+ * @returns 新的文本缓冲与是否暂存末尾 `\r`
+ */
+export function appendSseText(
+  buffer: string,
+  pendingCR: boolean,
+  text: string
+): { buffer: string; pendingCR: boolean } {
+  const combined = (pendingCR ? '\r' : '') + text;
+  const holdCR = combined.endsWith('\r');
+  const complete = holdCR ? combined.slice(0, -1) : combined;
+  return { buffer: buffer + complete.replace(/\r\n|\r/g, '\n'), pendingCR: holdCR };
 }
 
 /** 按 connectionId 推送事件到对应渲染窗口 */
@@ -115,6 +128,7 @@ async function runStream(
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let pendingCR = false;
     let totalBytes = 0;
     while (true) {
       const { done, value } = await reader.read();
@@ -129,15 +143,18 @@ async function runStream(
         await reader.cancel();
         return;
       }
-      // 归一化 CRLF → LF，保证 \n\n 空行分隔对 CRLF 事件流同样可靠
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      // 跨块归一化 CRLF → LF，保证 \n\n 空行分隔对 CRLF 事件流同样可靠
+      const appended = appendSseText(buffer, pendingCR, decoder.decode(value, { stream: true }));
+      buffer = appended.buffer;
+      pendingCR = appended.pendingCR;
       const idx = buffer.lastIndexOf('\n\n');
       if (idx >= 0) {
         flushBlocks(buffer.slice(0, idx));
         buffer = buffer.slice(idx + 2);
       }
     }
-    // 尾部残块
+    // 尾部残块：末尾暂存的孤立 \r 在此收尾为换行
+    if (pendingCR) buffer += '\n';
     if (buffer.trim()) flushBlocks(buffer);
     emitCurrent({ status: 'closed' });
   } catch (error) {

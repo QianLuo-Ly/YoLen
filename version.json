@@ -1,7 +1,7 @@
 {
-  "version": "1.10.7",
-  "notes": "更新下载提速：支持分块并发下载与慢速通道自动回退，不支持分块的源自动降级单流；提升达梦、Oracle、MySQL、SQL Server、PostgreSQL、SQLite 等数据库脚本的执行兼容性；修复表格待提交单元格显示异常",
-  "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.7/YoLen-1.10.7-setup.exe",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.7/YoLen-1.10.7-setup.exe",
-  "sha512": "UXihmRGj4qoSCByOXAvSFsqqDj7+1uAuwzVQwDAg/7CY+ouGoNho+pj7eJGHGO2UIL0QSicYHKHEh/vI1Czwng=="
+  "version": "1.10.8",
+  "notes": "侧栏底部新增后台下载进度条，更新进度随时可见；全面加固 SSH、数据库、API、消息队列与配置导入等模块的连接与交互稳定性",
+  "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.8/YoLen-1.10.8-setup.exe",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.8/YoLen-1.10.8-setup.exe",
+  "sha512": ""
 }

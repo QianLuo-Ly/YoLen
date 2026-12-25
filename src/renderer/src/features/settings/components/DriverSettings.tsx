@@ -90,63 +90,45 @@ export function DriverSettings() {
     };
   }, []);
 
-  const runCheck = useCallback(
-    async (next?: DriverRegistryPreset) => {
-      const target = next ?? registry;
-      setChecking(true);
-      setCheckError(null);
-      try {
-        const res = await window.yolen.checkDriverUpdates(target);
-        if (!aliveRef.current) return;
-        if (res.ok) {
-          setDrivers(res.drivers);
-          setActiveRegistry(res.registry);
-          setRowErrors({});
-        } else {
-          setCheckError(res.error ?? '检查失败');
-        }
-      } catch (e) {
-        if (aliveRef.current) setCheckError(e instanceof Error ? e.message : String(e));
-      } finally {
-        if (aliveRef.current) setChecking(false);
-      }
-    },
-    [registry]
-  );
-
-  // 挂载时用的源：用 ref 固化首帧值，避免把 get 放进 effect 依赖（settings 一变就重查一遍）
-  const initialRegistryRef = useRef<DriverRegistryPreset>(
-    get<DriverRegistryPreset>(SettingKeys.DRIVER_REGISTRY, 'official')
-  );
-
-  // 挂载即检查：setState 全部发生在 promise 回调内（对齐 useDriverStatus 模式），
-  // 避免在 effect 体内同步 setState 触发级联渲染
+  /** 当前选择源的实时镜像：让检查入口保持稳定引用，不随 settings 变化重建 */
+  const registryRef = useRef(registry);
   useEffect(() => {
-    let cancelled = false;
-    window.yolen
-      .checkDriverUpdates(initialRegistryRef.current)
-      .then((res) => {
-        if (cancelled || !aliveRef.current) return;
-        if (res.ok) {
-          setDrivers(res.drivers);
-          setActiveRegistry(res.registry);
-          setRowErrors({});
-        } else {
-          setCheckError(res.error ?? '检查失败');
-        }
-      })
-      .catch((e: unknown) => {
-        if (cancelled || !aliveRef.current) return;
+    registryRef.current = registry;
+  }, [registry]);
+  /** 检查代际：官方源慢响应后到不能把 activeRegistry 改回官方并锁死换源 */
+  const checkSeqRef = useRef(0);
+
+  /** 挂载检查 / 手动检查 / 换源重查共用的唯一入口（只接受最后一次检查的结果） */
+  const runCheck = useCallback(async (next?: DriverRegistryPreset) => {
+    const seq = ++checkSeqRef.current;
+    const target = next ?? registryRef.current;
+    setChecking(true);
+    setCheckError(null);
+    try {
+      const res = await window.yolen.checkDriverUpdates(target);
+      if (!aliveRef.current || seq !== checkSeqRef.current) return;
+      if (res.ok) {
+        setDrivers(res.drivers);
+        setActiveRegistry(res.registry);
+        setRowErrors({});
+      } else {
+        setCheckError(res.error ?? '检查失败');
+      }
+    } catch (e) {
+      if (aliveRef.current && seq === checkSeqRef.current)
         setCheckError(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => {
-        if (cancelled || !aliveRef.current) return;
-        setChecking(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+    } finally {
+      if (aliveRef.current && seq === checkSeqRef.current) setChecking(false);
+    }
   }, []);
+
+  // 挂载即检查：微任务里调用统一入口，setState 全部发生在异步回调内（对齐 useDriverStatus
+  // 模式），避免在 effect 体内同步 setState 触发级联渲染
+  useEffect(() => {
+    queueMicrotask(() => {
+      if (aliveRef.current) void runCheck();
+    });
+  }, [runCheck]);
 
   const setRowBusy = useCallback((key: string, on: boolean) => {
     setBusy((prev) => {

@@ -65,14 +65,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // 启动自动更新：每次打开软件都查一次；有新版则提示并自动「下载 → 静默安装 → 重启」，
-  // 全程无需用户点击。无更新 / 检查失败完全静默，完整状态与失败重试在「设置 → 关于」页。
+  // 启动自动更新：每次打开软件都查一次；有新版则弹绿色 toast + 侧栏底部状态栏提示
+  // 后台下载进度，随后自动「下载 → 静默安装 → 重启」，全程无需用户点击。
+  // 无更新 / 检查失败完全静默，完整状态与失败重试在「设置 → 关于」页。
   useEffect(() => {
     // 开发模式（vite dev server）不跑自动更新：否则每次启 dev 都会拉 90MB 安装包，
     // 且未打包时 app.getPath('exe') 指向 electron.exe，静默安装会把目录写错
     // （主进程另有 app.isPackaged 兜底）。仅生产构建环境执行。
     if (!import.meta.env.PROD) return;
     let cancelled = false;
+    let unsubProgress: (() => void) | undefined;
     // 不做 24h 节流（需求：每次打开软件自动查一次）。React StrictMode 开发模式下
     // effect 双挂载时，首次 promise 会被 cancelled 丢弃、只有第二次生效，不会重复下载；
     // 主进程另有 downloading 标记兜底。
@@ -80,19 +82,37 @@ export default function App() {
       .checkUpdate()
       .then((result) => {
         if (cancelled || !result.ok || !result.hasUpdate) return;
-        // 下载与校验后台静默进行（不弹遮罩，不打断使用）；进入安装（覆盖更新）阶段才由遮罩接管
-        beginUpdateWait(result.latestVersion);
+        // 领起下载会话：关于页已手动开始下载时返回 null，此时进度由那条链路继续驱动，
+        // 不重复弹 toast、不复位状态栏，也不再调 downloadUpdate（主进程会 ok:false 早退）
+        const session = beginUpdateWait(result.latestVersion);
+        if (session === null) return;
+        let toasted = false;
+        const showBackgroundToast = () => {
+          if (toasted || cancelled) return;
+          toasted = true;
+          showToast(`发现新版本 v${result.latestVersion}，正在后台下载…`);
+        };
+        // 绿色 toast 只在首个 downloading 进度事件（或 downloadUpdate 返回 ok:true）之后弹：
+        // 查到新版不等于已开始下载，清单版本回退时只有 error 事件，先绿后红会自相矛盾
+        unsubProgress = window.yolen.onUpdateDownloadProgress((p) => {
+          if (p.status === 'downloading') showBackgroundToast();
+        });
         // 失败提示统一由 onUpdateDownloadProgress 的 error/install-error 事件负责：
         // 主进程失败时既推事件又返回 ok:false，这里再弹一次会造成重复 toast。
         void window.yolen
           .downloadUpdate()
           .then((download) => {
-            if (!download.ok) cancelUpdateWait();
+            if (download.ok) showBackgroundToast();
+            else cancelUpdateWait(session);
           })
           .catch(() => {
             // 仅兜底 IPC 本身 reject（此时主进程不会推事件）
-            cancelUpdateWait();
+            cancelUpdateWait(session);
             if (!cancelled) showToast('自动更新失败：无法启动下载', 'error');
+          })
+          .finally(() => {
+            unsubProgress?.();
+            unsubProgress = undefined;
           });
       })
       .catch(() => {
@@ -100,12 +120,13 @@ export default function App() {
       });
     return () => {
       cancelled = true;
+      unsubProgress?.();
     };
   }, []);
 
   // 自动更新失败提示（下载 / 校验 / 安装各阶段）：安装阶段的遮罩负责过程展示
-  // （UAC 提示在遮罩上，不再另弹 toast 叠加）；下载阶段静默，失败时遮罩收起，
-  // 由本条可操作提示告知原因与重试入口。
+  // （UAC 提示在遮罩上，不再另弹 toast 叠加）；下载阶段由 toast + 侧栏状态栏提示，
+  // 失败时状态栏收起，由本条可操作提示告知原因与重试入口。
   useEffect(() => {
     return window.yolen.onUpdateDownloadProgress((p) => {
       if (p.status === 'error' || p.status === 'install-error') {

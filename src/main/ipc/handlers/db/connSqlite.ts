@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'fs';
 import { dirname, isAbsolute, resolve } from 'path';
 import type { DbConnectionConfig } from '@shared/types';
 import { messageOf } from '@shared/utils';
-import { broadcastConnectedIds, connections, type ActiveConnection } from './util';
+import { connections, disconnect, type ActiveConnection } from './util';
 import { SqliteHost } from './sqlite/host';
 import { isReadStatement } from './sqlite/classify';
 import { driversNodeModulesDir } from '../../../drivers/install';
@@ -18,7 +18,7 @@ import { driversNodeModulesDir } from '../../../drivers/install';
  * 该驱动的固有限制（sql.js 设计决定，非 YoLen 实现）：
  * - 全内存：连接时完整加载到内存、关闭时写回磁盘，大文件（>100MB）不适合生产级场景。
  * - 单连接独占：同一 .db 的多个连接各持独立内存副本，A 的写入对 B 不可见直到 B 重连。
- * - 写后持久化：每次写操作与关闭连接时导出写回文件。
+ * - 写后持久化：每次写操作与关闭连接时导出写回文件；导入事务内不逐批落盘，COMMIT 成功后落盘一次。
  * - 查询超时 / 取消 = **终止 worker 并让连接失效**，用户需重新连接（已提交数据不丢：
  *   写操作后立即落盘）。这是同步 WASM 的唯一可行中断方式，见 sqlite/host.ts。
  */
@@ -80,8 +80,8 @@ export async function createSqliteConnection(
   let self: ActiveConnection | null = null;
   const dropIfFailed = (): void => {
     if (!host.failed || !self || connections.get(config.id) !== self) return;
-    connections.delete(config.id);
-    broadcastConnectedIds();
+    // 复用 disconnect：一并清理 ownerRegistry 归属并广播，避免残留无主连接
+    void disconnect(config.id);
   };
 
   self = {
@@ -96,6 +96,7 @@ export async function createSqliteConnection(
         await host.close();
       } catch (error) {
         console.error(`[sqlite] 关闭前持久化失败（${filePath}）:`, messageOf(error));
+        dropIfFailed();
       }
     },
     ping: async () => {
@@ -140,6 +141,15 @@ export async function createSqliteConnection(
     createDatabase: async () => {
       // SQLite 建库即创建/打开文件，已在连接时完成；这里只刷新文件
       await host.persist();
+    },
+    /** 导入事务：worker 内 BEGIN/COMMIT/ROLLBACK，事务内不落盘，COMMIT 成功后落盘一次 */
+    beginTransaction: async () => {
+      try {
+        return await host.transaction();
+      } catch (error) {
+        dropIfFailed();
+        throw error;
+      }
     }
   };
   return self;

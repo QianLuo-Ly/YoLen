@@ -85,11 +85,7 @@ function scanDepth(line: string, depth: number): number {
  * 只处理 CREATE TABLE 括号体顶层（深度 1）的列定义行；已有 COMMENT 的列不重复追加。
  * 仅改行尾空白与追加子句，不改动已有 token。
  */
-function appendInlineColumnComments(
-  sql: string,
-  kind: DbKind,
-  fields: DdlColumnComment[]
-): string {
+function appendInlineColumnComments(sql: string, kind: DbKind, fields: DdlColumnComment[]): string {
   const byExact = new Map<string, string>();
   const byLower = new Map<string, string>();
   for (const f of fields) {

@@ -7,6 +7,7 @@ import {
   SQLITE_QUERY_TIMEOUT_MS,
   type SqliteExecResult,
   type SqliteQueryResult,
+  type SqliteTransaction,
   type SqliteWorkerInit,
   type SqliteWorkerMessage
 } from './protocol';
@@ -98,6 +99,8 @@ export class SqliteHost {
   /** 串行队列：busy 时新请求排队，结算后自动放行下一条 */
   private readonly queue: Array<() => void> = [];
   private busy = false;
+  /** 导入事务进行中：此期间禁止外部 persist（db.export 会关闭并回滚活动事务） */
+  private inTransaction = false;
 
   private constructor(worker: SqliteWorkerLike) {
     this.worker = worker;
@@ -146,8 +149,51 @@ export class SqliteHost {
     return this.enqueue<SqliteExecResult>({ type: 'exec', sql, params }, timeoutMs);
   }
 
+  /**
+   * 开启导入事务：事务内写操作不落盘，仅 COMMIT 成功后落盘一次。
+   * 回滚失败不覆盖主错误（调用方只需知道导入失败，无需感知回滚本身的次生异常）。
+   */
+  async transaction(): Promise<SqliteTransaction> {
+    await this.enqueue<void>({ type: 'transaction', op: 'begin' }, SQLITE_QUERY_TIMEOUT_MS);
+    this.inTransaction = true;
+    let committed = false;
+    return {
+      query: async (sql, params) => {
+        await this.exec(sql, params ?? []);
+      },
+      commit: async () => {
+        try {
+          await this.enqueue<void>({ type: 'transaction', op: 'commit' }, SQLITE_QUERY_TIMEOUT_MS);
+          committed = true;
+          this.inTransaction = false;
+          await this.persist();
+        } catch (error) {
+          this.inTransaction = false;
+          if (!committed) {
+            await this.enqueue<void>(
+              { type: 'transaction', op: 'rollback' },
+              SQLITE_QUERY_TIMEOUT_MS
+            ).catch(() => undefined);
+          }
+          throw error;
+        }
+      },
+      rollback: async () => {
+        if (committed) return;
+        this.inTransaction = false;
+        await this.enqueue<void>(
+          { type: 'transaction', op: 'rollback' },
+          SQLITE_QUERY_TIMEOUT_MS
+        ).catch(() => undefined);
+      }
+    };
+  }
+
   /** 落盘（导出 + 原子写；超时预算独立，见 protocol.ts 的超时说明） */
   persist(): Promise<void> {
+    if (this.inTransaction) {
+      return Promise.reject(new Error('SQLite 导入事务进行中，不能单独落盘'));
+    }
     return this.enqueue<void>({ type: 'persist' }, SQLITE_IO_TIMEOUT_MS);
   }
 
@@ -297,6 +343,7 @@ export class SqliteHost {
   private fail(reason: string, deadReason: string = reason): void {
     if (this.dead) return;
     this.dead = deadReason;
+    this.inTransaction = false;
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
       pending.reject(new Error(reason));
@@ -333,6 +380,7 @@ export class SqliteHost {
 type RequestPayload =
   | { type: 'query'; sql: string; params: unknown[] }
   | { type: 'exec'; sql: string; params: unknown[] }
+  | { type: 'transaction'; op: 'begin' | 'commit' | 'rollback' }
   | { type: 'persist' }
   | { type: 'listTables' }
   | { type: 'close' };

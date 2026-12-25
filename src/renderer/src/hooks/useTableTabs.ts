@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   CONNECTION_DELETED_EVENT,
   LEAF_OPEN_EVENT,
@@ -10,19 +10,33 @@ import { loadConnection } from '@/features/database/store';
 import { loadConnectionById } from '@/features/database';
 import { computeTabsAfterClose } from '@/utils/tabClose';
 
+/** 表标签页状态：tabs 与 activeTabId 必须同时更新，同批次连关两个标签时才不会错位 */
+export interface TableTabsState {
+  tabs: TableTab[];
+  activeTabId: string | null;
+}
+
+/**
+ * 关闭指定标签后的完整状态（复用 utils/tabClose 的统一策略）。
+ * @param prev 关闭前的标签页状态
+ * @param closingId 正在关闭的标签 id
+ * @returns 关闭后的标签页状态
+ */
+export function computeTableTabsAfterClose(
+  prev: TableTabsState,
+  closingId: string
+): TableTabsState {
+  const next = computeTabsAfterClose(prev.tabs, prev.activeTabId, closingId);
+  return { tabs: next.tabs, activeTabId: next.activeId };
+}
+
 /**
  * 多表标签页（顶部标签栏）状态与操作：双击表 → 加入标签并激活；
  * 连接删除 → 清理失效标签；表注释回传 → 更新标签标题。SQL 控制台标签由
  * openConsoleTab 创建（调用方负责切换模块）。
  */
 export function useTableTabs() {
-  const [tabs, setTabs] = useState<TableTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
-  // 最新 tabs 引用：供事件监听器读取（避免 effect 重绑与闭包过期）
-  const tabsRef = useRef<TableTab[]>([]);
-  useEffect(() => {
-    tabsRef.current = tabs;
-  }, [tabs]);
+  const [state, setState] = useState<TableTabsState>({ tabs: [], activeTabId: null });
 
   // 双击表（叶子节点）→ 打开表数据标签并激活
   useEffect(() => {
@@ -30,15 +44,15 @@ export function useTableTabs() {
       const id = (e as CustomEvent<string>).detail;
       const parsed = id ? parseTableTab(id) : null;
       if (!parsed) return;
-      setTabs((prev) =>
-        prev.some((t) => t.id === id)
-          ? prev
+      setState((prev) => ({
+        tabs: prev.tabs.some((t) => t.id === id)
+          ? prev.tabs
           : [
-              ...prev,
+              ...prev.tabs,
               { id, ...parsed, label: parsed.table, kind: loadConnection(parsed.connId)?.kind }
-            ]
-      );
-      setActiveTabId(id);
+            ],
+        activeTabId: id
+      }));
     };
     window.addEventListener(LEAF_OPEN_EVENT, onLeafOpen);
     return () => window.removeEventListener(LEAF_OPEN_EVENT, onLeafOpen);
@@ -49,10 +63,13 @@ export function useTableTabs() {
     const onConnDeleted = (e: Event) => {
       const connId = (e as CustomEvent<string>).detail;
       if (!connId) return;
-      setTabs((prev) => prev.filter((t) => t.connId !== connId));
-      setActiveTabId((cur) => {
-        const current = tabsRef.current.find((t) => t.id === cur);
-        return current && current.connId === connId ? null : cur;
+      setState((prev) => {
+        const tabs = prev.tabs.filter((t) => t.connId !== connId);
+        const active = prev.tabs.find((t) => t.id === prev.activeTabId);
+        return {
+          tabs,
+          activeTabId: active && active.connId === connId ? null : prev.activeTabId
+        };
       });
     };
     window.addEventListener(CONNECTION_DELETED_EVENT, onConnDeleted);
@@ -64,7 +81,10 @@ export function useTableTabs() {
     const onComment = (e: Event) => {
       const { tabId, comment } = (e as CustomEvent<{ tabId: string; comment: string }>).detail;
       if (!tabId || !comment) return;
-      setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, comment } : t)));
+      setState((prev) => ({
+        ...prev,
+        tabs: prev.tabs.map((t) => (t.id === tabId ? { ...t, comment } : t))
+      }));
     };
     window.addEventListener(TABLE_COMMENT_EVENT, onComment);
     return () => window.removeEventListener(TABLE_COMMENT_EVENT, onComment);
@@ -83,54 +103,47 @@ export function useTableTabs() {
       // 标签按连接的查询语言命名（InfluxDB 用 Flux，其余为 SQL）；连接缺失回退 SQL
       const kind = loadConnectionById(connId)?.kind;
       const consoleLabel = kind === 'influxdb' ? 'Flux 控制台' : 'SQL 控制台';
-      setTabs((prev) => [
-        ...prev,
-        {
-          id,
-          connId,
-          database,
-          schema,
-          table: '',
-          label: bound ? `${consoleLabel} · ${bound}` : consoleLabel,
-          type: 'console',
-          initialSql: opts?.initialSql
-        }
-      ]);
-      setActiveTabId(id);
+      setState((prev) => ({
+        tabs: [
+          ...prev.tabs,
+          {
+            id,
+            connId,
+            database,
+            schema,
+            table: '',
+            label: bound ? `${consoleLabel} · ${bound}` : consoleLabel,
+            type: 'console',
+            initialSql: opts?.initialSql
+          }
+        ],
+        activeTabId: id
+      }));
     },
     []
   );
 
-  const handleActivateTab = useCallback((id: string) => setActiveTabId(id), []);
+  const handleActivateTab = useCallback((id: string) => {
+    setState((prev) => ({ ...prev, activeTabId: id }));
+  }, []);
 
-  const handleCloseTab = useCallback(
-    (id: string) => {
-      setTabs((prev) => {
-        // 复用 utils/tabClose 的统一关闭策略（左邻→右邻→最后一个），
-        // 在 updater 内计算下一个激活标签（闭包内读取最新 prev，避免同帧连关两个标签索引错位）
-        const next = computeTabsAfterClose(prev, activeTabId, id);
-        setActiveTabId(next.activeId);
-        return next.tabs;
-      });
-    },
-    [activeTabId]
-  );
+  const handleCloseTab = useCallback((id: string) => {
+    setState((prev) => computeTableTabsAfterClose(prev, id));
+  }, []);
 
   /** 关闭除指定标签外的所有标签（右键菜单） */
   const handleCloseOthers = useCallback((id: string) => {
-    setTabs((prev) => prev.filter((t) => t.id === id));
-    setActiveTabId(id);
+    setState((prev) => ({ tabs: prev.tabs.filter((t) => t.id === id), activeTabId: id }));
   }, []);
 
   /** 关闭全部标签（右键菜单） */
   const handleCloseAll = useCallback(() => {
-    setTabs([]);
-    setActiveTabId(null);
+    setState({ tabs: [], activeTabId: null });
   }, []);
 
   return {
-    tabs,
-    activeTabId,
+    tabs: state.tabs,
+    activeTabId: state.activeTabId,
     openConsoleTab,
     handleActivateTab,
     handleCloseTab,

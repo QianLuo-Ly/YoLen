@@ -86,6 +86,24 @@ export function registerQuitCleanup(cleanup: QuitCleanup): void {
  * 结算就退出了，Kafka offset 提交、MQ 未 ack 消息、DB 事务回滚、TCP FIN 都来不及完成
  * （SSH 因为是同步 destroy 才侥幸没这问题）。这里统一 preventDefault 后等待，并带超时兜底。
  */
+/** 执行全部退出清理（幂等，最长 QUIT_CLEANUP_TIMEOUT_MS）；before-quit 与静默安装退出共用 */
+export async function runQuitCleanups(): Promise<void> {
+  if (quitting || quitCleanups.length === 0) return;
+  quitting = true;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      Promise.allSettled(quitCleanups.map((cleanup) => Promise.resolve().then(cleanup))),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, QUIT_CLEANUP_TIMEOUT_MS);
+      })
+    ]);
+  } finally {
+    // 清理已结束：撤掉超时定时器，避免最后多等 3 秒
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function installQuitCleanup(): void {
   if (quitInstalled) return;
   quitInstalled = true;
@@ -93,21 +111,6 @@ export function installQuitCleanup(): void {
     // quitting 为 true 表示「清理已完成、主动二次 quit」，直接放行
     if (quitting || quitCleanups.length === 0) return;
     event.preventDefault();
-    quitting = true;
-    void (async () => {
-      let timer: NodeJS.Timeout | undefined;
-      try {
-        await Promise.race([
-          Promise.allSettled(quitCleanups.map((cleanup) => Promise.resolve().then(cleanup))),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, QUIT_CLEANUP_TIMEOUT_MS);
-          })
-        ]);
-      } finally {
-        // 清理已结束：撤掉超时定时器，避免最后多等 3 秒
-        if (timer) clearTimeout(timer);
-      }
-      app.quit();
-    })();
+    void runQuitCleanups().then(() => app.quit());
   });
 }

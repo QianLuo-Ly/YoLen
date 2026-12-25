@@ -1,44 +1,6 @@
 import appIcon from '@/assets/icon.png';
 import { useUpdateWait } from '@/hooks/useUpdateWait';
-import { isUpdateWaitVisible, type UpdateWaitState } from '@/utils/updateWaitStore';
-
-function formatMB(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function textsOf(state: UpdateWaitState): { title: string; desc: string; note?: string } {
-  const versionLabel = state.version ? ` v${state.version}` : '';
-  switch (state.phase) {
-    case 'preparing':
-      return { title: '正在准备更新', desc: '正在获取新版本信息…', note: '请稍候 · 无需任何操作' };
-    case 'downloading':
-      return {
-        title: `正在下载新版本${versionLabel}`,
-        desc: '下载完成后会自动校验、安装并重启 YoLen',
-        note: '期间无需任何操作'
-      };
-    case 'verifying':
-      return {
-        title: '正在校验安装包',
-        desc: '下载已完成，正在校验安装包完整性与数字签名…',
-        note: '请稍候 · 无需任何操作'
-      };
-    case 'installing':
-      return {
-        title: '正在安装更新',
-        desc: 'YoLen 即将关闭并完成安装，完成后会自动重新打开',
-        note: '期间无需任何操作'
-      };
-    case 'elevating':
-      return {
-        title: '需要管理员权限',
-        desc: '请在系统弹出的 UAC 窗口中点击「是」，安装才能继续',
-        note: '若没看到弹窗，请检查任务栏是否有闪烁的盾牌图标'
-      };
-    default:
-      return { title: '', desc: '' };
-  }
-}
+import { UPDATE_PHASE_TEXTS, isUpdateWaitVisible } from '@/utils/updateWaitStore';
 
 /**
  * 应用更新安装遮罩（全局挂载一次，位于 App 根部最上层）。
@@ -55,8 +17,8 @@ function textsOf(state: UpdateWaitState): { title: string; desc: string; note?: 
 export function UpdateWaitModal() {
   const state = useUpdateWait();
   if (!isUpdateWaitVisible(state.phase)) return null;
-  const { title, desc, note } = textsOf(state);
-  const downloading = state.phase === 'downloading';
+  // 可见阶段只有 installing / elevating：进度条恒为不定态，文案取自 store 的单一事实源
+  const { title, desc, note } = UPDATE_PHASE_TEXTS[state.phase];
 
   return (
     <div
@@ -74,22 +36,10 @@ export function UpdateWaitModal() {
         <p id="update-wait-desc" className="update-wait-desc">
           {desc}
         </p>
-        <div className="update-wait-progress" aria-hidden={!downloading}>
+        <div className="update-wait-progress" aria-hidden="true">
           <div className="update-wait-bar">
-            {downloading ? (
-              <div className="update-wait-fill" style={{ width: `${state.percent}%` }} />
-            ) : (
-              <div className="update-wait-fill is-indeterminate" />
-            )}
+            <div className="update-wait-fill is-indeterminate" />
           </div>
-          {downloading && (
-            <span className="update-wait-meta">
-              {state.percent}%
-              {state.total > 0
-                ? `（${formatMB(state.received)} / ${formatMB(state.total)}）`
-                : `（已下载 ${formatMB(state.received)}）`}
-            </span>
-          )}
         </div>
         {note && <p className="update-wait-note">{note}</p>}
       </div>

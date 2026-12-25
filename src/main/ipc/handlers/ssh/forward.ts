@@ -215,6 +215,7 @@ export async function startForward(
   client: Client,
   rule: SshForwardRule
 ): Promise<SshForwardStatus> {
+  const epoch = connRecycleEpochs.get(connId) ?? 0;
   let perConn = forwards.get(connId);
   if (!perConn) {
     perConn = new Map();
@@ -222,37 +223,43 @@ export async function startForward(
   }
   if (perConn.has(rule.id)) throw new Error('该转发规则已在运行中');
 
-  const epoch = connRecycleEpochs.get(connId) ?? 0;
   let entry: ForwardEntry;
   try {
     entry = await createEntry(client, rule);
   } catch (error) {
-    // 启动失败不留空 map（量级小，但保持表干净）
-    if (perConn.size === 0) forwards.delete(connId);
+    // 仅当回收代际与 map 引用都未变时才清理：否则此刻的空 map 可能属于新连接
+    if (
+      (connRecycleEpochs.get(connId) ?? 0) === epoch &&
+      forwards.get(connId) === perConn &&
+      perConn.size === 0
+    ) {
+      forwards.delete(connId);
+    }
     throw error;
   }
   // 建 entry 期间连接已被销毁回收：本次启动作废（见 connRecycleEpochs 注释）
   if ((connRecycleEpochs.get(connId) ?? 0) !== epoch) {
-    await entry.close();
+    await entry.close().catch(() => undefined);
     throw new Error('连接已断开，转发未启动');
   }
-  // 建 entry 期间同 id 已被并发启动：晚到者让位并自关，不覆盖已有条目
-  if (perConn.has(rule.id)) {
-    await entry.close();
-    throw new Error('该转发规则已在运行中');
+  // 建 entry 期间同 id 已被并发启动或 map 已被替换：晚到者让位并自关，不覆盖已有条目
+  const current = forwards.get(connId);
+  if (current !== perConn || current.has(rule.id)) {
+    await entry.close().catch(() => undefined);
+    throw new Error(current === perConn ? '该转发规则已在运行中' : '连接已断开，转发未启动');
   }
-  perConn.set(rule.id, entry);
+  current.set(rule.id, entry);
   return toStatus(entry, 'active');
 }
 
-/** 停止一条转发；规则不存在时为幂等空操作 */
+/** 停止一条转发；规则不存在或关闭异常时均为幂等空操作（条目已先摘除，不留死监听） */
 export async function stopForward(connId: string, ruleId: string): Promise<void> {
   const perConn = forwards.get(connId);
   const entry = perConn?.get(ruleId);
   if (!perConn || !entry) return;
   perConn.delete(ruleId);
   if (perConn.size === 0) forwards.delete(connId);
-  await entry.close();
+  await entry.close().catch(() => undefined);
 }
 
 /** 列出转发；传 connId 只列该连接，否则列全部 */

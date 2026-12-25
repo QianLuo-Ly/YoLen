@@ -7,6 +7,8 @@
  * 写判成读会静默丢弃改动，是数据正确性问题）。
  */
 
+import { stripLeadingSql } from '../sqlClassify';
+
 /**
  * 判定 `WITH ...` 语句的主语句是否为写操作（写 CTE）。
  *
@@ -45,7 +47,7 @@ export function isWriteCteStatement(sql: string): boolean {
 
 /** 该 SQL 是否需要走读路径（SELECT / EXPLAIN / 读 CTE），否则按写路径执行 */
 export function isReadStatement(sql: string): boolean {
-  const trimmed = sql.trim().toLowerCase();
+  const trimmed = stripLeadingSql(sql).toLowerCase();
   if (trimmed.startsWith('explain')) return true;
   if (trimmed.startsWith('select')) return true;
   // WITH ... INSERT/UPDATE/DELETE 是**写语句**（写 CTE），必须走写路径落盘——

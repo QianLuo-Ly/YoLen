@@ -2,8 +2,16 @@ import type * as Amqp from 'amqplib';
 import type { MqConnectionConfig, MqMessage } from '@shared/types';
 import { detectJsonFormat } from '@shared/utils';
 import { resolveTlsOptions } from '../../security/tls';
-import { loadMqDriver, MQ_OP_TIMEOUT_MS, resolveSecret, safeString, type MqDriver } from './util';
+import {
+  createTailByteBudget,
+  loadMqDriver,
+  MQ_OP_TIMEOUT_MS,
+  resolveSecret,
+  safeString,
+  type MqDriver
+} from './util';
 import { closeChannel, createRabbitMgmt } from './rabbitAdmin';
+import { backoffDelay, DEFAULT_BACKOFF, shouldRetry } from '../../../net/backoff';
 
 /**
  * amqplib 类型定义缺失事务方法（运行时存在：txSelect/txCommit/txRollback），
@@ -55,8 +63,6 @@ export async function connectRabbit(
   let dead = false;
   /** 连续重连失败次数（指数退避基准，成功重连后清零） */
   let reconnectAttempts = 0;
-  /** 重连次数上限：连续失败达上限后停止重连并通知上层（服务端长宕机时不再无限空转） */
-  const MAX_RECONNECT_ATTEMPTS = 5;
 
   const log = (msg: string): void =>
     console.error(`[mq] RabbitMQ ${msg}（${cfg.name ?? cfg.host}）`);
@@ -70,8 +76,8 @@ export async function connectRabbit(
       if (reconnectTimer) clearTimeout(reconnectTimer);
       const schedule = (): void => {
         if (userClosed || dead) return;
-        // 指数退避：2s → 4s → 8s → 16s → 30s（封顶），断线风暴下避免高频重连打爆 broker/本机
-        const delay = Math.min(2_000 * 2 ** reconnectAttempts, 30_000);
+        // 复用统一退避曲线：2s → 4s → 8s → 16s → 30s（封顶）
+        const delay = backoffDelay(DEFAULT_BACKOFF, reconnectAttempts + 1);
         reconnectTimer = setTimeout(() => {
           void (async () => {
             try {
@@ -91,7 +97,7 @@ export async function connectRabbit(
             } catch (err) {
               if (userClosed || dead) return;
               reconnectAttempts++;
-              if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+              if (!shouldRetry(DEFAULT_BACKOFF, reconnectAttempts + 1)) {
                 dead = true;
                 log(`自动重连失败（${safeString(err) ?? '未知原因'}），请手动重连`);
                 onClose?.();
@@ -111,7 +117,7 @@ export async function connectRabbit(
   // 列表 / 绑定 / 生命周期操作统一走 Management API（端口/协议/认证由客户端派生）
   const mgmt = createRabbitMgmt(cfg, password, tls);
 
-  return {
+  const driver: MqDriver = {
     async close() {
       userClosed = true;
       if (reconnectTimer) {
@@ -132,6 +138,9 @@ export async function connectRabbit(
       return mgmt.metrics();
     },
     async tail(destination, count) {
+      return (await driver.tailWithLimit?.(destination, count))?.messages ?? [];
+    },
+    async tailWithLimit(destination, count) {
       // RabbitMQ 内置交换机（amq.* 保留前缀）不是队列：声明会触发 403（ACCESS-REFUSED）
       // 并关闭 channel/连接，直接友好拒绝，避免“拉取即断连”
       if (destination.startsWith('amq.')) {
@@ -151,6 +160,7 @@ export async function connectRabbit(
         }
         const messages: MqMessage[] = [];
         const pending: Amqp.GetMessage[] = [];
+        const budget = createTailByteBudget();
         for (let i = 0; i < count; i++) {
           // noAck: false：拉取后不确认，用于把消息放回队列（预览语义，不消费）
           const msg = await ch.get(destination, { noAck: false });
@@ -158,7 +168,7 @@ export async function connectRabbit(
           pending.push(msg);
           const body = msg.content.toString('utf8');
           const props = msg.properties ?? {};
-          messages.push({
+          const item: MqMessage = {
             id: safeString(props.messageId),
             body,
             format: detectJsonFormat(body),
@@ -167,7 +177,10 @@ export async function connectRabbit(
             key: safeString(msg.fields?.routingKey),
             timestamp: typeof props.timestamp === 'number' ? props.timestamp * 1000 : undefined,
             headers: (props.headers as Record<string, string> | undefined) ?? undefined
-          });
+          };
+          // 累计字节超上限即停止拉取（该条已入 pending，稍后一并 nack requeue）
+          if (!budget.push(item)) break;
+          messages.push(item);
         }
         if (pending.length > 0) {
           // 预览语义：nack + requeue（multiple）把已取出的消息批量放回队列；
@@ -175,7 +188,7 @@ export async function connectRabbit(
           // 消息不被消费，可反复拉取查看
           await ch.nack(pending[pending.length - 1]!, true, true);
         }
-        return messages;
+        return { messages, truncated: budget.truncated };
       } finally {
         await closeChannel(ch);
       }
@@ -365,4 +378,5 @@ export async function connectRabbit(
       }
     }
   };
+  return driver;
 }

@@ -75,7 +75,7 @@ export function RedisKeyView({ connectionId, database, keyName }: Props) {
                     : '删除选中元素'
                 }
                 disabled={view.selectedRows.size === 0 || view.busy}
-                onClick={() => void view.handleDeleteSelected()}
+                onClick={() => view.setConfirmDeleteElementsOpen(true)}
               />
             </>
           )}
@@ -236,6 +236,23 @@ export function RedisKeyView({ connectionId, database, keyName }: Props) {
             />
           </FormField>
         </FormModal>
+      )}
+
+      {/* 批量删除元素确认：展示条数与不可恢复提示，与删除整个 Key 的确认一致 */}
+      {view.confirmDeleteElementsOpen && view.selectedRows.size > 0 && (
+        <ConfirmActionModal
+          title="删除元素"
+          width={400}
+          message={
+            <>
+              确定从 <code>{keyName}</code> 删除选中的 <b>{view.selectedRows.size}</b> 个元素吗？
+              该操作不可恢复。
+            </>
+          }
+          confirmLabel="确认删除"
+          onConfirm={view.handleDeleteSelected}
+          onClose={() => view.setConfirmDeleteElementsOpen(false)}
+        />
       )}
 
       {/* 删除 Key 确认 */}

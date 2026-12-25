@@ -24,6 +24,13 @@ import { MqConsumerGroups } from './MqConsumerGroups';
 import { MqMetricsView } from './MqMetricsView';
 import { MqMessageBody } from './MqMessageBody';
 import { formatMessageBody } from './mqFormat';
+import {
+  removeMessage,
+  shownMessages,
+  type MqDisplayMessage,
+  type MqMessageBatch
+} from './mqMessages';
+import { destKey, parseDestKey, resolveDestType } from '../destKey';
 import { messageOf } from '@shared/utils';
 
 interface Props {
@@ -44,10 +51,21 @@ export function MqPanel({ connection }: Props) {
   const [listError, setListError] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const [messages, setMessages] = useState<MqMessage[]>([]);
+  // 消息批次绑定来源目的地：切换目的地后旧消息不参与展示、删除与回显追加
+  const [messages, setMessages] = useState<MqMessageBatch>({ key: '', items: [] });
   const [loadingTail, setLoadingTail] = useState(false);
   const [tailError, setTailError] = useState<string | null>(null);
   const [tailCount, setTailCount] = useState('20');
+  // 选中目的地变化即清空消息与拉取提示：删除按「当前目的地 + 消息体内容」匹配，
+  // 残留上一个目的地的消息会让用户按 A 的内容删掉 B 的消息。渲染期按前值调整状态，
+  // 比 effect 里同步 setState 更早生效（同一次渲染即可给出正确的 visibleMessages）。
+  const [prevSelected, setPrevSelected] = useState(selected);
+  if (prevSelected !== selected) {
+    setPrevSelected(selected);
+    setMessages({ key: selected ?? '', items: [] });
+    setTailError(null);
+  }
+  const visibleMessages = shownMessages(messages, selected);
   // 消息拉取代际号：快速切换目的地时丢弃过期响应，防旧结果覆盖新结果
   const tailSeqRef = useRef(0);
   // 目的地列表加载代际号：快速刷新/重连时丢弃过期响应（代际守卫）
@@ -64,7 +82,10 @@ export function MqPanel({ connection }: Props) {
   // RocketMQ 延迟投递秒数（字符串兼容输入框中间态；空/0 = 立即投递）
   const [sendDelay, setSendDelay] = useState('');
   // 当前选中的目的地（复合键 `${type}:${name}`：队列与交换机允许同名，仅用 name 会误判类型）
-  const selectedDest = destinations.find((d) => `${d.type}:${d.name}` === selected);
+  const selectedKey = parseDestKey(selected);
+  const selectedDest = selectedKey
+    ? destinations.find((d) => d.type === selectedKey.type && d.name === selectedKey.name)
+    : undefined;
   // 清空队列确认弹窗目标（非 null 时显示）
   const [purgeTarget, setPurgeTarget] = useState<string | null>(null);
   // 队列/交换机生命周期管理（仅 RabbitMQ 支持：创建弹窗 + 删除确认）
@@ -86,7 +107,7 @@ export function MqPanel({ connection }: Props) {
       setConnected(false);
       setConnecting(false);
       setDestinations([]);
-      setMessages([]);
+      setMessages({ key: '', items: [] });
       setSelected(null);
       setView('messages');
       setListError(message);
@@ -146,8 +167,9 @@ export function MqPanel({ connection }: Props) {
   /** 拉取最近 N 条消息 */
   const handleTail = async (destination: string, type?: string) => {
     const seq = ++tailSeqRef.current;
-    // 复合键：type 由调用方传入（队列/主题），避免队列与交换机同名时反查列表误判
-    setSelected(`${type && type !== 'exchange' ? type : 'queue'}:${destination}`);
+    // 复合键：type 由调用方传入（队列/主题/交换机），避免队列与交换机同名时反查列表误判
+    const key = destKey({ type: type ?? 'queue', name: destination });
+    setSelected(key);
     setSendTarget(destination);
     setLoadingTail(true);
     setTailError(null);
@@ -163,8 +185,10 @@ export function MqPanel({ connection }: Props) {
       );
       if (seq !== tailSeqRef.current) return; // 已有更新的拉取，丢弃过期响应
       if (res.ok) {
-        setMessages(res.messages);
-        if (res.messages.length === 0) {
+        setMessages({ key, items: res.messages });
+        if (res.truncated) {
+          setTailError('消息体已达上限，结果已截断；可减小拉取条数或分批查看');
+        } else if (res.messages.length === 0) {
           // RabbitMQ 为立即拉取（basic.get），不会等待新消息；Kafka/ActiveMQ 为订阅等待（最多 3s）。
           // ActiveMQ 主题（MULTICAST）消息广播后即被消费、不保留：投递后再次拉取必然为空，
           // 明确提示避免误解为 bug（如需消息保留请使用 ANYCAST 队列）。
@@ -213,11 +237,9 @@ export function MqPanel({ connection }: Props) {
     setSendError(null);
     setTailError(null); // 发送后旧的拉取提示（如“暂无消息”）失效，一并清除
     try {
-      // 目标类型：从已加载的 destination 列表推断（RabbitMQ 区分交换机/队列；
-      // ActiveMQ 区分 topic（MULTICAST）/队列，topic 投递走 jms.topic. 前缀）；
-      // 手动输入 amq.* 保留前缀时按交换机处理（内置交换机，声明为队列会 403 断连）
-      const destMeta = destinations.find((d) => d.name === dest);
-      const destType = destMeta ? destMeta.type : dest.startsWith('amq.') ? 'exchange' : undefined;
+      // 目标类型按复合键/选中态解析，禁止按 name 反查（队列与交换机允许同名）。
+      // 同名歧义时交给主进程按默认队列处理；amq.* 内置交换机由前缀约定识别
+      const destType = resolveDestType(destinations, dest, selected);
       const res = await window.yolen.publishMq(
         connection.id,
         dest,
@@ -237,22 +259,26 @@ export function MqPanel({ connection }: Props) {
         // 仅当发送目标就是当前查看的队列/主题时才本地回显；否则（发送到其他队列/交换机）
         // 回显会混入当前列表造成误导，只 toast 提示即可
         const echoTarget =
-          selectedDest && selectedDest.type !== 'exchange' && selectedDest.name === dest;
+          selectedKey && selectedKey.type !== 'exchange' && selectedKey.name === dest
+            ? selectedKey
+            : null;
         if (echoTarget) {
           const fmt = detectJsonFormat(sendBody);
-          // 回显追加裁剪到上限（列表设上限，防止持续发送不拉取时无限增长）
-          setMessages((prev) =>
-            [
-              ...prev,
-              {
-                body: sendBody,
-                format: fmt,
-                key: sendKey.trim() || undefined,
-                headers: Object.keys(headers).length > 0 ? headers : undefined,
-                timestamp: Date.now()
-              }
-            ].slice(-MQ_MESSAGES_MAX)
-          );
+          const key = destKey(echoTarget);
+          const echo: MqDisplayMessage = {
+            body: sendBody,
+            format: fmt,
+            key: sendKey.trim() || undefined,
+            headers: Object.keys(headers).length > 0 ? headers : undefined,
+            timestamp: Date.now(),
+            // 本地回显没有 broker id，按内容删除会误删真实消息，故禁止删除入口
+            echo: true
+          };
+          setMessages((prev) => {
+            if (prev.key !== key) return prev;
+            // 回显追加裁剪到上限（列表设上限，防止持续发送不拉取时无限增长）
+            return { key, items: [...prev.items, echo].slice(-MQ_MESSAGES_MAX) };
+          });
         }
       } else {
         setSendError(res.error ?? '发送失败');
@@ -270,7 +296,7 @@ export function MqPanel({ connection }: Props) {
     if (!target) return;
     const res = await window.yolen.purgeMq(connection.id, target);
     if (!res.ok) throw new Error(res.error ?? '清空失败');
-    setMessages([]);
+    setMessages((prev) => ({ ...prev, items: [] }));
     setTailError(null);
     setPurgeTarget(null);
     showToast(`已清空 ${target}`);
@@ -278,18 +304,24 @@ export function MqPanel({ connection }: Props) {
   };
 
   /** 删除单条消息（内容匹配：主进程滚动遍历队列删除第一条匹配项） */
-  const handleDeleteMessage = async (index: number, msg: MqMessage): Promise<void> => {
-    // 仅队列可删消息（交换机无消息实体）；selectedDest 按复合键取，避免同名交换机误判
-    if (!selectedDest || selectedDest.type === 'exchange') return;
+  const handleDeleteMessage = async (msg: MqDisplayMessage): Promise<void> => {
+    // 仅队列可删消息；回显没有 broker id，按内容删会误删真实消息
+    if (!selectedKey || selectedKey.type === 'exchange' || msg.echo) return;
+    const key = destKey(selectedKey);
     try {
-      const res = await window.yolen.deleteMqMessage(connection.id, selectedDest.name, msg.body);
+      const res = await window.yolen.deleteMqMessage(connection.id, selectedKey.name, msg.body);
       if (res.ok && res.deleted) {
-        setMessages((prev) => prev.filter((_, i) => i !== index));
+        // 按对象引用移除：连续删除时列表已收缩，陈旧下标会指向别的消息
+        setMessages((prev) =>
+          prev.key === key ? { ...prev, items: removeMessage(prev.items, msg) } : prev
+        );
         showToast('已删除该消息');
         void loadDestinations(); // 刷新消息计数
       } else if (res.ok) {
         // 未找到匹配（消息已被消费/已不在队列）：从展示区移除并提示
-        setMessages((prev) => prev.filter((_, i) => i !== index));
+        setMessages((prev) =>
+          prev.key === key ? { ...prev, items: removeMessage(prev.items, msg) } : prev
+        );
         setTailError('队列中未找到匹配的消息（可能已被消费），已从列表移除');
       } else {
         setTailError(res.error ?? '删除失败');
@@ -308,22 +340,19 @@ export function MqPanel({ connection }: Props) {
 
   /** 选中交换机（自动填入发送目标；绑定关系由 MqBindingsPanel 自行加载） */
   const selectExchange = useCallback((exchange: string) => {
-    setSelected(`exchange:${exchange}`);
+    setSelected(destKey({ type: 'exchange', name: exchange }));
     setSendTarget(exchange);
     setTailError(null);
     setSendError(null);
   }, []);
 
-  /** 从发送区下拉选择目的地：填入目标名并选中（不触发拉取，避免打断查看） */
-  const handlePickDest = useCallback(
-    (name: string) => {
-      if (!name) return;
-      setSendTarget(name);
-      const dest = destinations.find((d) => d.name === name && d.type !== 'exchange');
-      if (dest) setSelected(`${dest.type}:${dest.name}`);
-    },
-    [destinations]
-  );
+  /** 从发送区下拉选择目的地：复合键解析出类型与名称后选中（不触发拉取，避免打断查看） */
+  const handlePickDest = useCallback((key: string) => {
+    const dest = parseDestKey(key);
+    if (!dest) return;
+    setSendTarget(dest.name);
+    setSelected(key);
+  }, []);
 
   /** 删除队列/交换机（确认后执行，成功后刷新列表并清除选中态） */
   const handleDeleteDest = async (): Promise<void> => {
@@ -335,9 +364,9 @@ export function MqPanel({ connection }: Props) {
         : await window.yolen.deleteMqExchange(connection.id, target.name);
     if (!res.ok) throw new Error(res.error ?? '删除失败');
     // 删除的是当前选中的目的地（复合键比较，区分同名队列/交换机）：清除选中态与相关展示
-    if (selected === `${target.type}:${target.name}`) {
+    if (selected === destKey(target)) {
       setSelected(null);
-      setMessages([]);
+      setMessages({ key: '', items: [] });
     }
     setDeleteTarget(null);
     showToast(
@@ -357,7 +386,7 @@ export function MqPanel({ connection }: Props) {
       // 连接已不成立，无论 IPC 是否报错都回到未连接态（避免残留「已连接」假象）
       setConnected(false);
       setDestinations([]);
-      setMessages([]);
+      setMessages({ key: '', items: [] });
       setView('messages');
       markMqDisconnected(connection.id);
     }
@@ -555,10 +584,10 @@ export function MqPanel({ connection }: Props) {
             />
           )}
           <div className="mq-msgs">
-            {messages.length === 0 && !loadingTail ? (
+            {visibleMessages.length === 0 && !loadingTail ? (
               <EmptyState variant="hint" title="选择一个队列/主题后点击「拉取消息」查看最近数据" />
             ) : (
-              messages.map((m, i) => {
+              visibleMessages.map((m, i) => {
                 // key 优先用 broker 侧消息 id（RabbitMQ messageId / Kafka partition:offset），
                 // 无 id（ActiveMQ）时回退 timestamp + index 兜底：内容可重复，index 仅保证同列表内不撞 key
                 const msgKey = m.id ?? `${m.timestamp ?? 't'}-${i}`;
@@ -566,6 +595,7 @@ export function MqPanel({ connection }: Props) {
                   <div key={msgKey} className="mq-msg">
                     <div className="mq-msg-meta">
                       {m.timestamp && <span>{formatDateTime(m.timestamp)}</span>}
+                      {m.echo && <span className="mq-msg-key">本地回显（未从 broker 读取）</span>}
                       {m.key && <span className="mq-msg-key">key: {m.key}</span>}
                       {m.headers && Object.keys(m.headers).length > 0 && (
                         <span className="mq-msg-headers">
@@ -583,12 +613,13 @@ export function MqPanel({ connection }: Props) {
                     >
                       复制
                     </button>
-                    {/* 删除单条消息：内容匹配删除仅 RabbitMQ 支持（ActiveMQ/Kafka 消息无位置 ID） */}
-                    {connection.kind === 'rabbitmq' && (
+                    {/* 删除单条消息：内容匹配删除仅 RabbitMQ 支持（ActiveMQ/Kafka 消息无位置 ID）；
+                        本地回显无 broker id，禁止删除以免按内容删掉真实消息 */}
+                    {connection.kind === 'rabbitmq' && !m.echo && (
                       <button
                         className="mq-msg-del"
                         title="删除这条消息（从队列中移除）"
-                        onClick={() => void handleDeleteMessage(i, m)}
+                        onClick={() => void handleDeleteMessage(m)}
                       >
                         ×
                       </button>

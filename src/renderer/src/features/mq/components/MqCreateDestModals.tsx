@@ -58,6 +58,8 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
     }
     setCreating(true);
     setCreateError(null);
+    // 表单重置前固化本次创建的类型：提示文案不能依赖即将被 setNewDestType 重置的 state
+    const createdType = newDestType;
     try {
       // ActiveMQ 走管理 API（ANYCAST 队列 / MULTICAST 主题），不支持 durable/扩展参数；RabbitMQ 传完整选项；
       // Kafka 创建主题（topic）：分区数/副本数钳制到 1~500（驱动侧同样钳制）
@@ -75,7 +77,7 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
               ...(args ? { args } : {})
             }
           : kind === 'activemq'
-            ? { destType: newDestType }
+            ? { destType: createdType }
             : kind === 'kafka'
               ? { numPartitions, replicationFactor }
               : undefined
@@ -91,7 +93,7 @@ export function MqCreateDestModals({ connectionId, kind, dialog, onClose, onCrea
       setNewDestType('queue');
       setKafkaPartitions('1');
       setKafkaReplication('1');
-      showToast(`已创建${kind === 'kafka' || newDestType === 'topic' ? '主题' : '队列'} ${name}`);
+      showToast(`已创建${kind === 'kafka' || createdType === 'topic' ? '主题' : '队列'} ${name}`);
       onCreated();
     } catch (e) {
       setCreateError(messageOf(e));

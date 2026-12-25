@@ -1,4 +1,5 @@
 import type { MqDestination } from '@shared/types';
+import { destKey } from '../destKey';
 import { SendIcon } from '@/components/icons';
 import { Select } from '@/components/ui/Select';
 
@@ -11,8 +12,8 @@ interface Props {
   isRocket: boolean;
   /** 已加载的队列/主题列表（发送区下拉选择用；仅列消息落点，不含交换机） */
   destinations: MqDestination[];
-  /** 从下拉选择目的地：填入目标名（不触发拉取） */
-  onPickDest: (name: string) => void;
+  /** 从下拉选择目的地：填入目标名并选中（不触发拉取）；值为 `type:name` 复合键 */
+  onPickDest: (key: string) => void;
   sendTarget: string;
   sendKey: string;
   sendBody: string;
@@ -54,9 +55,10 @@ export function MqSendForm({
   onDelayChange,
   onPublish
 }: Props) {
-  // 下拉仅列消息落点（队列/主题，不含交换机）；目标名与列表项一致时回显选中态
+  // 下拉仅列消息落点（队列/主题，不含交换机）；同名歧义时不回显，避免选中态指向错误类型
   const pickableDests = destinations.filter((d) => d.type !== 'exchange');
-  const pickValue = pickableDests.some((d) => d.name === sendTarget) ? sendTarget : '';
+  const sameName = pickableDests.filter((d) => d.name === sendTarget);
+  const pickValue = sameName.length === 1 ? destKey(sameName[0]) : '';
   return (
     <div className="mq-send">
       <div className="mq-send-row">
@@ -67,7 +69,7 @@ export function MqSendForm({
           onChange={onPickDest}
           options={[
             { value: '', label: '选择队列/主题…' },
-            ...pickableDests.map((d) => ({ value: d.name, label: d.name }))
+            ...pickableDests.map((d) => ({ value: destKey(d), label: d.name }))
           ]}
         />
         <input

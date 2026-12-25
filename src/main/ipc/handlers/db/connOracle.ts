@@ -1,5 +1,11 @@
 import type { DbConnectionConfig } from '@shared/types';
-import { loadDriver, resolvePassword, type ActiveConnection } from './util';
+import {
+  loadDriver,
+  QUERY_TIMEOUT_MS,
+  resolvePassword,
+  withTimeout,
+  type ActiveConnection
+} from './util';
 import { normalizeRows, sanitize } from './serialize';
 
 /**
@@ -70,7 +76,8 @@ export async function createOracleConnection(
     database: service,
     close: () => conn.close(),
     ping: async () => {
-      await conn.execute('SELECT 1 FROM dual');
+      // oracledb execute 无原生超时参数，与其余无超时驱动一致加 30s 竞态兜底
+      await withTimeout(conn.execute('SELECT 1 FROM dual'), QUERY_TIMEOUT_MS, 'Oracle 活性探测');
     },
     query: async (sql, params) => {
       // outFormat 必须为 OBJECT：oracledb 默认 OUT_FORMAT_ARRAY（每行为数组），

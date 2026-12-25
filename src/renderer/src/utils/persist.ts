@@ -9,35 +9,25 @@
  *   STORE_SYNCED_EVENT，各 store 失效内存缓存并刷新（防空列表被永久缓存）。
  */
 
-import { STORE_ALLOWED_KEY_PREFIXES } from '@shared/types/settings';
+import { STORE_ALLOWED_KEYS, STORE_ALLOWED_KEY_PREFIXES } from '@shared/types/settings';
+import { SECURE_FILE_KEYS } from './secureStore';
 
 /**
- * localStorage key → 主进程文件 key 映射。
- * file key 必须与 shared/types/settings.ts 的 STORE_ALLOWED_KEYS 对齐（单一事实源），
- * 新增持久化键时两处同步修改（此处加映射 + shared 加白名单）。
+ * 主进程文件 key → localStorage key 的特例覆盖（仅历史键名与派生规则不一致的两个）。
+ * 其余一律按 `yolen.<fileKey>` 派生，新增持久化键只需登记 STORE_ALLOWED_KEYS。
  */
-const FILE_KEYS: Record<string, string> = {
-  'yolen.db.connections': 'db.connections',
-  'yolen.db.groups': 'db.groups',
-  'yolen.db.treeCache': 'db.treeCache',
-  'yolen.sql.history': 'db.sqlHistory',
-  'yolen.mq.connections': 'mq.connections',
-  'yolen.mq.groups': 'mq.groups',
-  'yolen.ssh.connections': 'ssh.connections',
-  'yolen.ssh.groups': 'ssh.groups',
-  'yolen.api.requests': 'api.requests',
-  'yolen.api.history': 'api.history',
-  'yolen.api.environments': 'api.environments',
-  'yolen.api.collections': 'api.collections',
-  'yolen.api.env': 'api.env',
-  'yolen.api.active-env': 'api.activeEnv',
-  'yolen.api.reqPanelHeight': 'api.reqPanelHeight',
-  'yolen.settings': 'settings',
-  'yolen.theme': 'theme',
-  'yolen.accent': 'accent',
-  'yolen.sidebarWidth': 'sidebarWidth',
-  'yolen.lastUpdateCheckAt': 'lastUpdateCheckAt'
+const LOCAL_KEY_OVERRIDES: Record<string, string> = {
+  'db.sqlHistory': 'yolen.sql.history',
+  'api.activeEnv': 'yolen.api.active-env'
 };
+
+/** localStorage key → 主进程文件 key 映射（由 STORE_ALLOWED_KEYS 单一事实源派生，磁盘文件名语义不变） */
+const FILE_KEYS: Record<string, string> = Object.fromEntries(
+  STORE_ALLOWED_KEYS.map((fileKey): [string, string] => [
+    LOCAL_KEY_OVERRIDES[fileKey] ?? `yolen.${fileKey}`,
+    fileKey
+  ])
+);
 
 /** 动态 key 前缀 → 主进程文件 key 前缀（前缀与 STORE_ALLOWED_KEY_PREFIXES 对齐） */
 const FILE_KEY_PREFIXES: [string, string][] = STORE_ALLOWED_KEY_PREFIXES.map((p) => [
@@ -115,6 +105,9 @@ function applySync(localKey: string, fileKey: string, disk: unknown): void {
   const raw = localStorage.getItem(localKey);
   const diskValue = disk ?? null;
   if (raw !== null && raw !== '') {
+    // 敏感键的磁盘写入由 secureStore 独占（加密后写密文）：本地非空时此处若回写，
+    // 会把旧明文在 initSecureStore 迁移之前先写进 userData。
+    if (SECURE_FILE_KEYS.has(fileKey)) return;
     if (JSON.stringify(parseValue(raw)) !== JSON.stringify(diskValue)) {
       // 双写失败不阻断（主进程可能因大小限制等拒绝）
       void window.yolen?.saveStore?.(fileKey, parseValue(raw)).catch(() => undefined);

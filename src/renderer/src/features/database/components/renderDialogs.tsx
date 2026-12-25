@@ -103,7 +103,8 @@ const DIALOG_MAP: Record<string, DialogRenderer> = {
         title={`删除${dbKindCapabilities(conn.kind).dbNodeName}`}
         message={
           <>
-            确定删除{dbKindCapabilities(conn.kind).dbNodeName} <code>{dbName}</code> 吗？该操作不可恢复。
+            确定删除{dbKindCapabilities(conn.kind).dbNodeName} <code>{dbName}</code>{' '}
+            吗？该操作不可恢复。
           </>
         }
         onConfirm={async () => {
@@ -134,7 +135,7 @@ const DIALOG_MAP: Record<string, DialogRenderer> = {
       />
     ) : null,
 
-  'ddl': ({ item, onClose }) => {
+  ddl: ({ item, onClose }) => {
     const parsed = parseTableTab(item.id);
     return parsed ? (
       <TableDdlModal

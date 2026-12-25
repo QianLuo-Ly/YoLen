@@ -23,6 +23,16 @@ export const MAX_IMPORT_FILE_BYTES = 1024 * 1024;
 /** 凭据字段名识别（不区分大小写；覆盖驼峰 / 下划线两种常见写法） */
 const SECRET_KEY_RE =
   /^(?:password|passwd|passphrase|private_?key|secret|client_?secret|credential|token|access_?token|refresh_?token|auth_?token|api_?key)$/i;
+/** 已知明文凭据的完整路径（settings 代理密码不走 enc: 加密，属显式例外） */
+const KNOWN_PLAINTEXT_KEYS = new Set(['proxy.password']);
+
+/** 凭据键名判定：显式已知明文路径优先，其余按点号路径末段匹配字段名 */
+function isSecretKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (KNOWN_PLAINTEXT_KEYS.has(lower)) return true;
+  const lastSegment = lower.split('.').pop() ?? '';
+  return SECRET_KEY_RE.test(lastSegment);
+}
 
 /** 密文前缀：主进程 secret.ts 的加密产物形态 */
 const CIPHER_PREFIX = 'enc:';
@@ -85,7 +95,7 @@ export function collectPlaintextSecretPaths(root: unknown, max = 20, maxDepth = 
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
       const childPath = path ? `${path}.${key}` : key;
       if (typeof child === 'string') {
-        if (SECRET_KEY_RE.test(key) && child !== '' && !child.startsWith(CIPHER_PREFIX)) {
+        if (isSecretKey(key) && child !== '' && !child.startsWith(CIPHER_PREFIX)) {
           found.push(childPath);
         }
         continue;

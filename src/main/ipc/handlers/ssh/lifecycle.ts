@@ -3,7 +3,7 @@ import type { Client } from 'ssh2';
 import { DEFAULT_BACKOFF, totalWaitMs } from '../../../net/backoff';
 import { createReconnector, type ReconnectController } from '../../../net/reconnectScheduler';
 import type { SshConnectionConfig, SshReconnectState } from '@shared/types';
-import { connectClient } from './connection';
+import { connectClient, connectFailure, hostKeyMismatchOf } from './connection';
 import { closeForwardsOf } from './forward';
 import {
   activeConnections,
@@ -35,14 +35,33 @@ const reconnectors = new Map<string, ReconnectController>();
  */
 const reconnectTargets = new Map<string, WebContents>();
 
-/** 销毁连接（含 shell / sftp / client / 跳板机连接） */
-export function destroyConnection(connId: string): void {
+/**
+ * WebContents → 渲染上下文代际。
+ * 整页刷新复用同一个 WebContents，`isDestroyed()` 为 false，握手中的 SSH_CONNECT 无法靠它识别
+ * 旧上下文；上下文失效时代际自增，握手成功后失配即丢弃刚建立的连接（不入连接表）。
+ */
+const contextGenerations = new WeakMap<WebContents, number>();
+
+/** 取某 WebContents 当前的上下文代际（未记录过为 0） */
+export function rendererContextGeneration(contents: WebContents): number {
+  return contextGenerations.get(contents) ?? 0;
+}
+
+/** 渲染上下文失效的统一回收：先递增代际作废握手中连接，再回收已登记与待重连的连接 */
+export function handleRendererContextLost(contents: WebContents): void {
+  contextGenerations.set(contents, rendererContextGeneration(contents) + 1);
+  destroyConnectionsOf(contents);
+  cancelAutoReconnectsOf(contents);
+}
+
+/** 销毁连接（含 shell / sftp / client / 跳板机连接）；返回同时被取消的待重连目标窗口 */
+export function destroyConnection(connId: string): WebContents | undefined {
   // 转发独立于连接条目存在（连接可能已从表中移除），因此先无条件回收，避免残留监听端口
   void closeForwardsOf(connId);
   // 等待重连的连接也要一并取消：否则「用户点了断开」之后定时器仍会把它重新拉起来
-  cancelAutoReconnect(connId);
+  const pendingTarget = cancelAutoReconnect(connId);
   const active = getActive(connId);
-  if (!active) return;
+  if (!active) return pendingTarget;
   active.userClosed = true;
   // 先摘除 shell 监听再销毁：避免销毁瞬间旧 shell 的 close/error 事件误推「已断开」/错误
   active.shell?.removeAllListeners();
@@ -75,17 +94,20 @@ export function destroyConnection(connId: string): void {
   forgetShellOutput(connId);
   // 传输取消器同属连接级状态：连接的通道已关闭，残留回调不能再留着取消下一条连接
   forgetTransferCancel(connId);
+  return pendingTarget;
 }
 
 /**
  * 取消进行中的自动重连（幂等）：用户主动断开、窗口销毁、应用退出、被新连接取代时调用。
  * 控制器自身的 cancel 已幂等（成功/放弃后内部已停止），因此成功与放弃的回调里也直接复用它，
- * 保证「控制器」与「归属窗口」两张表始终同生同灭。
+ * 保证「控制器」与「归属窗口」两张表始终同生同灭。返回被取消条目的归属窗口，供断开时补发 exit。
  */
-export function cancelAutoReconnect(connId: string): void {
+export function cancelAutoReconnect(connId: string): WebContents | undefined {
+  const target = reconnectTargets.get(connId);
   reconnectors.get(connId)?.cancel();
   reconnectors.delete(connId);
   reconnectTargets.delete(connId);
+  return target;
 }
 
 /**
@@ -148,14 +170,21 @@ export function startAutoReconnect(
         // 由渲染层按需重启 shell（转发不自动重启，避免在用户不知情时重新占用监听端口）
         emit(target, connId, 'reconnected', '连接已自动恢复，正在重启终端会话');
       },
+      failed: (_attempt, error) => {
+        // 记录指纹不一致详情，供「信任新指纹」及放弃时的提示使用
+        connectFailure(connId, error);
+      },
       gaveUp: () => {
         cancelAutoReconnect(connId);
         const waited = Math.round(totalWaitMs(DEFAULT_BACKOFF) / 1000);
+        const mismatchHint = hostKeyMismatchOf(connId)
+          ? '；可能是主机指纹变更，请核对指纹后手动重连'
+          : '';
         emit(
           target,
           connId,
           'reconnect-failed',
-          `自动重连已连续失败 ${DEFAULT_BACKOFF.maxAttempts} 次（约 ${waited} 秒），已停止重试，请手动重连`
+          `自动重连已连续失败 ${DEFAULT_BACKOFF.maxAttempts} 次（约 ${waited} 秒），已停止重试，请手动重连${mismatchHint}`
         );
       }
     }

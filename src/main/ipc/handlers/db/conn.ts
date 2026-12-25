@@ -1,6 +1,6 @@
 import { isMysqlFamily, type DbConnectionConfig } from '@shared/types';
 import { assertNever } from '@shared/utils';
-import type { ActiveConnection } from './util';
+import { credentialFingerprintOf, type ActiveConnection } from './util';
 import { applySshTunnel } from './tunnel';
 import { createClickhouseConnection } from './connClickhouse';
 import { createDmConnection } from './connDm';
@@ -27,8 +27,11 @@ import { createSqliteConnection } from './connSqlite';
  */
 export async function createConnection(config: DbConnectionConfig): Promise<ActiveConnection> {
   const tunnel = await applySshTunnel(config);
+  const credentialFingerprint = credentialFingerprintOf(config);
   try {
     const conn = await dispatch(tunnel.config);
+    // 统一注入凭据摘要：各 connXxx.ts 不必各自计算，避免漏填导致改密后仍复用旧连接
+    conn.credentialFingerprint = credentialFingerprint;
     if (!tunnel.close) return conn;
     // 隧道连接：把快照字段还原为「用户配置的真实 host/port + sshConnId」——
     // 驱动拿到的是改写后的 127.0.0.1/随机端口，若不还原，DB_CONNECT 的幂等比较会因地址不同而每次重建。

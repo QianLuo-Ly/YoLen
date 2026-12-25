@@ -7,11 +7,15 @@ import { WebSocketPanel } from '../panels/WebSocketPanel';
 import { SsePanel } from '../panels/SsePanel';
 import { GraphqlPanel } from '../panels/GraphqlPanel';
 import { SocketIoPanel } from '../panels/SocketIoPanel';
-import { loadRequest, saveRequest } from '../../utils/store';
+import { loadRequest, updateRequest } from '../../utils/store';
 import { kindBadge } from '../../utils/methodColor';
 import { computeTabsAfterClose } from '@/utils/tabClose';
 
-/** 按请求类型渲染对应协议面板（多标签内容区用） */
+/**
+ * 按请求类型渲染对应协议面板（多标签内容区用）。
+ * 各面板的 onChange 统一走 updateRequest(id, patch)：每个面板有各自的防抖定时器，
+ * 传 {...req, ...patch} 会让先触发的定时器用旧快照覆盖刚写的字段。
+ */
 function renderRequestEditor(req: ApiRequestItem | null | undefined) {
   if (!req) {
     // 未打开请求：右侧保持空白（全项目统一，不显示提示文案）
@@ -24,7 +28,7 @@ function renderRequestEditor(req: ApiRequestItem | null | undefined) {
         key={req.id}
         url={req.url}
         headers={req.headers}
-        onChange={(patch) => saveRequest({ ...req, ...patch })}
+        onChange={(patch) => updateRequest(req.id, patch)}
       />
     );
   if (req.kind === 'graphql')
@@ -34,7 +38,7 @@ function renderRequestEditor(req: ApiRequestItem | null | undefined) {
         url={req.url}
         headers={req.headers}
         body={req.body}
-        onChange={(patch) => saveRequest({ ...req, ...patch })}
+        onChange={(patch) => updateRequest(req.id, patch)}
       />
     );
   if (req.kind === 'socketio')
@@ -42,7 +46,7 @@ function renderRequestEditor(req: ApiRequestItem | null | undefined) {
       <SocketIoPanel
         key={req.id}
         url={req.url}
-        onChange={(patch) => saveRequest({ ...req, ...patch })}
+        onChange={(patch) => updateRequest(req.id, patch)}
       />
     );
   return <RequestEditor key={req.id} request={req} />;

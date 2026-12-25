@@ -96,6 +96,10 @@ export const terminalModule: ModuleMeta = {
       {
         label: '删除连接',
         danger: true,
+        confirm: {
+          title: '删除连接',
+          message: `确定删除连接「${item.name}」？该连接配置将被移除，此操作不可撤销。`
+        },
         onSelect: () => {
           void window.yolen.disconnectSsh(item.id);
           deleteSshConnection(item.id);

@@ -107,6 +107,63 @@ interface NpmPackument {
 
 /** 并发上限：避免同时打爆官方源触发限流（限流表现为 tarball 下载超时） */
 const MAX_CONCURRENCY = 6;
+/** npm 元数据大小上限：20MB（缩略 install-v1 元数据应为 MB 级，防恶意巨包撑爆内存） */
+const MAX_PACKUMENT_BYTES = 20 * 1024 * 1024;
+/** 驱动 tarball 大小上限：200MB（含原生绑定的大包也远小于此） */
+const MAX_TARBALL_BYTES = 200 * 1024 * 1024;
+
+/** 响应体超限错误：不重试（换多少次都还是超限） */
+export class ResponseLimitError extends Error {
+  constructor(label: string, maxBytes: number) {
+    super(`${label}超过 ${Math.round(maxBytes / 1024 / 1024)}MB 上限，已拒绝下载`);
+    this.name = 'ResponseLimitError';
+  }
+}
+
+/**
+ * 流式读取响应体并累计字节数；超限即 abort 并抛 ResponseLimitError。
+ * @param response fetch 响应（body 为空视为异常）
+ * @param maxBytes 允许的最大累计字节数
+ * @param label 错误文案中的资源名
+ * @returns 完整字节缓冲
+ */
+export async function readResponseWithLimit(
+  response: Response,
+  maxBytes: number,
+  label: string
+): Promise<Buffer> {
+  if (!response.body) throw new Error(`${label}响应体为空`);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new ResponseLimitError(label, maxBytes);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * 仅网络错误 / 5xx 重试；4xx 与体积超限重试无意义
+ * @param error 捕获到的异常
+ * @returns 是否值得重试
+ */
+export function isRetryableFetchError(error: unknown): boolean {
+  if (error instanceof ResponseLimitError) return false;
+  const status = (error as { status?: unknown }).status;
+  if (typeof status === 'number') return status >= 500;
+  return true;
+}
 
 /** 驱动统一管理目录：userData/drivers（旧版单文件产物 *.cjs 会被清理） */
 function driversDir(): string {
@@ -192,7 +249,8 @@ export async function getPackument(name: string, registryOverride?: string): Pro
       if (!response.ok) {
         throw new Error(`npm 源请求失败：HTTP ${response.status}（${url}）`);
       }
-      return (await response.json()) as NpmPackument;
+      const bytes = await readResponseWithLimit(response, MAX_PACKUMENT_BYTES, 'npm 元数据');
+      return JSON.parse(bytes.toString('utf8')) as NpmPackument;
     })();
     // 失败不缓存：一次网络抖动 / 限流不能让该包在会话内永远装不上
     pending.catch(() => packumentCache.delete(cacheKey));
@@ -223,7 +281,7 @@ function verifyIntegrity(buffer: Buffer, integrity?: string): void {
   }
 }
 
-/** 下载官方 tarball（网络慢/抖动时重试；大包如 client-node 可达 MB 级） */
+/** 下载官方 tarball（仅网络错误 / 5xx 重试；流式累计字节，超限即 abort） */
 async function fetchTarball(url: string): Promise<Buffer> {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -233,11 +291,15 @@ async function fetchTarball(url: string): Promise<Buffer> {
         signal: AbortSignal.timeout(300_000)
       });
       if (!response.ok) {
-        throw new Error(`官方包下载失败：HTTP ${response.status}（${url}）`);
+        const error = new Error(`官方包下载失败：HTTP ${response.status}（${url}）`) as Error & {
+          status?: number;
+        };
+        error.status = response.status;
+        throw error;
       }
-      return Buffer.from(await response.arrayBuffer());
+      return await readResponseWithLimit(response, MAX_TARBALL_BYTES, '官方驱动包');
     } catch (error) {
-      if (attempt >= 2) throw error;
+      if (attempt >= 2 || !isRetryableFetchError(error)) throw error;
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
   }

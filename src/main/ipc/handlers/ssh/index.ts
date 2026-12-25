@@ -16,7 +16,14 @@ import {
   type SshForwardRule,
   type SshForwardStatus
 } from '@shared/types';
-import { MAX_FIELD_LEN, isValidConnId, isValidRemotePath, isValidSshConfig } from './validate';
+import {
+  MAX_FIELD_LEN,
+  isValidConnId,
+  isValidRemoteName,
+  isValidRemotePath,
+  isValidSshConfig,
+  remoteNameOf
+} from './validate';
 import { friendlySftpError, friendlySshError } from './errors';
 import { listForwards, startForward, stopForward, validateForwardRule } from './forward';
 import { forgetHostKey, listKnownHosts, rememberHostKey } from './knownHosts';
@@ -33,7 +40,8 @@ import {
   attachConnection,
   cancelAutoReconnectsOf,
   destroyConnection,
-  destroyConnectionsOf
+  handleRendererContextLost,
+  rendererContextGeneration
 } from './lifecycle';
 import {
   confirmOverwrite,
@@ -118,10 +126,7 @@ export function registerSshHandlers(): void {
   // 渲染上下文失效（关窗 / 整页刷新 / 渲染进程崩溃）时回收该上下文发起的 SSH 连接：
   // client/shell/sftp/keepalive 常驻主进程，反复刷新窗口不回收会线性累积。
   // 等待重连的连接不在连接表里（见 lifecycle 的 reconnectTargets 注释），必须单独回收
-  onRendererContextLost((contents) => {
-    destroyConnectionsOf(contents);
-    cancelAutoReconnectsOf(contents);
-  });
+  onRendererContextLost(handleRendererContextLost);
 
   // ── 连接生命周期 ──
   ipcMain.handle(
@@ -149,6 +154,7 @@ export function registerSshHandlers(): void {
       if (!isValidSshConfig(config)) return { ok: false, error: '无效的连接配置' };
       // 代际计数：并发同 id 连接请求时后发者覆盖先发者，先发者建立完成后显式关闭（防孤儿连接 + keepalive 泄漏）
       const generation = nextConnectGeneration(config.id);
+      const contextGen = rendererContextGeneration(event.sender);
       destroyConnection(config.id);
       try {
         const { client, jumpClient } = await connectClient(config);
@@ -158,12 +164,12 @@ export function registerSshHandlers(): void {
           jumpClient?.end();
           return { ok: false, error: '连接请求已被更新的请求取代' };
         }
-        // 建立期间窗口已刷新/关闭：握手成功也没人认领（owner 是已销毁的 WebContents），
-        // keepalive 常驻连接会变成孤儿——直接丢弃
-        if (event.sender.isDestroyed()) {
+        // 建立期间窗口已刷新/关闭/崩溃：整页刷新复用同一 WebContents，isDestroyed() 不足以识别，
+        // 必须用上下文代际判定。握手成功也没人认领，keepalive 常驻连接会成孤儿——直接丢弃
+        if (event.sender.isDestroyed() || rendererContextGeneration(event.sender) !== contextGen) {
           client.end();
           jumpClient?.end();
-          return { ok: false, error: '窗口已关闭，连接已取消' };
+          return { ok: false, error: '窗口已关闭或页面已刷新，连接已取消' };
         }
         // 生命周期监听与登记统一走 attachConnection：与自动重连成功后的收尾逻辑共用一份实现
         attachConnection(config.id, client, jumpClient, config, event.sender);
@@ -229,12 +235,14 @@ export function registerSshHandlers(): void {
 
   ipcMain.handle(IpcChannels.SSH_DISCONNECT, (event, connId: unknown): void => {
     if (!isTrustedSender(event) || !isValidConnId(connId)) return;
-    // 手动断开：先取目标窗口，销毁后显式推送 exit——
-    // 否则 close 监听因连接表条目已删（entry?.client === client 不成立）不会触发，会话视图卡「已连接」
-    const target = getActive(connId)?.target;
-    destroyConnection(connId);
+    // 手动断开：先取活动连接的目标窗口，销毁后显式推送 exit——
+    // 否则 close 监听因连接表条目已删（entry?.client === client 不成立）不会触发，会话视图卡「已连接」。
+    // 若连接正处于自动重连等待期（不在连接表），destroyConnection 会返回被取消条目的归属窗口，
+    // 同样补发 exit，避免 UI 停在「重连中…」
+    const activeTarget = getActive(connId)?.target;
+    const pendingTarget = destroyConnection(connId);
     broadcastConnectedIds();
-    if (target) emit(target, connId, 'exit', '连接已断开');
+    emit(activeTarget ?? pendingTarget, connId, 'exit', '连接已断开');
   });
 
   // ── 交互 shell 会话（同一连接同时只开一个） ──
@@ -562,8 +570,9 @@ export function registerSshHandlers(): void {
     async (event, connId: unknown, path: unknown): Promise<SftpResult<null>> => {
       if (!isTrustedSender(event) || !isValidConnId(connId))
         return { ok: false, error: '无效的连接 id' };
-      if (!isValidRemotePath(path)) return { ok: false, error: '无效的路径' };
-      if (!path.trim()) return { ok: false, error: '无效的路径' };
+      if (!isValidRemotePath(path) || !isValidRemoteName(remoteNameOf(path))) {
+        return { ok: false, error: '无效的目录名' };
+      }
       const active = getActive(connId);
       if (!active) return { ok: false, error: 'SSH 连接未建立' };
       try {
@@ -595,12 +604,13 @@ export function registerSshHandlers(): void {
       if (
         !isValidRemotePath(oldPath) ||
         !isValidRemotePath(newPath) ||
+        !isValidRemoteName(remoteNameOf(newPath)) ||
         !oldPath.trim() ||
         !newPath.trim() ||
         oldPath === '/' ||
         newPath === '/'
       ) {
-        return { ok: false, error: '无效的路径' };
+        return { ok: false, error: '无效的路径或新文件名' };
       }
       const active = getActive(connId);
       if (!active) return { ok: false, error: 'SSH 连接未建立' };
@@ -711,8 +721,12 @@ export function registerSshHandlers(): void {
         return { ok: false, error: '规则 id 不合法' };
       }
       // 幂等：规则不存在时也返回成功（用户重复点击停止不应报错）
-      await stopForward(connId, ruleId);
-      return { ok: true };
+      try {
+        await stopForward(connId, ruleId);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: friendlySshError(error) };
+      }
     }
   );
 

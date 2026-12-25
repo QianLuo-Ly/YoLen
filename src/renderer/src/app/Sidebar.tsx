@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ModuleMeta } from '@/features';
-import { SIDEBAR_RELOAD_EVENT, type ContextMenuItem } from '@/features/types';
+import { SIDEBAR_RELOAD_EVENT, type ContextMenuItem } from './events';
 import type { ModuleItem } from '@shared/types';
 import { PlusIcon } from '@/components/icons';
+import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
+import { UpdateStatusBar } from '@/components/ui/UpdateStatusBar';
 
 interface Props {
   module: ModuleMeta;
@@ -46,6 +49,11 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
   }));
   const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null);
   const [ctxDialog, setCtxDialog] = useState<{ item: ModuleItem; dialogKey?: string } | null>(null);
+  // 右键菜单项带 confirm 时由侧栏统一弹确认框，确认后才执行其 handler
+  const [confirmAction, setConfirmAction] = useState<{
+    config: NonNullable<ContextMenuItem['confirm']>;
+    onSelect?: () => void;
+  } | null>(null);
   // hint 子节点（连接失败/未连接提示）：不进 loaded 缓存（修复后可重试），但需单独保存才能渲染，
   // 否则展开失败的连接只有静默空白（曾致「连接失败」提示永不显示）
   const [hints, setHints] = useState<Record<string, ModuleItem[]>>({});
@@ -76,6 +84,23 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
       });
     },
     [module.key]
+  );
+
+  // 子节点加载代际：按模块 + nodeId 记最新一次请求的序号，迟到响应据此丢弃。
+  // 连续重载事件、折叠再展开都会产生并发请求，旧结果不能覆盖新缓存。
+  const loadSeq = useRef<Record<string, number>>({});
+  const seqKey = useCallback((nodeId: string) => `${module.key}|${nodeId}`, [module.key]);
+  const nextLoadSeq = useCallback(
+    (nodeId: string): number => {
+      const seq = (loadSeq.current[seqKey(nodeId)] ?? 0) + 1;
+      loadSeq.current[seqKey(nodeId)] = seq;
+      return seq;
+    },
+    [seqKey]
+  );
+  const isLatestLoad = useCallback(
+    (nodeId: string, seq: number): boolean => loadSeq.current[seqKey(nodeId)] === seq,
+    [seqKey]
   );
 
   // 右键菜单关闭：点击任意处 / Esc
@@ -110,13 +135,16 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
   };
 
   const handleCtxItem = (entry: ContextMenuItem) => {
+    setCtxMenu(null);
     if (entry.kind === 'dialog' && ctxMenu) {
       setCtxDialog({ item: ctxMenu.item, dialogKey: entry.dialogKey });
-      setCtxMenu(null);
+      return;
+    }
+    if (entry.confirm) {
+      setConfirmAction({ config: entry.confirm, onSelect: entry.onSelect });
       return;
     }
     entry.onSelect?.();
-    setCtxMenu(null);
   };
 
   // 监听模块数据变更：重载指定节点子树并自动展开（如选定数据库后展示该库的表）
@@ -125,6 +153,7 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
       const nodeId = (e as CustomEvent<string | undefined>).detail;
       const loadChildren = module.loadChildren;
       if (!nodeId || !loadChildren) return;
+      const seq = nextLoadSeq(nodeId);
       void (async () => {
         // 先清空该节点缓存并展开，避免展示旧数据（delete 而非置空数组：null 返回时回退静态 children）
         setTree((prev) => {
@@ -138,6 +167,8 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
         });
         try {
           const children = await loadChildren({ id: nodeId } as ModuleItem);
+          // 代际已推进（新的重载/展开/折叠）：丢弃迟到响应，避免旧结果覆盖新缓存
+          if (!isLatestLoad(nodeId, seq)) return;
           // null = 无需异步子节点（schema 等静态 children 节点），不写入缓存以免覆盖静态内容；
           // hint 节点不缓存：修复配置后重载节点可重新尝试（存入 hints 单独渲染）
           if (children !== null && !isHintOnly(children)) {
@@ -156,14 +187,18 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
     };
     window.addEventListener(SIDEBAR_RELOAD_EVENT, onReload);
     return () => window.removeEventListener(SIDEBAR_RELOAD_EVENT, onReload);
-  }, [module.key, module.loadChildren, setTree, clearHint]);
+  }, [module.key, module.loadChildren, setTree, clearHint, nextLoadSeq, isLatestLoad]);
 
   const toggle = async (item: ModuleItem) => {
     if (tree.expanded.has(item.id)) {
+      // 折叠即作废旧代际并清 loading：否则展开前的迟到响应还会写回缓存、清掉新请求的 loading
+      nextLoadSeq(item.id);
       setTree((prev) => {
         const expanded = new Set(prev.expanded);
         expanded.delete(item.id);
-        return { ...prev, expanded };
+        const loading = new Set(prev.loading);
+        loading.delete(item.id);
+        return { ...prev, expanded, loading };
       });
       clearHint(item.id);
       return;
@@ -173,9 +208,11 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
 
     // 已有静态 children 的节点（schema）无需异步加载
     if (module.loadChildren && item.children === undefined && !tree.loaded[item.id]) {
+      const seq = nextLoadSeq(item.id);
       setTree((prev) => ({ ...prev, loading: new Set(prev.loading).add(item.id) }));
       try {
         const children = await module.loadChildren(item);
+        if (!isLatestLoad(item.id, seq)) return;
         // null = 无需异步子节点（schema 等静态 children 节点），不写入缓存以免覆盖静态内容；
         // hint 节点（失败/未连接提示）同样不缓存：修复配置后再次展开可重试（存入 hints 渲染）
         if (children !== null && !isHintOnly(children)) {
@@ -198,6 +235,7 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
           });
         }
       } catch {
+        if (!isLatestLoad(item.id, seq)) return;
         setTree((prev) => {
           const loading = new Set(prev.loading);
           loading.delete(item.id);
@@ -270,6 +308,9 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
         )}
       </div>
 
+      {/* 侧栏底部状态栏：后台下载更新时显示 VS Code 风格转圈与进度 */}
+      <UpdateStatusBar />
+
       {/* 右键菜单 */}
       {ctxMenu && module.contextMenuItems && (
         <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}>
@@ -297,6 +338,22 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
           )}
         </div>
       )}
+
+      {/* 带 confirm 的菜单项：统一确认后再执行，避免删连接等危险操作一键生效 */}
+      {confirmAction &&
+        createPortal(
+          <ConfirmActionModal
+            title={confirmAction.config.title}
+            message={confirmAction.config.message}
+            onConfirm={async () => {
+              // async 包裹：handler 同步抛错也会走 ConfirmActionModal 的错误展示
+              confirmAction.onSelect?.();
+              setConfirmAction(null);
+            }}
+            onClose={() => setConfirmAction(null)}
+          />,
+          document.body
+        )}
     </aside>
   );
 }

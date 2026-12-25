@@ -1,6 +1,7 @@
 import type { MqConnectionConfig, MqMessage } from '@shared/types';
 import { detectJsonFormat } from '@shared/utils';
 import {
+  createTailByteBudget,
   loadMqDriver,
   resolveSecret,
   TAIL_TIMEOUT_MS,
@@ -224,7 +225,7 @@ export async function connectActiveMq(
   // 未配置管理端口或探测失败时保持 undefined，stompDest 按 Artemis 默认策略处理
   let brokerType: AmqBrokerType | undefined;
 
-  return {
+  const driver: MqDriver = {
     async close() {
       // 复用临时连接的同款收尾：broker 不回 DISCONNECT RECEIPT / 连接半死时，
       // disconnect 回调永不触发 → close() 永不返回，socket 也无人关闭
@@ -286,6 +287,9 @@ export async function connectActiveMq(
       return jolokiaBrokerMetrics(cfg.host, adminPort, jolokiaAuth(cfg), customPath, cfg.adminSsl);
     },
     async tail(destination, count, destType?) {
+      return (await driver.tailWithLimit?.(destination, count, destType))?.messages ?? [];
+    },
+    async tailWithLimit(destination, count, destType?) {
       // Artemis 的 unacked 消息只在会话（连接）关闭时 requeue（NACK 不触发 requeue，已实测）：
       // 共享长连接下「预览」会把消息占住，同一连接再次拉取不会重复投递，表现为消息消失。
       // 每次拉取用独立临时连接，收完即断开 → unacked 消息自动回队列，实现预览不消费且可反复拉取。
@@ -300,69 +304,79 @@ export async function connectActiveMq(
       }
       const temp = await connectTempStomp(cfg);
       const messages: MqMessage[] = [];
+      const budget = createTailByteBudget();
       try {
-        return await new Promise<MqMessage[]>((resolve, reject) => {
-          // 统一结算：订阅失败 / 收满 / 超时三者互斥（stompit 在连接被 destroy 时
-          // 会给订阅回调传 err——此前只 log 不结束，用户会等满超时才得到空列表且无错误提示）
-          let settled = false;
-          // 静默窗口：消息少于 count 时，收到最后一条后窗口内无新消息即返回，
-          // 避免「队列只有几条消息却干等满 TAIL_TIMEOUT_MS」
-          let quietTimer: NodeJS.Timeout | null = null;
-          const finish = (done: () => void): void => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            if (quietTimer) clearTimeout(quietTimer);
-            sub.unsubscribe();
-            done();
-          };
-          const armQuiet = (): void => {
-            if (quietTimer) clearTimeout(quietTimer);
-            quietTimer = setTimeout(() => finish(() => resolve(messages)), TAIL_QUIET_WINDOW_MS);
-          };
-          const sub = temp.subscribe(
-            { destination: dest, ack: 'client-individual' },
-            (err, message) => {
-              if (err) {
-                console.error(`[mq:amq] tail 订阅失败（${dest}）：${err.message}`);
-                finish(() => reject(new Error(`订阅失败：${err.message}`)));
-                return;
-              }
-              if (!message) return;
-              const chunks: Buffer[] = [];
-              message.on('data', (d: Buffer) => chunks.push(d));
-              message.on('end', () => {
-                const body = Buffer.concat(chunks).toString('utf8');
-                const headers: Record<string, string> = {};
-                for (const [k, v] of Object.entries(message.headers ?? {})) {
-                  if (k === 'destination' || k === 'message-id' || k === 'content-length') continue;
-                  headers[k] = String(v);
+        return await new Promise<{ messages: MqMessage[]; truncated: boolean }>(
+          (resolve, reject) => {
+            // 统一结算：订阅失败 / 收满 / 超时三者互斥（stompit 在连接被 destroy 时
+            // 会给订阅回调传 err——此前只 log 不结束，用户会等满超时才得到空列表且无错误提示）
+            let settled = false;
+            // 静默窗口：消息少于 count 时，收到最后一条后窗口内无新消息即返回，
+            // 避免「队列只有几条消息却干等满 TAIL_TIMEOUT_MS」
+            let quietTimer: NodeJS.Timeout | null = null;
+            const finish = (done: () => void): void => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              if (quietTimer) clearTimeout(quietTimer);
+              sub.unsubscribe();
+              done();
+            };
+            const done = (): void => resolve({ messages, truncated: budget.truncated });
+            const armQuiet = (): void => {
+              if (quietTimer) clearTimeout(quietTimer);
+              quietTimer = setTimeout(() => finish(done), TAIL_QUIET_WINDOW_MS);
+            };
+            const sub = temp.subscribe(
+              { destination: dest, ack: 'client-individual' },
+              (err, message) => {
+                if (err) {
+                  console.error(`[mq:amq] tail 订阅失败（${dest}）：${err.message}`);
+                  finish(() => reject(new Error(`订阅失败：${err.message}`)));
+                  return;
                 }
-                // Artemis STOMP 消息带 timestamp header（毫秒），填充展示时间
-                let timestamp: number | undefined;
-                if (headers['timestamp'] !== undefined) {
-                  const ts = Number(headers['timestamp']);
-                  if (Number.isFinite(ts)) timestamp = ts;
-                }
-                messages.push({
-                  body,
-                  format: detectJsonFormat(body),
-                  headers: Object.keys(headers).length > 0 ? headers : undefined,
-                  timestamp
+                if (!message) return;
+                const chunks: Buffer[] = [];
+                message.on('data', (d: Buffer) => chunks.push(d));
+                message.on('end', () => {
+                  const body = Buffer.concat(chunks).toString('utf8');
+                  const headers: Record<string, string> = {};
+                  for (const [k, v] of Object.entries(message.headers ?? {})) {
+                    if (k === 'destination' || k === 'message-id' || k === 'content-length')
+                      continue;
+                    headers[k] = String(v);
+                  }
+                  // Artemis STOMP 消息带 timestamp header（毫秒），填充展示时间
+                  let timestamp: number | undefined;
+                  if (headers['timestamp'] !== undefined) {
+                    const ts = Number(headers['timestamp']);
+                    if (Number.isFinite(ts)) timestamp = ts;
+                  }
+                  const item: MqMessage = {
+                    body,
+                    format: detectJsonFormat(body),
+                    headers: Object.keys(headers).length > 0 ? headers : undefined,
+                    timestamp
+                  };
+                  if (!budget.push(item)) {
+                    finish(done);
+                    return;
+                  }
+                  messages.push(item);
+                  if (messages.length >= count) {
+                    finish(done);
+                  } else {
+                    armQuiet();
+                  }
                 });
-                if (messages.length >= count) {
-                  finish(() => resolve(messages));
-                } else {
-                  armQuiet();
-                }
-              });
-            }
-          );
-          // 超时兜底：无新消息时结束等待
-          const timer = setTimeout(() => {
-            finish(() => resolve(messages));
-          }, TAIL_TIMEOUT_MS);
-        });
+              }
+            );
+            // 超时兜底：无新消息时结束等待
+            const timer = setTimeout(() => {
+              finish(done);
+            }, TAIL_TIMEOUT_MS);
+          }
+        );
       } finally {
         // 断开临时连接：unacked 消息 requeue，消息保留在队列可反复预览
         await disconnectTemp(temp);
@@ -453,4 +467,5 @@ export async function connectActiveMq(
       }
     }
   };
+  return driver;
 }

@@ -169,6 +169,14 @@ async function main(): Promise<void> {
               result: runExec(db, msg.sql, msg.params)
             });
             return;
+          case 'transaction': {
+            // sql.js 的 db.export() 会关闭数据库并回滚活动事务，故事务控制单独成消息，
+            // 事务内只走 exec/query，直到 COMMIT 成功后由主线程发一次 persist 落盘
+            const sql = msg.op === 'begin' ? 'BEGIN' : msg.op === 'commit' ? 'COMMIT' : 'ROLLBACK';
+            db.run(sql);
+            send({ kind: 'reply', id: msg.id, ok: true });
+            return;
+          }
           case 'persist':
             await persistDatabase(db, filePath);
             send({ kind: 'reply', id: msg.id, ok: true });
@@ -181,18 +189,20 @@ async function main(): Promise<void> {
             send({ kind: 'reply', id: msg.id, ok: true, result: tables });
             return;
           }
-          case 'close':
-            // 关闭前将内存数据库写回文件，避免用户编辑后断开连接丢失未保存的修改。
-            // 落盘失败不阻断关闭（文件可能被外部删除/锁定），但要把原因报回去留痕——
-            // 静默吞掉 = 用户改动丢失无感知。
+          case 'close': {
+            // 关闭前将内存数据库写回文件；落盘失败不阻断关闭，但必须回传 ok:false 让主线程感知，
+            // 静默报 ok:true 等于把用户改动丢失伪装成成功
+            let failure: unknown;
             try {
               await persistDatabase(db, filePath);
             } catch (error) {
-              console.error(`[sqlite] 关闭前持久化失败（${filePath}）:`, messageOf(error));
+              failure = error;
             }
             db.close();
-            send({ kind: 'reply', id: msg.id, ok: true });
+            if (failure) send({ kind: 'reply', id: msg.id, ok: false, error: messageOf(failure) });
+            else send({ kind: 'reply', id: msg.id, ok: true });
             return;
+          }
         }
       } catch (error) {
         send({ kind: 'reply', id: msg.id, ok: false, error: messageOf(error) });

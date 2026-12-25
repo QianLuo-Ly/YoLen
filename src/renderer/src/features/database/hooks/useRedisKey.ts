@@ -39,6 +39,8 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  // 批量删除元素确认（与删除整个 Key 一致的危险操作确认）
+  const [confirmDeleteElementsOpen, setConfirmDeleteElementsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   // 请求代际号：effect 初始加载 / 手动 load() / 断线重载并发时，只接受最新代际响应（防旧响应覆盖新 TTL）
   const requestSeqRef = useRef(0);
@@ -262,8 +264,11 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
         deleted += 1;
       }
       setSelectedRows(new Set());
+      setConfirmDeleteElementsOpen(false);
       showNotice(`已删除 ${deleted} 个元素`);
     } catch (e) {
+      // 关闭确认弹窗，错误回到主视图错误区展示（弹窗会遮住它）
+      setConfirmDeleteElementsOpen(false);
       showError(messageOf(e));
     } finally {
       setBusy(false);
@@ -382,6 +387,7 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
     renameOpen,
     renameDraft,
     confirmDeleteOpen,
+    confirmDeleteElementsOpen,
     // 弹窗开关
     setNewKeyOpen,
     setAddElementOpen,
@@ -391,6 +397,7 @@ export function useRedisKey(connectionId: string, database: string, keyName: str
     setRenameOpen,
     setRenameDraft,
     setConfirmDeleteOpen,
+    setConfirmDeleteElementsOpen,
     // 操作
     reloadTree,
     load,

@@ -8,6 +8,7 @@ import {
   handleMqClosed,
   registerConnectionKind,
   unregisterConnectionKind,
+  withMqConnectTimeout,
   withMqTimeout,
   type MqDriver
 } from './util';
@@ -47,10 +48,14 @@ export async function buildDriver(
 
 export async function testMqConnection(cfg: MqConnectionConfig): Promise<MqConnectResult> {
   try {
-    // 连接建立（amqp/stompit connect 无默认超时，网络黑洞时可能永久挂起）与关闭都包超时兜底
-    const driver = await withMqTimeout(
+    // 连接建立（amqp/stompit connect 无默认超时，网络黑洞时可能永久挂起）与关闭都包超时兜底；
+    // 超时后迟到的 driver 必须就地关闭，否则 socket / 心跳定时器无人回收
+    const driver = await withMqConnectTimeout(
       () => buildDriver(cfg),
-      '连接测试超时：主机不可达或端口未开放'
+      '连接测试超时：主机不可达或端口未开放',
+      (late) => {
+        void withMqTimeout(() => late.close(), '关闭迟到连接超时').catch(() => undefined);
+      }
     );
     await withMqTimeout(() => driver.close(), '连接关闭超时');
     return { ok: true };
@@ -96,9 +101,16 @@ export async function connectMq(
         // 本次是新的建连意图：清掉历史断开意向（上一次建连期间断开失败遗留的登记）
         disconnectWhileMqConnecting.delete(cfg.id);
         await disconnectMq(cfg.id); // 已存在连接先断开（重新连接）
-        const driver = await withMqTimeout(
-          () => buildDriver(cfg, () => handleMqClosed(cfg.id, cfg.name)),
-          '连接超时：主机不可达或端口未开放'
+        const driver = await withMqConnectTimeout(
+          (signal) =>
+            buildDriver(cfg, () => {
+              // 建连已超时：迟到的连接从未入池，其关闭不得误删同 id 的新连接
+              if (!signal.aborted) handleMqClosed(cfg.id, cfg.name);
+            }),
+          '连接超时：主机不可达或端口未开放',
+          (late) => {
+            void withMqTimeout(() => late.close(), '关闭迟到连接超时').catch(() => undefined);
+          }
         );
         connections.set(cfg.id, driver);
         // 操作期错误映射依赖 kind：建连成功即登记（断开/断线/失败三处都有对应清理）

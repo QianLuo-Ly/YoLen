@@ -1,10 +1,5 @@
-import type {
-  ApiAuthType,
-  ApiBodyType,
-  ApiRequestData,
-  HttpMethod,
-  KeyValuePair
-} from '@shared/types';
+import type { ApiAuthType, ApiBodyType, ApiRequestData, HttpMethod } from '@shared/types';
+import { checkStringPairs, isPlainObject } from '../../validateCommon';
 
 /**
  * 职责：HTTP 请求发送前的参数校验（纯函数，无 electron 依赖，可单测）。
@@ -44,17 +39,88 @@ const AUTH_TYPE_SET = new Set<string>([
   'apikey'
 ] satisfies ApiAuthType[]);
 
-/** 键值对数组形状校验：数组 + 条数上限 + 每项 key/value 为有限长度字符串 */
+/** 认证子对象字段长度上限（与请求头 / 查询参数的键值上限一致） */
+const AUTH_FIELD_MAX = MAX_PAIR_VALUE_LEN;
+const AUTH_KEY_MAX = MAX_PAIR_KEY_LEN;
+/** apikey.addTo 白名单（单一事实源，与 shared/types 的 ApiAuth 对齐） */
+const APIKEY_ADD_TO_SET = new Set(['header', 'query']);
+
+/** 键值对数组形状校验：复用公共原语，保持模块内既有上限常量 */
 function checkPairs(value: unknown, field: string): string | null {
-  if (!Array.isArray(value)) return `${field}必须是数组`;
-  if (value.length > MAX_PAIRS) return `${field}数量不能超过 ${MAX_PAIRS} 条`;
-  for (const item of value) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return `${field}项格式不合法`;
-    const { key, value: v } = item as Partial<KeyValuePair>;
-    if (typeof key !== 'string' || key.length > MAX_PAIR_KEY_LEN) return `${field}的键不合法`;
-    if (typeof v !== 'string' || v.length > MAX_PAIR_VALUE_LEN) return `${field}的值不合法`;
+  return checkStringPairs(value, field, {
+    maxCount: MAX_PAIRS,
+    maxKeyLen: MAX_PAIR_KEY_LEN,
+    maxValueLen: MAX_PAIR_VALUE_LEN
+  });
+}
+
+/** 拒绝会破坏请求头 / 查询串的控制字符（CRLF 注入） */
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
   }
-  return null;
+  return false;
+}
+
+/**
+ * 认证子字段校验：类型 / 长度 / 结构 / addTo 白名单。
+ * 只按 auth.type 对应的子对象校验，避免显式认证注入未校验的头名或超长 token。
+ * @param auth 待校验认证配置（可为 undefined / null）
+ * @returns 错误信息字符串，合法返回 null
+ */
+export function checkAuthConfig(auth: unknown): string | null {
+  if (auth === undefined || auth === null) return null;
+  if (!isPlainObject(auth)) return '认证配置不合法';
+  if (typeof auth['type'] !== 'string' || !AUTH_TYPE_SET.has(auth['type'])) return '认证配置不合法';
+  const type = auth['type'] as ApiAuthType;
+  if (type === 'none') return null;
+  const expectedKey = type === 'basic' ? 'basic' : type === 'bearer' ? 'bearer' : 'apikey';
+  const sub = auth[expectedKey];
+  if (!isPlainObject(sub)) return '认证配置不合法';
+  switch (type) {
+    case 'basic': {
+      const { username, password } = sub as { username?: unknown; password?: unknown };
+      if (
+        typeof username !== 'string' ||
+        username.length > AUTH_FIELD_MAX ||
+        typeof password !== 'string' ||
+        password.length > AUTH_FIELD_MAX ||
+        hasControlChars(username)
+      ) {
+        return 'Basic 认证配置不合法';
+      }
+      return null;
+    }
+    case 'bearer': {
+      const { token } = sub as { token?: unknown };
+      if (typeof token !== 'string' || token.length > AUTH_FIELD_MAX || hasControlChars(token)) {
+        return 'Bearer 认证配置不合法';
+      }
+      return null;
+    }
+    case 'apikey': {
+      const { key, value, addTo } = sub as {
+        key?: unknown;
+        value?: unknown;
+        addTo?: unknown;
+      };
+      if (
+        typeof key !== 'string' ||
+        !key.trim() ||
+        key.length > AUTH_KEY_MAX ||
+        hasControlChars(key) ||
+        typeof value !== 'string' ||
+        value.length > AUTH_FIELD_MAX
+      ) {
+        return 'API Key 认证配置不合法';
+      }
+      if (!APIKEY_ADD_TO_SET.has(addTo as string)) return 'API Key 注入位置不合法';
+      return null;
+    }
+    default:
+      return null;
+  }
 }
 
 /**
@@ -82,11 +148,5 @@ export function checkApiRequest(data: unknown): string | null {
   if (body.content.length > MAX_REQUEST_BODY_LEN) {
     return `请求体过大（上限 ${MAX_REQUEST_BODY_LEN / 1024 / 1024}MB）`;
   }
-  if (req.auth !== undefined && req.auth !== null) {
-    if (typeof req.auth !== 'object' || Array.isArray(req.auth)) return '认证配置不合法';
-    if (typeof req.auth.type !== 'string' || !AUTH_TYPE_SET.has(req.auth.type)) {
-      return '认证配置不合法';
-    }
-  }
-  return null;
+  return checkAuthConfig(req.auth);
 }

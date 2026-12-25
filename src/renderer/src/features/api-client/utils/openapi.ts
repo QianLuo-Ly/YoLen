@@ -21,6 +21,8 @@ export const MAX_OPERATIONS = 500;
 export const MAX_REF_DEPTH = 12;
 /** 生成的请求名长度上限 */
 const MAX_NAME_LEN = 120;
+/** server 变量名长度上限（超长名字不参与字面量替换，防恶意文档放大替换开销） */
+const MAX_SERVER_VARIABLE_NAME = 128;
 
 /** 解析出的单个 operation（渲染层补 id/kind 后即为 ApiRequestItem） */
 export interface ParsedOperation {
@@ -340,11 +342,13 @@ function resolveBaseUrl(doc: Record<string, unknown>): string {
     const server = doc.servers[0];
     if (isObj(server) && typeof server.url === 'string') {
       let url = server.url;
-      // server 变量用默认值替换
+      // server 变量用默认值替换。变量名来自外部文档，插进 RegExp 会让 bad( 抛 SyntaxError、
+      // 恶意量词触发回溯；split/join 是纯字面量替换，默认值里的 $& 也不会被当替换模板解释
       if (isObj(server.variables)) {
         for (const [name, variable] of Object.entries(server.variables)) {
+          if (name.length > MAX_SERVER_VARIABLE_NAME) continue;
           const def = isObj(variable) ? (asString(variable.default) ?? '') : '';
-          url = url.replace(new RegExp(`\\{${name}\\}`, 'g'), def);
+          url = url.split(`{${name}}`).join(def);
         }
       }
       return url.replace(/\/+$/, '');

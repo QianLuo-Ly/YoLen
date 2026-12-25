@@ -19,6 +19,11 @@ const SECURE_KEYS: [string, string][] = [
   ['yolen.api.env', 'api.env']
 ];
 
+/** 敏感数据对应的主进程文件 key：磁盘写入由本模块独占（只写密文），通用双写不得碰这些键 */
+export const SECURE_FILE_KEYS: ReadonlySet<string> = new Set(
+  SECURE_KEYS.map(([, fileKey]) => fileKey)
+);
+
 /** 解密后缓存（key → 明文 JSON 字符串） */
 const cache = new Map<string, string>();
 

@@ -5,8 +5,9 @@ import { dirname, join } from 'path';
 import { loadSemver } from '../../semver';
 import { proxyFetch } from '../../proxy';
 import { messageOf } from '@shared/utils';
-import { downloadInstallerFile } from './updaterDownload';
+import { downloadInstallerFile, readLimitedBytes } from './updaterDownload';
 import { assertSafeRequestUrl } from '../security/trust';
+import { runQuitCleanups } from '../lifecycle';
 import { buildSignatureCheckScript } from './updaterSignature';
 import { buildSilentInstallArgs, SILENT_INSTALL_SPAWN_OPTIONS } from './updaterInstallArgs';
 import { buildUpdateOverlayArgs } from '../../updateOverlayArgs';
@@ -43,6 +44,8 @@ import {
 
 /** 检查超时：10 秒/来源（启动静默检查不阻塞、主通道失败自动切备用） */
 const CHECK_TIMEOUT_MS = 10_000;
+/** 版本清单大小上限：1MB（清单应为 KB 级，流式读取超限即拒，防恶意响应冻住主进程） */
+const MANIFEST_MAX_BYTES = 1024 * 1024;
 
 /** version.json 结构（字段容错：version 必填合法 semver，其余可选） */
 interface VersionManifest {
@@ -69,7 +72,13 @@ async function fetchManifestFrom(source: { name: string; url: string }): Promise
   if (!response.ok) {
     throw new Error(`版本服务器响应异常（HTTP ${response.status}）`);
   }
-  const manifest = (await response.json()) as VersionManifest;
+  const bytes = await readLimitedBytes(response.body, MANIFEST_MAX_BYTES, '版本清单');
+  let manifest: VersionManifest;
+  try {
+    manifest = JSON.parse(Buffer.from(bytes).toString('utf8')) as VersionManifest;
+  } catch {
+    throw new Error('版本清单不是合法 JSON');
+  }
   if (typeof manifest.version !== 'string' || !loadSemver().valid(manifest.version.trim())) {
     throw new Error('版本清单格式不正确（缺少合法的 version 字段）');
   }
@@ -271,10 +280,15 @@ export async function downloadUpdate(win: BrowserWindow): Promise<UpdateDownload
       percent: 100,
       path: targetPath
     });
+    // 同步置位安装互斥：launchSilentInstall 内验签是异步窗口，若此时释放 downloading，
+    // 第二次下载会删掉/覆盖正在验签的安装包。installing 覆盖验签 + 安装全过程。
+    installing = true;
     // 下载完成即自动静默安装并重启，无需用户点击（需求：下完直接装、直接重启）。
     // 不 await：让本 IPC 立即返回，进度事件 done → installing 的顺序不被打断；
     // 安装失败由其内部推送 install-error，应用不退出，用户可在「关于」页重试。
-    void launchSilentInstall(win, latestVersion);
+    void launchSilentInstall(win, latestVersion).catch((error) => {
+      console.error('[updater] 静默安装链路异常:', messageOf(error));
+    });
     return { ok: true };
   } catch (error) {
     const message = messageOf(error);
@@ -449,14 +463,16 @@ async function launchSilentInstall(
   // /D= 会把安装目录写错，且静默覆盖会破坏开发机文件。
   if (!app.isPackaged) {
     const error = '开发环境不执行自动安装（仅打包后生效）';
+    installing = false;
     // 手动触发「立即更新」时也要给出失败反馈，否则界面会卡在假的「安装中」
     emitProgress(win, { status: 'install-error', received: 0, total: 0, percent: 0, error });
     await discardInstaller();
     return { ok: false, error };
   }
-  if (installing) return { ok: true }; // 已有安装器在跑：幂等返回，不重复 spawn
-  if (!downloadedInstaller) return { ok: false, error: '尚未下载更新' };
-  installing = true;
+  if (!downloadedInstaller) {
+    installing = false;
+    return { ok: false, error: '尚未下载更新' };
+  }
   const installer = downloadedInstaller;
   try {
     // 独立信任锚：安装前 Authenticode 签名校验（无效签名拒绝，未签名 B 档放行）
@@ -498,10 +514,11 @@ async function launchSilentInstall(
     // 覆盖窗口必须在退出前拉起：主窗口关闭后它接替展示「正在安装更新」直到安装器退出。
     // 拿不到安装器 pid 时仍拉起（窗口走兜底时限自行收起），至少覆盖解压阶段。
     if (process.platform === 'win32') spawnUpdateOverlay(installerPid, version);
-    // 安装器已启动：短暂缓冲后退出应用（覆盖安装需要旧进程先退出）；
-    // --force-run 保证安装器装完自动拉起新版，即用户要的「安装并重启」。
-    // 1200ms 而非 800ms：给覆盖窗口（独立 Electron 进程）留出完成首帧的时间，避免中间露空窗。
-    setTimeout(() => app.quit(), 1200);
+    // 安装器已启动：先主动触发连接清理，再留出覆盖 lifecycle 最长 3s 清理窗口的缓冲后退出
+    // （覆盖安装需要旧进程先彻底释放运行中的 exe）；--force-run 保证装完自动拉起新版。
+    // 3500ms 同时给覆盖窗口（独立 Electron 进程）留出充足首帧时间，避免中间露空窗。
+    void runQuitCleanups();
+    setTimeout(() => app.quit(), 3_500);
     return { ok: true };
   } catch (e) {
     installing = false;

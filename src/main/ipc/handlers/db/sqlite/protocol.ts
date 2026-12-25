@@ -28,7 +28,9 @@ export type SqliteWorkerRequest =
   | { id: number; type: 'query'; sql: string; params: unknown[] }
   /** 写路径：run（不落盘，调用方随后单独发 persist） */
   | { id: number; type: 'exec'; sql: string; params: unknown[] }
-  /** 内存库导出并原子写回文件 */
+  /** 事务控制：BEGIN / COMMIT / ROLLBACK；事务内不调用 export，避免关闭活动事务 */
+  | { id: number; type: 'transaction'; op: 'begin' | 'commit' | 'rollback' }
+  /** 内存库导出并原子写回文件（不得在活动事务内调用） */
   | { id: number; type: 'persist' }
   /** 列出表/视图名 */
   | { id: number; type: 'listTables' }
@@ -48,6 +50,13 @@ export interface SqliteQueryResult {
 export interface SqliteExecResult {
   /** INSERT/UPDATE/DELETE 影响的行数（sql.js 的 run 不返回，须用 getRowsModified） */
   rowCount: number;
+}
+
+/** 导入事务句柄（与 DbImportTx 同形；协议层不依赖主进程 util） */
+export interface SqliteTransaction {
+  query: (sql: string, params?: unknown[]) => Promise<void>;
+  commit: () => Promise<void>;
+  rollback: () => Promise<void>;
 }
 
 /** worker → 主线程消息 */

@@ -397,6 +397,23 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
   }, [editing.pendingCount, handleRefresh]);
 
   /**
+   * 导入完成回调：表数据已变，按行号记账的待提交缓冲必然错位，必须作废后重新查询。
+   * 无待提交改动时仍走 refreshGuarded，与工具栏/F5 共用同一刷新守卫。
+   */
+  const handleImported = useCallback(() => {
+    if (editing.pendingCount > 0) {
+      editing.handleRollback();
+      showToast(
+        `导入已完成，${editing.pendingCount} 处未提交改动已作废（数据已变化，请重新编辑）`,
+        'error'
+      );
+      void handleRefresh();
+      return;
+    }
+    refreshGuarded();
+  }, [editing, handleRefresh, refreshGuarded]);
+
+  /**
    * F5 刷新（Navicat / DBeaver / DataGrip 一致的习惯键）：只重查本视图，不整窗重载。
    * 标签页保活时隐藏的视图也会收到 window 事件，故按可见性过滤。
    */
@@ -713,7 +730,7 @@ export function TableDataView({ connectionId, database, schema = '', table }: Pr
           schema={schema}
           table={table}
           kind={kind}
-          onImported={() => void handleRefresh()}
+          onImported={handleImported}
           onClose={() => setImportOpen(false)}
         />
       )}

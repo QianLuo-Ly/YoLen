@@ -62,7 +62,8 @@ export async function createMysqlConnection(config: DbConnectionConfig): Promise
     tlsFingerprint: tlsOptionsFingerprint(tlsOptions),
     close: () => conn.end(),
     ping: async () => {
-      await conn.query('SELECT 1');
+      // 与 query 相同的客户端超时机制，避免服务端无响应时永久挂起
+      await conn.query({ sql: 'SELECT 1', timeout: QUERY_TIMEOUT_MS });
     },
     query: async (sql, params) => {
       try {

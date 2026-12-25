@@ -174,11 +174,7 @@ export const databaseModule: ModuleMeta = {
       if (list.items === null) {
         // 连接正常但列表查询报错（如账号无 SHOW DATABASES 权限）：展示具体原因
         return [
-          hintItem(
-            `hint|${conn.id}`,
-            '数据库列表获取失败',
-            list.error ?? '请检查连接后重试'
-          )
+          hintItem(`hint|${conn.id}`, '数据库列表获取失败', list.error ?? '请检查连接后重试')
         ];
       }
       if (list.items.length === 0) {
@@ -313,10 +309,20 @@ export const databaseModule: ModuleMeta = {
           label: '删除连接',
           icon: <TrashIcon size={14} />,
           danger: true,
+          confirm: {
+            title: '删除连接',
+            message: `确定删除连接「${item.name}」？该连接配置将被移除，此操作不可撤销。`
+          },
           onSelect: () => {
-            // 先断开主进程真实连接（防泄漏，与 SSH 模块删除行为一致），再删配置
-            void window.yolen.disconnectDb(item.id);
-            deleteConnection(item.id);
+            // 断连成功后才删配置：断连失败时主进程仍持有活连接，删掉配置会让它无入口可关
+            void (async () => {
+              try {
+                await window.yolen.disconnectDb(item.id);
+                deleteConnection(item.id);
+              } catch (e) {
+                showToast(`断开连接失败：${messageOf(e)}，请重试删除`, 'error');
+              }
+            })();
           }
         }
       );

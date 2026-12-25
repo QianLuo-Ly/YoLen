@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { sql, MySQL, PostgreSQL, MSSQL, StandardSQL } from '@codemirror/lang-sql';
 import { keymap } from '@codemirror/view';
@@ -135,6 +135,8 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
   );
   /** 当前查看的结果标签（多语句结果用标签切换，不再竖直堆叠 N 个表格） */
   const [activeResult, setActiveResult] = useState(0);
+  /** 结果代际号：切库/切 schema/清空时递增，在途查询不得把旧上下文的结果回填 */
+  const runSeqRef = useRef(0);
 
   const conn = loadConnection(connectionId);
   const kind: DbKind | undefined = conn?.kind;
@@ -289,6 +291,13 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
     return { sql: `USE ${quoteIdent(kind, db)}` };
   }, [kind, dbSel, schemaSel, isRelational, consoleId, connectionId]);
 
+  /** 作废当前结果区（切库 / 切 schema / 清空）：同时让在途查询失去回填资格 */
+  const invalidateResults = useCallback(() => {
+    runSeqRef.current += 1;
+    setResults([]);
+    setError(null);
+  }, []);
+
   const run = async (textOverride?: string) => {
     if (loading) return;
     // 执行范围：显式传入（Ctrl+Enter 且编辑器有选区 → 只执行选中部分）优先，否则整段草稿
@@ -315,7 +324,13 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
     setError(null);
     try {
       // 同连接串行执行：会话上下文切换与语句在同一队列内原子生效，防多控制台互相覆盖
+      const seq = runSeqRef.current;
+      const isCurrentRun = () => seq === runSeqRef.current;
+      const reportError = (msg: string) => {
+        if (isCurrentRun()) setError(msg);
+      };
       await enqueueConnectionRun(connectionId, async () => {
+        if (!isCurrentRun()) return;
         const currentKind = kind;
         // ClickHouse：控制台持有稳定会话（USE 切库 + 后续语句在同一会话内生效）
         const sessionId =
@@ -332,11 +347,11 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
           try {
             const res = await ensureConnected(connectionId);
             if (!res.ok) {
-              setError(`连接失败：${res.error ?? '未知错误'}`);
+              reportError(`连接失败：${res.error ?? '未知错误'}`);
               return;
             }
           } catch (e) {
-            setError(`连接失败：${messageOf(e)}`);
+            reportError(`连接失败：${messageOf(e)}`);
             return;
           } finally {
             setConnecting(false);
@@ -355,7 +370,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
             });
             // 被用户中断时不算「切换失败」：本次执行已作废，不再重复报错
             if (!res.ok) {
-              if (!res.cancelled) setError(`切换数据库失败：${res.error ?? '未知错误'}`);
+              if (!res.cancelled) reportError(`切换数据库失败：${res.error ?? '未知错误'}`);
               return;
             }
             // 切换成功才记状态：失败时会话仍是旧 search_path，记了会漏掉后续重置
@@ -365,15 +380,15 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
               else pgSearchPathState.delete(key);
             }
           } catch (e) {
-            setError(`切换数据库失败：${messageOf(e)}`);
+            reportError(`切换数据库失败：${messageOf(e)}`);
             return;
           }
         }
 
         const next: ConsoleResult[] = [];
         for (const stmt of statements) {
-          // 用户已点中断：不再派发后续语句（正在执行的那条已由主进程中断）
-          if (consoleCancelFlags.get(consoleKey)) break;
+          // 用户已点中断或已切换上下文：不再派发后续语句（避免按旧库继续执行）
+          if (!isCurrentRun() || consoleCancelFlags.get(consoleKey)) break;
           try {
             // mssql：USE 与语句同一请求（T-SQL 批内生效），规避连接池换连接导致切库丢失
             const exec = isMssql && ctx.sql ? `${ctx.sql};\n${stmt}` : stmt;
@@ -394,6 +409,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
             next.push({ sql: stmt, result: null, error: messageOf(e) });
           }
         }
+        if (!isCurrentRun()) return; // 切库/切 schema/清空后，在途查询的旧结果不得回填
         setResults(next);
         // 默认停在第一条失败/中断上：语句多时用户最需要先看到错误，而不是第 1 条成功结果
         const firstProblem = next.findIndex((r) => r.error || r.cancelled);
@@ -437,8 +453,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
                 onChange={(e) => {
                   setDbSel(e.target.value);
                   setSchemaSel('');
-                  setResults([]);
-                  setError(null);
+                  invalidateResults();
                 }}
               >
                 <option value="">（默认库）</option>
@@ -458,8 +473,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
                 value={schemaSel}
                 onChange={(e) => {
                   setSchemaSel(e.target.value);
-                  setResults([]);
-                  setError(null);
+                  invalidateResults();
                 }}
               >
                 <option value="">（默认）</option>
@@ -509,8 +523,7 @@ export function SqlConsoleView({ connectionId, database, schema, consoleId, init
             disabled={!sqlDraft && results.length === 0}
             onClick={() => {
               setSqlDraft('');
-              setResults([]);
-              setError(null);
+              invalidateResults();
             }}
           />
         </ToolbarGroup>

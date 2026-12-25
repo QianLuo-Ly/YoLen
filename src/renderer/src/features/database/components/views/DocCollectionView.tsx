@@ -76,7 +76,16 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
     (offset: number) => window.yolen.queryDb(connectionId, dsl, queryContext, { offset }),
     [connectionId, dsl, queryContext]
   );
-  const { result, error, loading, reload, hasMore, loadMore, loadingMore } = useQueryView(fetcher);
+  const {
+    result,
+    error,
+    notice: queryNotice,
+    loading,
+    reload,
+    hasMore,
+    loadMore,
+    loadingMore
+  } = useQueryView(fetcher);
 
   // 连接状态感知：本连接重连成功后自动重新查询（detail 为变化的连接 id，只响应本连接）
   useEffect(() => {
@@ -280,6 +289,7 @@ export function DocCollectionView({ connectionId, kind, resource, database = '' 
         </div>
       </Toolbar>
       {error && <div className="db-error">{error}</div>}
+      {queryNotice && <div className="db-error ok">{queryNotice}</div>}
       {writeError && <div className="db-error">{writeError}</div>}
       {notice && <div className="db-error ok">{notice}</div>}
 

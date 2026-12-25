@@ -122,9 +122,17 @@ export function RequestEditor({ request }: Props) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const tabContentRef = useRef<HTMLDivElement | null>(null);
   const reqPanelHeightRef = useRef(reqPanelHeight);
+  /** 拖拽清理函数：拖拽中切换标签/卸载组件时由 effect 收尾，避免 window 监听与 body class 泄漏 */
+  const splitCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     reqPanelHeightRef.current = reqPanelHeight;
   }, [reqPanelHeight]);
+  useEffect(
+    () => () => {
+      splitCleanupRef.current?.();
+    },
+    []
+  );
 
   const startSplitResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -135,10 +143,9 @@ export function RequestEditor({ request }: Props) {
     const startH = reqPanelHeightRef.current;
     // 上限：容器剩余空间给响应区至少留 RESPONSE_MIN_VISIBLE；不小于当前高度，避免初始就被压回
     const contentTop = content.getBoundingClientRect().top - container.getBoundingClientRect().top;
-    const maxH = Math.max(
-      startH,
-      container.clientHeight - contentTop - RESPONSE_MIN_VISIBLE
-    );
+    const maxH = Math.max(startH, container.clientHeight - contentTop - RESPONSE_MIN_VISIBLE);
+    // 连续 mousedown（或上一次拖拽未松手）时先收尾，避免叠加多组监听
+    splitCleanupRef.current?.();
     document.body.classList.add('resizing-v');
     const onMove = (ev: MouseEvent) => {
       const next = clampReqPanelHeight(startH + (ev.clientY - startY), maxH);
@@ -146,13 +153,18 @@ export function RequestEditor({ request }: Props) {
       // 拖动期间只改 CSS 变量：逐帧 setState 会让整块编辑区重渲染（对齐 App 侧栏拖动做法）
       container.style.setProperty('--req-panel-h', `${next}px`);
     };
-    const onUp = () => {
+    const cleanup = () => {
       document.body.classList.remove('resizing-v');
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (splitCleanupRef.current === cleanup) splitCleanupRef.current = null;
+    };
+    const onUp = () => {
+      cleanup();
       // 松手才提交一次：同步到共享 store（其它已打开标签一起生效）并落盘
       setReqPanelHeight(reqPanelHeightRef.current);
     };
+    splitCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   };

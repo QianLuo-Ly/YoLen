@@ -1,4 +1,5 @@
 import type { MqDestination } from '@shared/types';
+import { destKey } from '../destKey';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ExchangeIcon, QueueIcon, RefreshIcon } from '@/components/icons';
 import { Toolbar, ToolbarButton, ToolbarGroup } from '@/components/ui/Toolbar';
@@ -20,11 +21,6 @@ interface Props {
   onSelectExchange: (name: string) => void;
   onTail: (name: string, type: string) => void;
   onDelete: (target: { type: 'queue' | 'exchange'; name: string }) => void;
-}
-
-/** 复合键辅助：目的地类型 + 名称（队列与交换机允许同名，仅用 name 会误判类型） */
-function destKey(d: { type: string; name: string }): string {
-  return `${d.type}:${d.name}`;
 }
 
 /**

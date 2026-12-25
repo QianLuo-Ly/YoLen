@@ -260,7 +260,7 @@ export async function writeStoreValue(key: string, value: unknown): Promise<void
   }
   // 大小限制：防异常数据撑爆 userData 磁盘
   const serialized = JSON.stringify(value);
-  if (serialized !== undefined && serialized.length > MAX_VALUE_BYTES) {
+  if (serialized !== undefined && Buffer.byteLength(serialized, 'utf8') > MAX_VALUE_BYTES) {
     throw new Error('存储值过大（超过 5MB），已拒绝写入');
   }
   await ensureMigrated();

@@ -218,6 +218,8 @@ export interface MqTailResult {
   ok: boolean;
   messages: MqMessage[];
   error?: string;
+  /** 消息体累计字节达到上限：结果已截断，UI 需提示而非当作完整结果 */
+  truncated?: boolean;
 }
 
 /** 发送消息的结果 */

@@ -1,6 +1,12 @@
 import type { DbConnectionConfig } from '@shared/types';
 import { quoteIdent } from '@shared/utils';
-import { loadDriver, resolvePassword, type ActiveConnection } from './util';
+import {
+  loadDriver,
+  QUERY_TIMEOUT_MS,
+  resolvePassword,
+  withTimeout,
+  type ActiveConnection
+} from './util';
 import { normalizeRows, QUERY_ROW_LIMIT } from './serialize';
 
 /**
@@ -29,11 +35,7 @@ interface DmResult {
 }
 
 interface DmConnection {
-  execute: (
-    sql: string,
-    binds?: unknown[],
-    options?: Record<string, unknown>
-  ) => Promise<DmResult>;
+  execute: (sql: string, binds?: unknown[], options?: Record<string, unknown>) => Promise<DmResult>;
   close: () => Promise<void>;
 }
 
@@ -56,7 +58,9 @@ interface DmDriver {
  * - DML / DDL：`{ rows: undefined, rowsAffected: n }` —— 没有任何结果集
  * - 一次下发多条语句：`{ implicitResults: [对象行[], ...], metaData: [[{name}], ...] }`，取最后一组
  */
-function pickResultSet(res: DmResult): { rows: Record<string, unknown>[]; fields: string[] } | null {
+function pickResultSet(
+  res: DmResult
+): { rows: Record<string, unknown>[]; fields: string[] } | null {
   let rows = res.rows;
   let meta = res.metaData;
   if (!Array.isArray(rows)) {
@@ -75,9 +79,7 @@ function pickResultSet(res: DmResult): { rows: Record<string, unknown>[]; fields
   return {
     rows: rows as Record<string, unknown>[],
     // 兜底：拿不到列名（多结果集越界等）时用行对象的键，别让表头整片空白
-    fields: fields.length
-      ? fields
-      : Object.keys((rows[0] as Record<string, unknown>) ?? {})
+    fields: fields.length ? fields : Object.keys((rows[0] as Record<string, unknown>) ?? {})
   };
 }
 
@@ -124,7 +126,8 @@ export async function createDmConnection(config: DbConnectionConfig): Promise<Ac
     database: defaultSchema || undefined,
     close: () => conn.close(),
     ping: async () => {
-      await conn.execute('SELECT 1 FROM dual');
+      // dmdb execute 无原生超时参数，与其余无超时驱动一致加 30s 竞态兜底
+      await withTimeout(conn.execute('SELECT 1 FROM dual'), QUERY_TIMEOUT_MS, '达梦活性探测');
     },
     query: async (sql, params) => {
       const res = await conn.execute(sql, (params ?? []) as unknown[], {

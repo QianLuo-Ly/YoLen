@@ -1,6 +1,6 @@
 import type { ModuleItem } from '@shared/types';
-import type { ContextMenuItem } from '@/features/types';
-import { onStoreSynced, persistLocal } from './persist';
+import type { ContextMenuItem } from '@/app/events';
+import { createPersistedListStore } from './persistedListStore';
 
 /**
  * 连接侧栏分组：db / mq / ssh 三个模块共用一套逻辑。
@@ -92,43 +92,21 @@ export function createConnectionGroupStore<T extends { id: string; groupId?: str
 ): ConnectionGroupStore<T> {
   const { storageKey, changeEvent, connections } = options;
 
-  // 内存缓存：侧栏每次渲染都会读分组，避免反复 localStorage + JSON.parse
-  let cache: ConnectionGroup[] | null = null;
-
-  const readAll = (): ConnectionGroup[] => {
-    if (cache) return cache;
-    cache = [];
-    try {
-      const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as unknown;
-        if (Array.isArray(parsed)) {
-          // 与 configTransfer 的 isConnectionGroup 同口径：缺 name 的脏条目会让侧栏出现无名行
-          cache = parsed.filter(
-            (g): g is ConnectionGroup =>
-              typeof g === 'object' &&
-              g !== null &&
-              typeof (g as ConnectionGroup).id === 'string' &&
-              typeof (g as ConnectionGroup).name === 'string'
-          );
-        }
-      }
-    } catch {
-      // 解析失败回退空列表（分组丢失不影响连接本身，最坏情况全归未分组）
+  const { readAll, persist } = createPersistedListStore<ConnectionGroup>({
+    storageKey,
+    changeEvent,
+    parse: (raw) => {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      // 与 configTransfer 的 isConnectionGroup 同口径：缺 name 的脏条目会让侧栏出现无名行
+      return parsed.filter(
+        (g): g is ConnectionGroup =>
+          typeof g === 'object' &&
+          g !== null &&
+          typeof (g as ConnectionGroup).id === 'string' &&
+          typeof (g as ConnectionGroup).name === 'string'
+      );
     }
-    return cache;
-  };
-
-  const persist = (groups: ConnectionGroup[]): void => {
-    cache = groups;
-    persistLocal(storageKey, JSON.stringify(groups));
-    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(changeEvent));
-  };
-
-  // 后台同步完成（首帧后从磁盘恢复）：失效缓存并广播，避免首次读到的空分组被永久缓存
-  onStoreSynced(() => {
-    cache = null;
-    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(changeEvent));
   });
 
   /** 改连接的 groupId（不改其它字段，groupId 置空时直接删除该字段保持配置干净） */

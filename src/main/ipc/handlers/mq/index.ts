@@ -25,6 +25,8 @@ import {
   listMqDrivers,
   withMqTimeout
 } from './util';
+import { checkStringMap, isPlainObject } from '../../validateCommon';
+import type { MqMessage } from '@shared/types';
 import { compactGroups } from './metrics';
 import { connectMq, disconnectMq, testMqConnection } from './service';
 import { validateBindingParams, validateDestName, validateExchangeType } from './rabbitAdmin';
@@ -49,12 +51,40 @@ function requireTrusted(event: IpcMainInvokeEvent): void {
   if (!isTrustedSender(event)) throw new Error('IPC 调用来源不可信');
 }
 
-/** headers 结构校验：须为字符串→字符串映射（值非字符串直接拒绝） */
-function checkHeaders(value: unknown): string | null {
+/**
+ * headers 结构校验：字符串→字符串映射 + 键数 / 键长 / 值长 / 序列化上限
+ * @param value 待校验 headers
+ * @returns 错误信息字符串，合法返回 null
+ */
+export function checkHeaders(value: unknown): string | null {
+  return checkStringMap(value, '自定义头', {
+    maxCount: 100,
+    maxKeyLen: 256,
+    maxValueLen: 16 * 1024,
+    maxSerializedBytes: 128 * 1024
+  });
+}
+
+/**
+ * 创建队列的 args 校验：键数 / 键长 / 标量值长度 / 序列化体积上限
+ * @param value 待校验队列参数
+ * @returns 错误信息字符串，合法返回 null
+ */
+export function checkQueueArgs(value: unknown): string | null {
   if (value === undefined || value === null) return null;
-  if (typeof value !== 'object' || Array.isArray(value)) return '自定义头不合法';
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof v !== 'string') return `自定义头 ${k} 的值类型不合法`;
+  if (!isPlainObject(value)) return '队列参数不合法';
+  const entries = Object.entries(value);
+  if (entries.length > 32) return '队列参数过多（上限 32 条）';
+  for (const [k, v] of entries) {
+    if (!k.trim() || k.length > 256) return '队列参数名不合法';
+    if (v !== null && typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') {
+      return `队列参数 ${k} 的值类型不合法`;
+    }
+    if (typeof v === 'string' && v.length > 4096) return `队列参数 ${k} 的值超长`;
+  }
+  const serialized = JSON.stringify(value);
+  if (serialized !== undefined && Buffer.byteLength(serialized, 'utf8') > 16 * 1024) {
+    return '队列参数序列化后过大（上限 16KB）';
   }
   return null;
 }
@@ -148,11 +178,25 @@ export function registerMqHandlers(): void {
       // count 边界钳制：负数/NaN/超大值会导致死循环或长时间等待（1~500）
       const safeCount = Math.min(Math.max(Math.floor(Number(count) || 1), 1), 500);
       try {
-        const messages = await withMqTimeout(
-          () => driver.tail(destination, safeCount, destType),
-          '拉取超时：连接可能已断开，请重新连接'
-        );
-        return { ok: true, messages };
+        let messages: MqMessage[];
+        let truncated = false;
+        if (driver.tailWithLimit) {
+          const res = await withMqTimeout(
+            () => driver.tailWithLimit!(destination, safeCount, destType),
+            '拉取超时：连接可能已断开，请重新连接'
+          );
+          messages = res.messages;
+          truncated = res.truncated;
+        } else {
+          messages = await withMqTimeout(
+            () => driver.tail(destination, safeCount, destType),
+            '拉取超时：连接可能已断开，请重新连接'
+          );
+        }
+        const result: MqTailResult = truncated
+          ? { ok: true, messages, truncated: true }
+          : { ok: true, messages };
+        return result;
       } catch (error) {
         return { ok: false, messages: [], error: friendlyMqOperateError(id, error) };
       }
@@ -361,7 +405,8 @@ export function registerMqHandlers(): void {
           ? '目的地类型不合法'
           : null) ??
         checkOptionalNumber(opts?.numPartitions, '分区数', 1, 500) ??
-        checkOptionalNumber(opts?.replicationFactor, '副本数', 1, 500);
+        checkOptionalNumber(opts?.replicationFactor, '副本数', 1, 500) ??
+        checkQueueArgs(opts?.args);
       if (err) return { ok: false, error: err };
       const driver = connections.get(id);
       if (!driver) return { ok: false, error: '连接未建立' };

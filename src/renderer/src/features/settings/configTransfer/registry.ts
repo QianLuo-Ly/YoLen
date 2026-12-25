@@ -7,6 +7,7 @@
  * 安全分层：连接类（db/mq/ssh/代理密码）是「字段级 enc: 密文」，换机器解不开但重填即可，
  *       按原样导出（secret: false）；api.* 是「整块 blob 加密」，换机器整块静默失效
  *       （解密失败被吞、表现为空列表），故受「包含凭据」开关门控（secret: true）。
+ * 导入侧：外部文件的明文凭据先经 encryptCredentials.ts 加密，不可用时整次拒绝。
  */
 
 import type {
@@ -61,6 +62,7 @@ import {
 import { persistLocal } from '@/utils/persist';
 import type { ConnectionGroup, GroupController } from '@/utils/connectionGroups';
 import { mergeEntries, mergeValue, type MergeHooks } from './merge';
+import { encryptImportCredentials } from './encryptCredentials';
 import {
   describeRejected,
   isApiCollection,
@@ -523,10 +525,28 @@ export function summarizeImport(
   return runImport(plan, strategy, true);
 }
 
-/** 应用导入：写回各模块 store（危险操作，调用方需先经用户确认） */
-export function applyImport(
+/**
+ * 应用导入：写回各模块 store（危险操作，调用方需先经用户确认）。
+ * 连接/代理凭据在写回前统一加密：外部文件里的明文密码不能经 persist 直接落盘；
+ * 安全存储不可用或加密失败时整次拒绝，不产生任何写盘副作用。
+ * @param plan 导入计划（不修改其内容）
+ * @param strategy 冲突策略
+ * @returns 导入统计；凭据加密不可用时 ok:false
+ */
+export async function applyImport(
   plan: ImportPlan,
   strategy: ConfigConflictStrategy
-): ConfigImportResult {
-  return runImport(plan, strategy, false);
+): Promise<ConfigImportResult> {
+  if (plan.error) return runImport(plan, strategy, false);
+  const prepared = await encryptImportCredentials(plan.data);
+  if (prepared.error) {
+    return {
+      ok: false,
+      error: prepared.error,
+      imported: {},
+      skipped: 0,
+      warnings: [...plan.warnings, ...prepared.warnings]
+    };
+  }
+  return runImport({ ...plan, data: prepared.data }, strategy, false);
 }

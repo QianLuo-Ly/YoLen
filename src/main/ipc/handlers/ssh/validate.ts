@@ -27,11 +27,38 @@ export function isValidConnId(connId: unknown): connId is string {
 }
 
 /**
- * 远程路径校验：字符串且长度受限。
- * 空串在列目录等场景按根目录处理（调用方决定是否放行），本函数只约束类型与长度。
+ * 远程路径校验：字符串、长度受限、无 NUL、`..` 段一律拒绝。
+ * 空串在列目录等场景按根目录处理（调用方决定是否放行）；`..` 段会让新建/重命名/读取
+ * 绕出当前目录，因此即使路径合法也不能含它们。
  */
 export function isValidRemotePath(path: unknown): path is string {
-  return typeof path === 'string' && path.length <= MAX_REMOTE_PATH_LEN;
+  if (typeof path !== 'string' || path.length > MAX_REMOTE_PATH_LEN) return false;
+  if (path.includes('\0')) return false;
+  return !path.split(/[/\\]/).includes('..');
+}
+
+/** 取远程路径最后一段名称；尾部分隔符按空名处理 */
+export function remoteNameOf(path: string): string {
+  if (path.endsWith('/') || path.endsWith('\\')) return '';
+  const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return path.slice(slash + 1);
+}
+
+/**
+ * 单个远程名称（目录名 / 新文件名）校验：拒绝空名、路径分隔符、`..`、`.` 与 NUL。
+ * 供新建目录与重命名在拼接完整路径前校验，避免名称本身携带穿越段。
+ */
+export function isValidRemoteName(name: unknown): name is string {
+  return (
+    typeof name === 'string' &&
+    name.length > 0 &&
+    name.length <= MAX_REMOTE_PATH_LEN &&
+    !name.includes('/') &&
+    !name.includes('\\') &&
+    !name.includes('\0') &&
+    name !== '.' &&
+    name !== '..'
+  );
 }
 
 /** SSH 端点（目标主机与跳板机共用同一套字段与约束） */
@@ -71,7 +98,8 @@ export function isValidEndpoint(endpoint: SshEndpoint | undefined | null): boole
  */
 export function isValidSshConfig(config: SshConnectionConfig): boolean {
   if (!config || typeof config !== 'object') return false;
-  if (!isStr(config.id, MAX_FIELD_LEN) || !isStr(config.name, MAX_FIELD_LEN)) return false;
+  if (!isValidConnId(config.id) || config.id.length > MAX_FIELD_LEN) return false;
+  if (!isStr(config.name, MAX_FIELD_LEN)) return false;
   if (!isValidEndpoint(config)) return false;
   const policy = config.hostKeyPolicy;
   if (policy !== undefined && policy !== null && !HOST_KEY_POLICIES.has(policy)) return false;

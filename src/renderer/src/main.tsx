@@ -79,7 +79,9 @@ void (async () => {
   requestAnimationFrame(() => {
     perfLog('first-frame');
     // 首帧后后台恢复其余持久化数据 + 预解密 API 敏感数据；完成后广播 STORE_SYNCED_EVENT，
-    // 各 store 失效内存缓存并刷新侧栏（主题等关键键已在首帧前同步，不涉及首帧路径）
+    // 各 store 失效内存缓存并刷新侧栏（主题等关键键已在首帧前同步，不涉及首帧路径）。
+    // 顺序不可颠倒：先由 syncRestFromDisk 把磁盘密文恢复到 localStorage，initSecureStore
+    // 才能解密入缓存 / 迁移旧明文；敏感键的磁盘写入由 secureStore 独占（见 persist.applySync）。
     setTimeout(() => {
       void (async () => {
         await syncRestFromDisk();

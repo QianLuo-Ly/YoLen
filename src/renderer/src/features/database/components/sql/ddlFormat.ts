@@ -10,16 +10,7 @@
  */
 
 export type SqlTokenKind =
-  | 'ws'
-  | 'comment'
-  | 'string'
-  | 'qident'
-  | 'number'
-  | 'keyword'
-  | 'type'
-  | 'word'
-  | 'punct'
-  | 'op';
+  'ws' | 'comment' | 'string' | 'qident' | 'number' | 'keyword' | 'type' | 'word' | 'punct' | 'op';
 
 export interface SqlToken {
   kind: SqlTokenKind;
@@ -29,55 +20,255 @@ export interface SqlToken {
 /** 语句关键字（大写比对；不在此表的普通标识符按 word 处理） */
 const SQL_KEYWORDS = new Set([
   // DDL 主干
-  'CREATE', 'OR', 'REPLACE', 'TABLE', 'TEMPORARY', 'TEMP', 'GLOBAL', 'LOCAL', 'UNLOGGED',
-  'EXTERNAL', 'TRANSIENT', 'IF', 'NOT', 'EXISTS', 'NULL', 'DEFAULT', 'PRIMARY', 'KEY',
-  'UNIQUE', 'CONSTRAINT', 'FOREIGN', 'REFERENCES', 'CHECK', 'INDEX', 'ON', 'DELETE', 'UPDATE',
-  'SET', 'NO', 'ACTION', 'CASCADE', 'RESTRICT', 'AUTO_INCREMENT', 'IDENTITY', 'CLUSTER',
-  'STORAGE', 'ENGINE', 'CHARSET', 'COLLATE', 'COMMENT', 'WITH', 'WITHOUT', 'ENCRYPTION',
+  'CREATE',
+  'OR',
+  'REPLACE',
+  'TABLE',
+  'TEMPORARY',
+  'TEMP',
+  'GLOBAL',
+  'LOCAL',
+  'UNLOGGED',
+  'EXTERNAL',
+  'TRANSIENT',
+  'IF',
+  'NOT',
+  'EXISTS',
+  'NULL',
+  'DEFAULT',
+  'PRIMARY',
+  'KEY',
+  'UNIQUE',
+  'CONSTRAINT',
+  'FOREIGN',
+  'REFERENCES',
+  'CHECK',
+  'INDEX',
+  'ON',
+  'DELETE',
+  'UPDATE',
+  'SET',
+  'NO',
+  'ACTION',
+  'CASCADE',
+  'RESTRICT',
+  'AUTO_INCREMENT',
+  'IDENTITY',
+  'CLUSTER',
+  'STORAGE',
+  'ENGINE',
+  'CHARSET',
+  'COLLATE',
+  'COMMENT',
+  'WITH',
+  'WITHOUT',
+  'ENCRYPTION',
   'COMPRESSION',
   // 查询 / 表达式（默认值、INDEX、CREATE TABLE AS SELECT 等场景）
-  'AS', 'SELECT', 'FROM', 'WHERE', 'VALUES', 'AND', 'IN', 'IS', 'LIKE', 'BETWEEN', 'ORDER',
-  'GROUP', 'BY', 'HAVING', 'LIMIT', 'OFFSET', 'UNION', 'ALL', 'ANY', 'SOME', 'DISTINCT',
-  'ASC', 'DESC', 'ALTER', 'ADD', 'DROP', 'COLUMN', 'MODIFY', 'CHANGE', 'RENAME', 'TO',
-  'USING', 'MATCH', 'FULL', 'PARTIAL', 'SIMPLE', 'CONTAINS',
-  'TRUE', 'FALSE', 'CURRENT_TIMESTAMP', 'CURRENT_DATE', 'CURRENT_TIME', 'LOCALTIMESTAMP',
-  'SYSDATE', 'SYSTIMESTAMP',
+  'AS',
+  'SELECT',
+  'FROM',
+  'WHERE',
+  'VALUES',
+  'AND',
+  'IN',
+  'IS',
+  'LIKE',
+  'BETWEEN',
+  'ORDER',
+  'GROUP',
+  'BY',
+  'HAVING',
+  'LIMIT',
+  'OFFSET',
+  'UNION',
+  'ALL',
+  'ANY',
+  'SOME',
+  'DISTINCT',
+  'ASC',
+  'DESC',
+  'ALTER',
+  'ADD',
+  'DROP',
+  'COLUMN',
+  'MODIFY',
+  'CHANGE',
+  'RENAME',
+  'TO',
+  'USING',
+  'MATCH',
+  'FULL',
+  'PARTIAL',
+  'SIMPLE',
+  'CONTAINS',
+  'TRUE',
+  'FALSE',
+  'CURRENT_TIMESTAMP',
+  'CURRENT_DATE',
+  'CURRENT_TIME',
+  'LOCALTIMESTAMP',
+  'SYSDATE',
+  'SYSTIMESTAMP',
   // 约束状态
-  'ENABLE', 'DISABLE', 'VALIDATE', 'NOVALIDATE', 'DEFERRABLE', 'INITIALLY', 'DEFERRED',
+  'ENABLE',
+  'DISABLE',
+  'VALIDATE',
+  'NOVALIDATE',
+  'DEFERRABLE',
+  'INITIALLY',
+  'DEFERRED',
   'IMMEDIATE',
   // 列属性 / 存储 / 分区
-  'GENERATED', 'ALWAYS', 'STORED', 'VIRTUAL', 'ROW', 'ROWID', 'OF', 'ONLY', 'NULLS', 'FIRST',
-  'LAST', 'PARTITION', 'PARTITIONS', 'SUBPARTITION', 'TABLESPACE', 'LOGGING', 'NOLOGGING',
-  'COMPRESS', 'NOCOMPRESS', 'PCTFREE', 'INITRANS', 'MAXTRANS', 'BUFFER_POOL',
-  'UNSIGNED', 'ZEROFILL',
+  'GENERATED',
+  'ALWAYS',
+  'STORED',
+  'VIRTUAL',
+  'ROW',
+  'ROWID',
+  'OF',
+  'ONLY',
+  'NULLS',
+  'FIRST',
+  'LAST',
+  'PARTITION',
+  'PARTITIONS',
+  'SUBPARTITION',
+  'TABLESPACE',
+  'LOGGING',
+  'NOLOGGING',
+  'COMPRESS',
+  'NOCOMPRESS',
+  'PCTFREE',
+  'INITRANS',
+  'MAXTRANS',
+  'BUFFER_POOL',
+  'UNSIGNED',
+  'ZEROFILL',
   // 序列 / 其他对象
-  'START', 'INCREMENT', 'MINVALUE', 'MAXVALUE', 'CACHE', 'CYCLE', 'NOCACHE', 'NOCYCLE',
-  'SEQUENCE', 'VIEW', 'TRIGGER', 'FUNCTION', 'PROCEDURE', 'OWNER',
+  'START',
+  'INCREMENT',
+  'MINVALUE',
+  'MAXVALUE',
+  'CACHE',
+  'CYCLE',
+  'NOCACHE',
+  'NOCYCLE',
+  'SEQUENCE',
+  'VIEW',
+  'TRIGGER',
+  'FUNCTION',
+  'PROCEDURE',
+  'OWNER',
   // 表选项
-  'ROW_FORMAT', 'KEY_BLOCK_SIZE', 'MAX', 'MIN', 'AVG_ROW_LENGTH', 'ONLINE', 'OFFLINE',
-  'VISIBLE', 'INVISIBLE', 'INCLUDE'
+  'ROW_FORMAT',
+  'KEY_BLOCK_SIZE',
+  'MAX',
+  'MIN',
+  'AVG_ROW_LENGTH',
+  'ONLINE',
+  'OFFLINE',
+  'VISIBLE',
+  'INVISIBLE',
+  'INCLUDE'
 ]);
 
 /** 列类型（着色为类型色；仅对未加引号的单词做判定） */
 const SQL_TYPES = new Set([
-  'BIGINT', 'INT', 'INTEGER', 'SMALLINT', 'TINYINT', 'MEDIUMINT', 'INT2', 'INT4', 'INT8',
-  'SMALLSERIAL', 'SERIAL', 'BIGSERIAL',
-  'DECIMAL', 'NUMERIC', 'NUMBER', 'FLOAT', 'FLOAT4', 'FLOAT8', 'DOUBLE', 'REAL', 'MONEY',
+  'BIGINT',
+  'INT',
+  'INTEGER',
+  'SMALLINT',
+  'TINYINT',
+  'MEDIUMINT',
+  'INT2',
+  'INT4',
+  'INT8',
+  'SMALLSERIAL',
+  'SERIAL',
+  'BIGSERIAL',
+  'DECIMAL',
+  'NUMERIC',
+  'NUMBER',
+  'FLOAT',
+  'FLOAT4',
+  'FLOAT8',
+  'DOUBLE',
+  'REAL',
+  'MONEY',
   'SMALLMONEY',
-  'CHAR', 'NCHAR', 'CHARACTER', 'VARCHAR', 'VARCHAR2', 'NVARCHAR', 'NVARCHAR2', 'TEXT',
-  'TINYTEXT', 'MEDIUMTEXT', 'LONGTEXT', 'NTEXT', 'CLOB', 'NCLOB', 'BLOB', 'TINYBLOB',
-  'MEDIUMBLOB', 'LONGBLOB', 'BYTEA', 'BINARY', 'VARBINARY', 'RAW', 'LONG', 'IMAGE',
-  'DATE', 'DATETIME', 'DATETIME2', 'SMALLDATETIME', 'TIME', 'TIMESTAMP', 'TIMESTAMPTZ',
-  'TIMETZ', 'YEAR', 'INTERVAL',
-  'BOOLEAN', 'BOOL', 'BIT', 'VARBIT', 'UUID', 'UNIQUEIDENTIFIER', 'JSON', 'JSONB', 'XML',
-  'SQL_VARIANT', 'ENUM', 'GEOMETRY', 'GEOGRAPHY', 'POINT', 'LINESTRING', 'POLYGON',
-  'MULTIPOINT', 'MULTILINESTRING', 'MULTIPOLYGON', 'GEOMETRYCOLLECTION', 'INET', 'CIDR',
-  'MACADDR', 'VARYING', 'PRECISION'
+  'CHAR',
+  'NCHAR',
+  'CHARACTER',
+  'VARCHAR',
+  'VARCHAR2',
+  'NVARCHAR',
+  'NVARCHAR2',
+  'TEXT',
+  'TINYTEXT',
+  'MEDIUMTEXT',
+  'LONGTEXT',
+  'NTEXT',
+  'CLOB',
+  'NCLOB',
+  'BLOB',
+  'TINYBLOB',
+  'MEDIUMBLOB',
+  'LONGBLOB',
+  'BYTEA',
+  'BINARY',
+  'VARBINARY',
+  'RAW',
+  'LONG',
+  'IMAGE',
+  'DATE',
+  'DATETIME',
+  'DATETIME2',
+  'SMALLDATETIME',
+  'TIME',
+  'TIMESTAMP',
+  'TIMESTAMPTZ',
+  'TIMETZ',
+  'YEAR',
+  'INTERVAL',
+  'BOOLEAN',
+  'BOOL',
+  'BIT',
+  'VARBIT',
+  'UUID',
+  'UNIQUEIDENTIFIER',
+  'JSON',
+  'JSONB',
+  'XML',
+  'SQL_VARIANT',
+  'ENUM',
+  'GEOMETRY',
+  'GEOGRAPHY',
+  'POINT',
+  'LINESTRING',
+  'POLYGON',
+  'MULTIPOINT',
+  'MULTILINESTRING',
+  'MULTIPOLYGON',
+  'GEOMETRYCOLLECTION',
+  'INET',
+  'CIDR',
+  'MACADDR',
+  'VARYING',
+  'PRECISION'
 ]);
 
 /** CREATE 与 TABLE 之间允许出现的修饰词 */
 const CREATE_MODIFIERS = new Set([
-  'OR', 'REPLACE', 'TEMPORARY', 'TEMP', 'GLOBAL', 'LOCAL', 'UNLOGGED', 'EXTERNAL', 'TRANSIENT'
+  'OR',
+  'REPLACE',
+  'TEMPORARY',
+  'TEMP',
+  'GLOBAL',
+  'LOCAL',
+  'UNLOGGED',
+  'EXTERNAL',
+  'TRANSIENT'
 ]);
 
 /** 多字符运算符（先于单字符匹配；`->>` 在 `->` 之前） */
@@ -95,7 +286,13 @@ function isDigit(ch: string | undefined): boolean {
 
 /** 标识符首字符：ASCII 字母 / 下划线 / 非 ASCII（含中文表名、带重音的拉丁字母） */
 function isWordStart(ch: string): boolean {
-  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_' || ch === '$' || ch >= '\u0080';
+  return (
+    (ch >= 'A' && ch <= 'Z') ||
+    (ch >= 'a' && ch <= 'z') ||
+    ch === '_' ||
+    ch === '$' ||
+    ch >= '\u0080'
+  );
 }
 
 function isWordPart(ch: string): boolean {
@@ -210,7 +407,10 @@ export function tokenizeSql(sql: string): SqlToken[] {
         j++;
         while (j < n && isDigit(sql[j])) j++;
       }
-      if ((sql[j] === 'e' || sql[j] === 'E') && (isDigit(sql[j + 1]) || ((sql[j + 1] === '+' || sql[j + 1] === '-') && isDigit(sql[j + 2])))) {
+      if (
+        (sql[j] === 'e' || sql[j] === 'E') &&
+        (isDigit(sql[j + 1]) || ((sql[j + 1] === '+' || sql[j + 1] === '-') && isDigit(sql[j + 2])))
+      ) {
         j += 2;
         while (j < n && isDigit(sql[j])) j++;
       }
@@ -312,7 +512,11 @@ function tryFormatCreateTable(sig: SqlToken[]): string | null {
       const u = t.text.toUpperCase();
       if (u === 'IF' || u === 'NOT' || u === 'EXISTS') continue;
       if (
-        u === 'AS' || u === 'WITH' || u === 'USING' || u === 'LIKE' || u === 'SELECT' ||
+        u === 'AS' ||
+        u === 'WITH' ||
+        u === 'USING' ||
+        u === 'LIKE' ||
+        u === 'SELECT' ||
         u === 'PARTITION'
       ) {
         return null;

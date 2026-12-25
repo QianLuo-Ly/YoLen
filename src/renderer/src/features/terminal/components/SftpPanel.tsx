@@ -18,6 +18,7 @@ import { Toolbar, ToolbarButton, ToolbarSep } from '@/components/ui/Toolbar';
 import { formatSize, formatDateTime } from '@/utils/format';
 import { subscribeSshEvent } from '@/utils/sshEventBus';
 import { showToast } from '@/utils/toast';
+import { selectDraggedFiles } from './sftpDrop';
 
 interface Props {
   connId: string;
@@ -66,6 +67,8 @@ export function SftpPanel({ connId }: Props) {
   const [editorPath, setEditorPath] = useState('');
   const [editorContent, setEditorContent] = useState('');
   const [editorLoading, setEditorLoading] = useState(false);
+  /** 文本读取代际：A 大文件晚于 B 返回时，不能用 A 的内容配上 B 的标题与保存目标 */
+  const readSeqRef = useRef(0);
   // 拖拽上传高亮
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -274,33 +277,43 @@ export function SftpPanel({ connId }: Props) {
     }, `已重命名为 ${trimmed}`);
   };
 
-  /** 打开文本编辑器 */
+  /** 关闭编辑器并作废旧读取，迟到响应不得回填到已关闭或已切换的编辑器 */
+  const closeEditor = () => {
+    readSeqRef.current += 1;
+    setEditorOpen(false);
+    setEditorLoading(false);
+  };
+
+  /** 打开文本编辑器（只接受最后一次读取的结果） */
   const openEditor = async (item: SftpItem) => {
+    const seq = ++readSeqRef.current;
     setEditorLoading(true);
     setEditorPath(item.path);
     setEditorContent('');
     setEditorOpen(true);
     try {
       const res = await window.yolen.sftpReadText(connId, item.path);
+      if (seq !== readSeqRef.current) return;
       if (!res.ok) throw new Error(res.error ?? '读取失败');
       setEditorContent(res.data ?? '');
     } catch (e) {
+      if (seq !== readSeqRef.current) return;
       showToast(messageOf(e), 'error');
-      setEditorOpen(false);
+      closeEditor();
     } finally {
-      setEditorLoading(false);
+      if (seq === readSeqRef.current) setEditorLoading(false);
     }
   };
 
-  /** 保存编辑内容 */
+  /** 保存编辑内容（读取期间不接受保存，避免把空内容写回远端） */
   const saveEditor = async () => {
-    if (!editorPath) return;
+    if (!editorPath || editorLoading) return;
     const saved = await run(async () => {
       const res = await window.yolen.sftpWriteText(connId, editorPath, editorContent);
       if (!res.ok) throw new Error(res.error ?? '保存失败');
     }, '文件已保存');
     // 保存失败时保留弹窗：关掉之后已编辑的内容无从恢复（重开编辑器会重新读远端文件）
-    if (saved) setEditorOpen(false);
+    if (saved) closeEditor();
   };
 
   const enterDir = (item: SftpItem) => {
@@ -336,9 +349,12 @@ export function SftpPanel({ connId }: Props) {
     if (busy) return;
     const files = Array.from(e.dataTransfer.files);
     if (files.length === 0) return;
-    // 目录条目（size=0 且 type=''）无法经 SFTP fastPut 直传，先启发式排除（目录 File 也会进 drop 列表）
-    const fileEntries = files.filter((f) => !(f.size === 0 && f.type === ''));
-    const skippedDirs = files.length - fileEntries.length;
+    // 目录条目无法经 SFTP fastPut 直传；只跳过 webkitGetAsEntry() 明确标为目录的项，
+    // 不能用 size/type 启发式（0 字节无类型的合法空文件会被误丢）
+    const { fileEntries, skippedDirs } = selectDraggedFiles(
+      files,
+      Array.from(e.dataTransfer.items ?? [])
+    );
     const paths = fileEntries
       .map((f) => window.yolen.getPathForFile(f))
       .filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
@@ -559,7 +575,7 @@ export function SftpPanel({ connId }: Props) {
         <FormModal
           title={`编辑 - ${editorPath.split('/').pop()}`}
           width={800}
-          onClose={() => setEditorOpen(false)}
+          onClose={closeEditor}
           onSubmit={() => void saveEditor()}
           submitLabel="保存"
           confirmVariant="save"

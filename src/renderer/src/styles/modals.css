@@ -521,12 +521,6 @@
   }
 }
 
-.update-wait-meta {
-  font-size: 11px;
-  color: var(--fg-dim);
-  font-variant-numeric: tabular-nums;
-}
-
 .update-wait-note {
   margin-top: 12px;
   font-size: 11px;

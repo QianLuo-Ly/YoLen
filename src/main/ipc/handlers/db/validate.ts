@@ -84,8 +84,8 @@ export function checkConnectConfig(config: unknown): string | null {
   // 结构：id 必填
   const idError = checkId(c['id']);
   if (idError) return idError;
-  // 白名单：kind 必须是已登记驱动类型
-  if (typeof c['kind'] !== 'string' || !(c['kind'] in DB_DRIVERS)) {
+  // 白名单：Object.hasOwn 防止 toString 等原型链属性通过
+  if (typeof c['kind'] !== 'string' || !Object.hasOwn(DB_DRIVERS, c['kind'])) {
     return `不支持的数据库类型：${String(c['kind'])}`;
   }
   const meta = dbKindMeta(c['kind'] as DbKind);

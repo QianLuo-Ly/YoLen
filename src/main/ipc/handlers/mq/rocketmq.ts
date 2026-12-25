@@ -5,7 +5,13 @@ import {
   type MqMessage
 } from '@shared/types';
 import { detectJsonFormat } from '@shared/utils';
-import { loadMqDriver, resolveSecret, safeString, type MqDriver } from './util';
+import {
+  createTailByteBudget,
+  loadMqDriver,
+  resolveSecret,
+  safeString,
+  type MqDriver
+} from './util';
 
 // ── RocketMQ（rocketmq-client-nodejs，gRPC 协议，仅支持 5.x proxy） ──────────
 
@@ -156,7 +162,7 @@ export async function connectRocketMq(cfg: MqConnectionConfig): Promise<MqDriver
     if (!routeResolved) prober.topics.delete(ROCKETMQ_PROBE_TOPIC);
   }
 
-  return {
+  const driver: MqDriver = {
     async close() {
       await producer.shutdown();
     },
@@ -180,6 +186,9 @@ export async function connectRocketMq(cfg: MqConnectionConfig): Promise<MqDriver
      * 预览语义下可接受（与 ActiveMQ 订阅式拉取同定位）。
      */
     async tail(destination, count) {
+      return (await driver.tailWithLimit?.(destination, count))?.messages ?? [];
+    },
+    async tailWithLimit(destination, count) {
       const consumer = new SimpleConsumer({
         ...baseOptions,
         consumerGroup: cfg.consumerGroup?.trim() || ROCKETMQ_DEFAULT_CONSUMER_GROUP,
@@ -192,7 +201,14 @@ export async function connectRocketMq(cfg: MqConnectionConfig): Promise<MqDriver
         const views = await consumer.receive(count);
         // 拉完即 ack：避免消息在预览组内反复投递累计重试次数（未 ack 消息会走重试/DLQ 通道）
         await Promise.allSettled(views.map((v) => consumer.ack(v)));
-        return views.map(messageViewToMqMessage);
+        const budget = createTailByteBudget();
+        const messages: MqMessage[] = [];
+        for (const view of views) {
+          const item = messageViewToMqMessage(view);
+          if (!budget.push(item)) break;
+          messages.push(item);
+        }
+        return { messages, truncated: budget.truncated };
       } finally {
         // 断开临时消费者：清理遥测会话与定时器（close 失败不掩盖主流程错误）
         try {
@@ -221,4 +237,5 @@ export async function connectRocketMq(cfg: MqConnectionConfig): Promise<MqDriver
     }
     // createQueue / deleteQueue：gRPC 客户端无管理 RPC，handler 层统一提示不支持
   };
+  return driver;
 }

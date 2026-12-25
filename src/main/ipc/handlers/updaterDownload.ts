@@ -77,6 +77,42 @@ export interface DownloadInstallerOptions {
   tuning?: Partial<DownloadTuning>;
 }
 
+/** 安装包总长硬上限：1GB（正常安装包 ~100MB；防止无上限 Content-Range total 构造巨量区间数组冻住主进程） */
+export const MAX_DOWNLOAD_TOTAL_BYTES = 1024 * 1024 * 1024;
+
+/**
+ * 流式读取响应体并设置累计字节上限；超限即取消读取并抛错。
+ * @param body 响应体字节流（可为空）
+ * @param maxBytes 允许的最大累计字节数
+ * @param label 超限错误里的资源名称
+ * @returns 读取到的字节；超过上限抛 Error
+ */
+export async function readLimitedBytes(
+  body: ReadableStream<Uint8Array> | null,
+  maxBytes: number,
+  label = '响应体'
+): Promise<Uint8Array> {
+  if (!body) return new Uint8Array(0);
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`${label}超过 ${Math.round(maxBytes / 1024 / 1024)}MB 上限，已拒绝`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks);
+}
+
 /** Content-Range 解析结果（如 `bytes 0-2097151/97292281`） */
 export interface ContentRange {
   start: number;
@@ -84,7 +120,7 @@ export interface ContentRange {
   total: number;
 }
 
-/** 解析 Content-Range；格式不符 / 区间非法 / 总长未知时返回 null */
+/** 解析 Content-Range；格式不符 / 区间非法 / 总长未知或超上限时返回 null */
 export function parseContentRange(header: string | null | undefined): ContentRange | null {
   if (!header) return null;
   const match = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(header.trim());
@@ -93,7 +129,7 @@ export function parseContentRange(header: string | null | undefined): ContentRan
   const end = Number(match[2]);
   const total = Number(match[3]);
   if (![start, end, total].every((n) => Number.isSafeInteger(n))) return null;
-  if (total <= 0 || start > end || end >= total) return null;
+  if (total <= 0 || total > MAX_DOWNLOAD_TOTAL_BYTES || start > end || end >= total) return null;
   return { start, end, total };
 }
 
@@ -103,9 +139,9 @@ export interface ByteRange {
   end: number;
 }
 
-/** 把 [0, total) 切成不超过 chunkSize 的闭区间列表；total 非法返回空数组 */
+/** 把 [0, total) 切成不超过 chunkSize 的闭区间列表；total 非法或超上限返回空数组 */
 export function planByteRanges(total: number, chunkSize: number): ByteRange[] {
-  if (!Number.isSafeInteger(total) || total <= 0) return [];
+  if (!Number.isSafeInteger(total) || total <= 0 || total > MAX_DOWNLOAD_TOTAL_BYTES) return [];
   if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) {
     throw new Error('chunkSize 必须为正整数');
   }
@@ -464,13 +500,20 @@ async function downloadSingleStream(
     throw new Error(`下载失败：HTTP ${response.status}`);
   }
   const declared = Number(response.headers.get('content-length') ?? 0);
-  const total = Number.isSafeInteger(declared) && declared > 0 ? declared : 0;
+  const total =
+    Number.isSafeInteger(declared) && declared > 0 && declared <= MAX_DOWNLOAD_TOTAL_BYTES
+      ? declared
+      : 0;
   session.setTotal(total);
   const reader = response.body.getReader();
   let position = 0;
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
+    if (position + value.length > MAX_DOWNLOAD_TOTAL_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error('下载内容超过 1GB 上限，已拒绝');
+    }
     await writeAll(file, value, position);
     position += value.length;
     session.noteReceived(value.length);

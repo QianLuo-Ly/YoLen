@@ -21,7 +21,10 @@ import {
   disconnect,
   disconnectWhileConnecting,
   broadcastConnectedIds,
-  dbTlsFingerprint
+  credentialFingerprintOf,
+  dbTlsFingerprint,
+  QUERY_TIMEOUT_MS,
+  withTimeout
 } from './util';
 import { friendlyDbError } from './errors';
 import { createConnection } from './conn';
@@ -46,14 +49,18 @@ const DECRYPT_ALLOWED_KEYS = new Set([
 export function registerDatabaseHandlers(): void {
   // —— 驱动管理 ——
   ipcMain.handle(IpcChannels.DB_ENSURE_DRIVER, async (_event, kind: DbKind) => {
-    // 白名单校验：未知 kind 直接拒绝（含非字符串，避免 ensureDriver(undefined) 抛 TypeError）
-    if (typeof kind !== 'string' || !(kind in DB_DRIVERS)) {
+    // 白名单校验：Object.hasOwn 避免 toString 等原型链属性命中（含非字符串）
+    if (typeof kind !== 'string' || !Object.hasOwn(DB_DRIVERS, kind)) {
       return { ok: false, error: `不支持的驱动类型: ${String(kind)}` };
     }
-    const res = await ensureDriver(DB_DRIVERS[kind]);
-    // 重新下载后使已缓存的旧驱动模块失效（升级后加载新版本）
-    if (res.ok) clearDriverCache();
-    return res;
+    try {
+      const res = await ensureDriver(DB_DRIVERS[kind]);
+      // 重新下载后使已缓存的旧驱动模块失效（升级后加载新版本）
+      if (res.ok) clearDriverCache();
+      return res;
+    } catch (error) {
+      return { ok: false, error: friendlyDbError(error, kind) };
+    }
   });
 
   ipcMain.handle(IpcChannels.DB_LIST_DRIVERS, (): DbKind[] => {
@@ -126,7 +133,15 @@ export function registerDatabaseHandlers(): void {
               ? existing.host === (isAbsolute(sqlitePath) ? sqlitePath : resolve(sqlitePath))
               : existing.host === config.host
             : existing.host === config.host;
+        // 解密失败（系统密钥变更等）时得空串，强制判定为不一致 → 走重建并暴露真实原因
+        let credentialFingerprint = '';
+        try {
+          credentialFingerprint = credentialFingerprintOf(config);
+        } catch {
+          // 保持空串：解密失败本身已由上面的注释说明，无需再次赋值
+        }
         const same =
+          Boolean(credentialFingerprint) &&
           existing.kind === config.kind &&
           hostMatch &&
           existing.port === config.port &&
@@ -137,6 +152,8 @@ export function registerDatabaseHandlers(): void {
           (existing.ssl ?? false) === Boolean(config.ssl) &&
           // TLS 校验策略/证书链同样是连接级配置：变更后必须重建，否则旧连接继续按旧策略工作
           (existing.tlsFingerprint ?? '') === dbTlsFingerprint(config) &&
+          // 凭据（密码 / token / mTLS 私钥）变更必须重建，否则改密后旧连接仍可用
+          existing.credentialFingerprint === credentialFingerprint &&
           // PG 连接绑定单一数据库、Oracle 绑定 service name：变更后必须重建
           // （MSSQL 连接池固定 master；ClickHouse 连接无库绑定，无此约束）
           // databases 允许缺省/空数组（见 validate.ts 的 checkConnectConfig）：此时无法判定绑定库，
@@ -147,7 +164,10 @@ export function registerDatabaseHandlers(): void {
           // 缓存命中不代表连接真的活着（服务端关闭/网络断开后条目仍在池中）：
           // 活性探测失败 → 断开旧连接走新建流程，杜绝“假成功”
           try {
-            await existing.ping?.();
+            // 探测统一加超时竞态兜底：驱动 ping 卡死时不得让 DB_CONNECT 永久挂起
+            if (existing.ping) {
+              await withTimeout(existing.ping(), QUERY_TIMEOUT_MS, '连接活性探测');
+            }
             // 归属改记为本次发起方：同一 id 被别的窗口复用时，回收要跟着新的持有者走
             bindConnectionOwner(config.id, owner);
             return { ok: true };

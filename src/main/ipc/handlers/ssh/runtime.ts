@@ -137,12 +137,12 @@ export function forgetProgressStamp(connId: string): void {
 
 /** 向发起窗口推送 SSH 会话事件 */
 export function emit(
-  target: WebContents,
+  target: WebContents | undefined,
   connId: string,
   type: SshEvent['type'],
   data?: string
 ): void {
-  if (target.isDestroyed()) return;
+  if (!target || target.isDestroyed()) return;
   target.send(IpcChannels.SSH_EVENT, { connId, type, data, time: Date.now() } satisfies SshEvent);
 }
 

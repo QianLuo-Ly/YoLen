@@ -133,6 +133,20 @@ export function saveRequest(request: ApiRequestItem): void {
 }
 
 /**
+ * 局部更新：以 store 中的最新值为基准合并 patch 后再写，多个字段各自的防抖定时器
+ * 不会用渲染时的陈旧快照互相覆盖。
+ * @param id 请求 id（不存在时不写入，id 不被 patch 覆盖）
+ * @param patch 待合并的字段（浅合并）
+ * @returns 是否更新了已存在的请求
+ */
+export function updateRequest(id: string, patch: Partial<ApiRequestItem>): boolean {
+  const current = loadRequest(id);
+  if (!current) return false;
+  saveRequest({ ...current, ...patch, id });
+  return true;
+}
+
+/**
  * 批量新增请求（一次持久化）。
  * 用于 OpenAPI 批量导入：逐条 saveRequest 会触发 N 次加密 + 写盘 + 事件广播（写放大），
  * 故合并为一次读-改-写。

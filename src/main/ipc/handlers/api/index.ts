@@ -306,6 +306,7 @@ export async function sendApiRequest(data: unknown): Promise<ApiResponseResult> 
     };
   }
   const request = data as ApiRequestData;
+  let ctx: CookieContext | null = null;
   try {
     // SSRF 纵深防御：仅允许 http/https 目标
     const safeUrl = assertSafeRequestUrl(buildQueryString(request.url, request.params), 'http');
@@ -318,7 +319,7 @@ export async function sendApiRequest(data: unknown): Promise<ApiResponseResult> 
     const body = bodyAllowedForMethod(request.method) ? buildBody(request.body) : undefined;
 
     // Cookie jar：按域存储、发送前回填、收到 Set-Cookie 后写回（含所有重定向跳）
-    const ctx: CookieContext = {
+    ctx = {
       manual: manualCookie,
       origin: url.origin,
       jar: await loadCookieStore(),
@@ -331,17 +332,6 @@ export async function sendApiRequest(data: unknown): Promise<ApiResponseResult> 
       injectedKeys,
       ctx
     );
-    // 仅有 Set-Cookie 变更时才落盘（避免每次请求都触发一次磁盘写入）。
-    // 必须走串行合并（重放到最新持久化状态）：并发请求各自持有内存 jar 快照，
-    // 直接整体 saveCookieStore 会 last-writer-wins 丢掉对方写入的 cookie
-    if (ctx.dirty) {
-      try {
-        await mergeAndSaveRedirectCookies(ctx.hops);
-      } catch (error) {
-        // cookie 落盘失败不影响本次请求结果，仅记录日志
-        console.error('[api] Cookie jar 落盘失败:', messageOf(error));
-      }
-    }
 
     const { text, sizeBytes, truncated } = await readBodyStream(response);
     let bodyText = truncated ? `${text}\n\n[响应体超过 10MB，已截断显示]\n` : text;
@@ -370,6 +360,18 @@ export async function sendApiRequest(data: unknown): Promise<ApiResponseResult> 
       durationMs: Date.now() - start,
       error: messageOfCause(error)
     };
+  } finally {
+    // 放在 finally：重定向链中途抛错（超时 / 循环 / 非法 Location）时前面几跳收到的
+    // Set-Cookie 也必须落盘，否则登录跳转链失败后会话 cookie 白白丢失。
+    // 仅有 Set-Cookie 变更时才写盘；串行合并避免并发请求 last-writer-wins。
+    if (ctx?.dirty) {
+      try {
+        await mergeAndSaveRedirectCookies(ctx.hops);
+      } catch (error) {
+        // cookie 落盘失败不影响本次请求结果，仅记录日志
+        console.error('[api] Cookie jar 落盘失败:', messageOf(error));
+      }
+    }
   }
 }
 
@@ -378,8 +380,24 @@ function hostWindow(): BrowserWindow | null {
   return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null;
 }
 
-/** 导出时需脱敏的凭据头 key（大小写不敏感；与跨域跳转剥离的凭据头集合一致） */
+/** 导出时需脱敏的固定凭据头 key（大小写不敏感；与跨域跳转剥离的凭据头集合一致） */
 const CREDENTIAL_HEADER_KEYS = new Set(['authorization', 'cookie', 'proxy-authorization']);
+/**
+ * 自定义凭据头名识别：按分隔符切词整段匹配（避免 Monkey 误伤），
+ * 覆盖 X-API-Key / X-Auth-Token / X-Custom-Secret 等常见自定义认证头。
+ */
+const CREDENTIAL_HEADER_WORD_RE =
+  /(?:^|[^a-z0-9])(?:api[-_]?keys?|access[-_]?keys?|keys?|tokens?|secrets?|auth|authorization|credentials?)(?:$|[^a-z0-9])/i;
+
+/**
+ * 是否为需要脱敏的凭据头名（大小写不敏感）
+ * @param name 原始头名
+ * @returns 命中凭据头返回 true
+ */
+export function isCredentialHeaderName(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return CREDENTIAL_HEADER_KEYS.has(lower) || CREDENTIAL_HEADER_WORD_RE.test(lower);
+}
 
 /**
  * 导出前脱敏：把认证配置中的秘密值（basic 密码 / bearer token / apikey 值）
@@ -387,8 +405,13 @@ const CREDENTIAL_HEADER_KEYS = new Set(['authorization', 'cookie', 'proxy-author
  * （导入后仍可识别认证方式，重新填写即可）。
  * 凭据加密链路只覆盖应用内持久化；导出文件会离开应用，明文写盘即凭据泄漏，
  * 因此一律脱敏，返回值标记是否确实发生了脱敏（供 UI 提示用户）。
+ * @param data 待导出的请求条目
+ * @returns 脱敏后的副本与是否发生脱敏
  */
-function sanitizeForExport(data: ApiRequestItem): { sanitized: ApiRequestItem; stripped: boolean } {
+export function sanitizeForExport(data: ApiRequestItem): {
+  sanitized: ApiRequestItem;
+  stripped: boolean;
+} {
   let stripped = false;
   const sanitized: ApiRequestItem = {
     ...data,
@@ -413,7 +436,7 @@ function sanitizeForExport(data: ApiRequestItem): { sanitized: ApiRequestItem; s
     }
   }
   for (const h of sanitized.headers) {
-    if (h.enabled && h.value && CREDENTIAL_HEADER_KEYS.has(h.key.trim().toLowerCase())) {
+    if (h.enabled && h.value && isCredentialHeaderName(h.key)) {
       h.value = '***';
       stripped = true;
     }

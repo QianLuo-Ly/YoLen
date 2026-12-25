@@ -1,4 +1,4 @@
-import { onStoreSynced, persistLocal } from './persist';
+import { createPersistedListStore } from './persistedListStore';
 
 /**
  * 连接型 store 工厂：收敛 db/mq/ssh 三份高度雷同的「连接配置持久化」实现
@@ -35,30 +35,12 @@ export function createConnectionStore<T extends { id: string }>(
   const { storageKey, changeEvent, stateEvent, normalize, onDeleted } = options;
 
   let currentId: string | null = null;
-  // 内存缓存：避免侧栏每次渲染对同一列表重复 localStorage + JSON.parse（数据写入时同步维护）
-  let cache: T[] | null = null;
-
-  const readAll = (): T[] => {
-    if (cache) return cache;
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) {
-        const list = JSON.parse(raw) as T[];
-        cache = normalize ? normalize(list) : list;
-        return cache;
-      }
-    } catch {
-      // 解析失败回退空列表
-    }
-    cache = [];
-    return cache;
-  };
-
-  const persist = (configs: T[]): void => {
-    cache = configs;
-    persistLocal(storageKey, JSON.stringify(configs));
-    window.dispatchEvent(new CustomEvent(changeEvent));
-  };
+  const { readAll, persist } = createPersistedListStore<T>({
+    storageKey,
+    changeEvent,
+    parse: (raw) => JSON.parse(raw) as T[],
+    normalize
+  });
 
   /** 返回拷贝：调用方排序/过滤不会污染内部缓存（曾出现过缓存数组被原地修改的坑） */
   const loadAll = (): T[] => [...readAll()];
@@ -86,13 +68,6 @@ export function createConnectionStore<T extends { id: string }>(
     window.addEventListener(changeEvent, listener);
     return () => window.removeEventListener(changeEvent, listener);
   };
-
-  // 后台同步完成（首帧后磁盘数据恢复到 localStorage）：失效内存缓存并广播刷新，
-  // 保证恢复的连接配置立即出现在侧栏（防空列表被首次读取缓存永久挡住）
-  onStoreSynced(() => {
-    cache = null;
-    window.dispatchEvent(new CustomEvent(changeEvent));
-  });
 
   const getCurrentId = (): string | null => currentId;
 

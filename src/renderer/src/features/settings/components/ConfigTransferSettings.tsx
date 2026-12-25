@@ -6,6 +6,7 @@ import type {
   ConfigConflictStrategy
 } from '@shared/types';
 import { Card } from '@/components/ui/Card';
+import { EncryptionWarning } from '@/components/ui/EncryptionWarning';
 import { showToast } from '@/utils/toast';
 import { applyInitialTheme } from '@/providers/theme';
 import {
@@ -130,11 +131,11 @@ export function ConfigTransferSettings() {
   };
 
   /** 确认导入：写回各模块 store（危险操作，已在上一步展示预览与策略） */
-  const handleConfirmImport = () => {
+  const handleConfirmImport = async () => {
     if (!pending || importing) return;
     setImporting(true);
     try {
-      const result = applyImport(pending.plan, strategy);
+      const result = await applyImport(pending.plan, strategy);
       setImportResult(result);
       setPending(null);
       setFileText(null);
@@ -234,8 +235,9 @@ export function ConfigTransferSettings() {
           <h3 className="transfer-col-title">导入配置</h3>
           <p className="settings-desc">
             支持 YoLen 配置导出文件、OpenSSH <code>ssh_config</code> 与 Postman 集合（v2.x）。
-            导入会覆盖或新增本机配置，确认前可先预览。
+            导入会覆盖或新增本机配置，确认前可先预览。文件中的明文凭据会先加密再落盘。
           </p>
+          <EncryptionWarning />
 
           <div className="config-transfer-actions">
             <button className="btn-cancel" disabled={importing} onClick={() => void handlePick()}>
@@ -311,7 +313,7 @@ export function ConfigTransferSettings() {
                 <button
                   className="btn-save"
                   disabled={importing || !!pending.plan.error}
-                  onClick={handleConfirmImport}
+                  onClick={() => void handleConfirmImport()}
                 >
                   {importing ? '导入中…' : '确认导入'}
                 </button>

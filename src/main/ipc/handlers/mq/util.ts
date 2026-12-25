@@ -34,6 +34,12 @@ export interface MqDriver {
     count: number,
     destType?: 'queue' | 'topic' | 'exchange'
   ): Promise<MqMessage[]>;
+  /** 带累计字节上限的 tail：超出上限时停止拼接并如实上报 truncated */
+  tailWithLimit?: (
+    destination: string,
+    count: number,
+    destType?: 'queue' | 'topic' | 'exchange'
+  ) => Promise<{ messages: MqMessage[]; truncated: boolean }>;
   /** 发送消息 */
   publish(
     destination: string,
@@ -180,6 +186,53 @@ export function withMqTimeout<T>(run: () => Promise<T>, fallbackError: string): 
   });
 }
 
+/**
+ * 建连专用超时包装：超时后中止信号并回收迟到的连接句柄。
+ * Promise.race 不会取消底层拨号，迟到的 buildDriver 结果若无人 close 会留下 socket/心跳/定时器；
+ * signal 供回调判断「本次建连是否已超时」，onLateResolve 负责关闭迟到的驱动。
+ * @param run 建连任务，接收超时时中止的信号
+ * @param fallbackError 超时展示文案
+ * @param onLateResolve 超时后迟到成功时的清理回调（同步或异步）
+ * @returns 建连结果；超时抛 IpcError('timeout')
+ */
+export function withMqConnectTimeout<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  fallbackError: string,
+  onLateResolve?: (value: T) => void | Promise<void>
+): Promise<T> {
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer: NodeJS.Timeout | null = null;
+  const task = (async (): Promise<T> => {
+    try {
+      const value = await run(controller.signal);
+      if (timedOut) {
+        // 超时已结算：立即回收迟到连接，吞掉未消费的结果避免副作用外溢
+        void Promise.resolve(onLateResolve?.(value)).catch((error) =>
+          console.error('[mq] 迟到连接关闭失败:', safeString(error) ?? '未知原因')
+        );
+        return undefined as T;
+      }
+      return value;
+    } catch (error) {
+      if (timedOut) return undefined as T;
+      throw error;
+    }
+  })();
+  return Promise.race([
+    task,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+        reject(new IpcError('timeout', fallbackError));
+      }, MQ_OP_TIMEOUT_MS);
+    })
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 /** 连接断开（服务端关闭/心跳超时）：从池中移除并推送渲染层刷新「已连接」状态，杜绝假活 */
 export function handleMqClosed(id: string, name?: string): void {
   connections.delete(id);
@@ -204,8 +257,10 @@ export function handleMqClosed(id: string, name?: string): void {
 
 /** 用户点击下载驱动：从官方 npm 源安装驱动包（Pulsar 官方无纯 JS 驱动，专门提示） */
 export async function ensureMqDriver(kind: MqKind): Promise<{ ok: boolean; error?: string }> {
-  // 白名单校验：未知 kind 直接拒绝（MQ_DRIVERS 无该 key 时 ensureDriver(undefined) 会抛 TypeError）
-  if (!(kind in MQ_DRIVERS)) return { ok: false, error: `不支持的驱动类型: ${String(kind)}` };
+  // 白名单校验：未知 kind 直接拒绝（Object.hasOwn 排除 Object.prototype 上的 toString 等属性）
+  if (typeof kind !== 'string' || !Object.hasOwn(MQ_DRIVERS, kind)) {
+    return { ok: false, error: `不支持的驱动类型: ${String(kind)}` };
+  }
   if (kind === 'pulsar') {
     return {
       ok: false,
@@ -353,3 +408,55 @@ export const TAIL_TIMEOUT_MS = 3_000;
 /** 收到消息后的静默窗口：消息少于 count 时，窗口内无新消息即提前返回，
  *  避免「队列只有几条消息却干等满 TAIL_TIMEOUT_MS」（ActiveMQ/Kafka 订阅式拉取通用） */
 export const TAIL_QUIET_WINDOW_MS = 600;
+
+/** tail 累计字节上限：对齐 HTTP 响应体 10MB，防 500 条大消息逐条拼接撑爆主进程 */
+export const TAIL_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * 单条消息计入 tail 上限的 UTF-8 字节数（消息体 + 键 + id + 全部头键值）。
+ * @param message 单条 MQ 消息
+ * @returns 估算的 UTF-8 字节数
+ */
+export function tailMessageBytes(message: MqMessage): number {
+  let bytes =
+    Buffer.byteLength(message.body, 'utf8') +
+    Buffer.byteLength(message.key ?? '', 'utf8') +
+    Buffer.byteLength(message.id ?? '', 'utf8');
+  if (message.headers) {
+    for (const [k, v] of Object.entries(message.headers)) {
+      bytes += Buffer.byteLength(k, 'utf8') + Buffer.byteLength(v, 'utf8');
+    }
+  }
+  return bytes;
+}
+
+/**
+ * tail 累计字节计量器：超限即停止继续拼接消息，并标记 truncated。
+ * @param maxBytes 累计字节上限（默认 TAIL_MAX_BYTES）
+ * @returns 带 push / truncated / bytes 的计量器
+ */
+export function createTailByteBudget(maxBytes = TAIL_MAX_BYTES): {
+  push: (message: MqMessage) => boolean;
+  readonly truncated: boolean;
+  readonly bytes: number;
+} {
+  let bytes = 0;
+  let truncated = false;
+  return {
+    push(message: MqMessage): boolean {
+      const size = tailMessageBytes(message);
+      if (bytes + size > maxBytes) {
+        truncated = true;
+        return false;
+      }
+      bytes += size;
+      return true;
+    },
+    get truncated(): boolean {
+      return truncated;
+    },
+    get bytes(): number {
+      return bytes;
+    }
+  };
+}
