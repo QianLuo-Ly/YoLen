@@ -7,6 +7,7 @@ import { SIDEBAR_RELOAD_EVENT } from '@/features/types';
 import { quoteIdent, tableRef } from '../sql/sql';
 import { DdlCodeView } from '../sql/DdlCodeView';
 import { ensureConnected, loadConnection } from '../../store';
+import { dbNodeId } from '../../dbTree';
 import { messageOf } from '@shared/utils';
 
 interface Props {
@@ -253,8 +254,12 @@ export function CreateTableModal({ connId, database = '', schema = '', onClose }
         setError(res.error ?? '建表失败');
         return;
       }
-      // 刷新侧栏库节点（重新拉取表列表）
-      window.dispatchEvent(new CustomEvent(SIDEBAR_RELOAD_EVENT, { detail: connId }));
+      // 刷新建表所在的库节点（重新拉取表列表）；刷连接节点只重载库列表，表缓存不会失效
+      window.dispatchEvent(
+        new CustomEvent(SIDEBAR_RELOAD_EVENT, {
+          detail: database ? dbNodeId(connId, database) : connId
+        })
+      );
       onClose();
     } catch (e) {
       setError(messageOf(e));

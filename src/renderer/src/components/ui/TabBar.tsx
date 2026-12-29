@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 interface TabItem {
   id: string;
   label: string;
-  /** 表名旁补充说明（如表注释），与表名隔开显示 */
+  /** 鼠标悬停时的补充说明（如表注释），不在标签上直接显示 */
   description?: string;
   /** 方括号标记（如连接名称），比小图标更直观地标识来源 */
   badge?: string;
@@ -132,7 +132,6 @@ export function TabBar({
           {tab.icon && <span className="tab-icon">{tab.icon}</span>}
           <span className="tab-label">{tab.label}</span>
           {tab.badge && <span className="tab-badge">[{tab.badge}]</span>}
-          {tab.description && <span className="tab-desc">{tab.description}</span>}
           <button
             type="button"
             className="tab-close"

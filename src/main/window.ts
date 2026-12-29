@@ -129,20 +129,22 @@ export function createMainWindow(theme: ResolvedTheme): BrowserWindow {
     if (!editable && !hasSelection) return;
     const { editFlags } = params;
     const template: MenuItemConstructorOptions[] = [];
+    // 显式给中文 label：Electron 的 role 默认标签跟随应用 locale（默认 en-US），
+    // 中文系统上仍会显示英文；指定 label 不影响 role 自带的快捷键与原生编辑行为
     if (editable) {
       template.push(
-        { role: 'undo', enabled: editFlags.canUndo },
-        { role: 'redo', enabled: editFlags.canRedo },
+        { role: 'undo', label: '撤销', enabled: editFlags.canUndo },
+        { role: 'redo', label: '重做', enabled: editFlags.canRedo },
         { type: 'separator' },
-        { role: 'cut', enabled: editFlags.canCut },
-        { role: 'copy', enabled: editFlags.canCopy },
-        { role: 'paste', enabled: editFlags.canPaste },
+        { role: 'cut', label: '剪切', enabled: editFlags.canCut },
+        { role: 'copy', label: '复制', enabled: editFlags.canCopy },
+        { role: 'paste', label: '粘贴', enabled: editFlags.canPaste },
         { type: 'separator' },
-        { role: 'selectAll', enabled: editFlags.canSelectAll }
+        { role: 'selectAll', label: '全选', enabled: editFlags.canSelectAll }
       );
     } else if (editFlags.canCopy) {
       // 非可编辑区域选中了文本：仅提供复制（canCopy 为 false 时不弹禁用项）
-      template.push({ role: 'copy' });
+      template.push({ role: 'copy', label: '复制' });
     }
     Menu.buildFromTemplate(template).popup({ window: mainWindow });
   });

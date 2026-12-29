@@ -6,6 +6,8 @@ import type { ModuleItem } from '@shared/types';
 import { PlusIcon } from '@/components/icons';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
 import { UpdateStatusBar } from '@/components/ui/UpdateStatusBar';
+import { showToast } from '@/utils/toast';
+import { messageOf } from '@shared/utils';
 
 interface Props {
   module: ModuleMeta;
@@ -180,8 +182,10 @@ export default function Sidebar({ module, items, selectedId, width, onSelect, on
           } else if (children !== null) {
             setHints((prev) => ({ ...prev, [nodeId]: children }));
           }
-        } catch {
-          // 加载失败保留空子树
+        } catch (e) {
+          // 代际已推进说明新请求接管，旧异常不再提示
+          if (!isLatestLoad(nodeId, seq)) return;
+          showToast(`刷新失败：${messageOf(e)}`, 'error');
         }
       })();
     };

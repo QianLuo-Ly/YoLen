@@ -4,13 +4,13 @@ import { getStoredSettings } from './SettingsProvider';
 export const DEFAULT_UI_FONT_SIZE = 13;
 export const DEFAULT_MONO_FONT = 'system';
 
-/** 等宽字体名 → 完整 font-family stack */
+/** 等宽字体名 → 完整 font-family stack（默认栈与 variables.css 的 --font-mono 初值保持一致） */
 export const MONO_FONT_STACKS: Record<string, string> = {
-  system: "'Cascadia Code', 'Consolas', 'Menlo', monospace",
+  system: "'JetBrains Mono', 'Cascadia Code', 'Consolas', 'Menlo', monospace",
   'Cascadia Code': "'Cascadia Code', 'Consolas', monospace",
   Consolas: "'Consolas', 'Cascadia Code', monospace",
   Menlo: "'Menlo', 'Cascadia Code', monospace",
-  'JetBrains Mono': "'JetBrains Mono', 'Cascadia Code', monospace"
+  'JetBrains Mono': "'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace"
 };
 
 /** 应用字体设置到根元素（覆盖 CSS 变量） */

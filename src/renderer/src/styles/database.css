@@ -1387,9 +1387,12 @@
 }
 
 .sql-console-editor .cm-editor {
-  /* 字体放大：14px → 16px，长 SQL 更易读 */
+  /* 对齐 DataGrip 的紧凑行距与 13pt 观感：保留 16px 字号，行高收紧到 1.35 */
   font-size: 16px;
+  line-height: 1.35;
   font-family: var(--font-mono);
+  /* DataGrip 默认关闭连字：SQL 里的 <= / >= / <> 连字会糊成一团 */
+  font-variant-ligatures: none;
   height: 100%;
 }
 

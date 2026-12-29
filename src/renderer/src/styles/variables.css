@@ -1,5 +1,18 @@
 /* ===== YoLen · 现代简洁主题（Linear/Notion 感） ===== */
 
+/* JetBrains Mono（DataGrip 默认编辑器字体，SIL OFL 1.1；许可全文见同目录 OFL.txt）。
+ * 只内置拉丁子集（约 31KB），中文由后续回退字体渲染；可变字体覆盖 100~800 字重。 */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('../assets/fonts/JetBrainsMono-latin.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   /* ── 背景层次（柔和暗色） ── */
   --bg-app: #17171a;
@@ -69,7 +82,7 @@
   --transition: 0.18s var(--ease);
 
   --font-ui: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
-  --font-mono: 'Cascadia Code', 'Consolas', 'Menlo', monospace;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Consolas', 'Menlo', monospace;
   /* 运行时注入的变量默认值（App.tsx 侧栏宽度 / font.ts 界面字号） */
   --font-ui-size: 13px;
   --sidebar-w: 240px;
