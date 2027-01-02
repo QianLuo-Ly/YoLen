@@ -106,16 +106,20 @@ export function isUpdateStatusVisible(phase: UpdateWaitPhase): boolean {
 export function formatUpdateStatus(state: UpdateWaitState): {
   label: string;
   progress?: string;
+  percent?: number;
 } {
   const versionLabel = state.version ? ` v${state.version}` : '';
   switch (state.phase) {
     case 'preparing':
       return { label: `${UPDATE_PHASE_TEXTS.preparing.label}${versionLabel}` };
-    case 'downloading':
+    case 'downloading': {
+      const percent = state.percent > 0 ? Math.min(100, Math.max(0, state.percent)) : undefined;
       return {
         label: `${UPDATE_PHASE_TEXTS.downloading.label}${versionLabel}`,
-        progress: state.percent > 0 ? `${state.percent}%` : undefined
+        progress: percent === undefined ? undefined : `${percent}%`,
+        percent
       };
+    }
     case 'verifying':
       return { label: `${UPDATE_PHASE_TEXTS.verifying.label}${versionLabel}` };
     default:

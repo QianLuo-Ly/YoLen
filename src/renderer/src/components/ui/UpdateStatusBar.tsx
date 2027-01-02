@@ -9,7 +9,7 @@ import { formatUpdateStatus, isUpdateStatusVisible } from '@/utils/updateWaitSto
 export function UpdateStatusBar() {
   const state = useUpdateWait();
   if (!isUpdateStatusVisible(state.phase)) return null;
-  const { label, progress } = formatUpdateStatus(state);
+  const { label, progress, percent } = formatUpdateStatus(state);
 
   return (
     <button
@@ -23,6 +23,11 @@ export function UpdateStatusBar() {
       <span className="update-statusbar-spinner" aria-hidden="true" />
       <span className="update-statusbar-label">{label}</span>
       {progress && <span className="update-statusbar-progress">{progress}</span>}
+      {percent !== undefined && (
+        <span className="update-statusbar-track" aria-hidden="true">
+          <span className="update-statusbar-fill" style={{ width: `${percent}%` }} />
+        </span>
+      )}
     </button>
   );
 }
