@@ -1,7 +1,7 @@
 {
-  "version": "1.10.9",
-  "notes": "内置 DataGrip 同款 JetBrains Mono 等宽字体，无需系统预装；同时优化菜单、标签与表列表刷新等交互体验",
-  "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.9/YoLen-1.10.9-setup.exe",
-  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.9/YoLen-1.10.9-setup.exe",
-  "sha512": "r9lGrW9nkNpG5k39KeataG3RjRUk/Djyp9WAfx1UCW6G2ul1yB0UFX2PpcL7jMURFLWAn9c9E5t2wEU8fu028A=="
+  "version": "1.10.10",
+  "notes": "后台更新状态条升级为侧栏卡片样式并新增进度轨道，下载进度更直观",
+  "githubUrl": "https://github.com/QianLuo-Ly/YoLen/releases/download/v1.10.10/YoLen-1.10.10-setup.exe",
+  "url": "https://gitee.com/YoLen_Ly/yolen/releases/download/v1.10.10/YoLen-1.10.10-setup.exe",
+  "sha512": "UsOkXjp0T1G0Nel7EWutlJZqvJI+2dajcWiYz9mYI+/ehtpVooQVjVtS1z3u6Lh1AR4M+MYlZ0TIdxPh5LzOOA=="
 }
